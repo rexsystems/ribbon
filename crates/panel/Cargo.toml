@@ -25,7 +25,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_urlencoded = "0.7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-rand = "0.9"
+rand = "0.10"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 hmac = "0.12"
