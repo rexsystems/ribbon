@@ -16,7 +16,7 @@ pub mod hashids;
 mod network;
 mod schedules;
 mod servers;
-mod sshkey;
+pub mod sshkey;
 mod subusers;
 mod transform;
 
