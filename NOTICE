@@ -1,0 +1,7 @@
+Rexactyl is a from-scratch implementation that is compatible with Pterodactyl
+(https://pterodactyl.io): it speaks the same HTTP APIs, uses the same database
+schema and the same node protocol so existing installs can switch over.
+
+The default eggs in crates/panel/eggs/ and the database schema in
+crates/panel/migrations/schema.sql come from Pterodactyl Panel,
+Copyright (c) Pterodactyl Software, released under the MIT License.

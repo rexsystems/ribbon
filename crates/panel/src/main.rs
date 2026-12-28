@@ -1,1 +1,25 @@
-fn main() { println!("rexactyl"); }
+//! Rexactyl panel.
+
+mod activity;
+mod api;
+mod auth;
+mod cli;
+mod config;
+mod crypto;
+mod db;
+mod error;
+mod fractal;
+mod jwt;
+mod mail;
+mod models;
+mod permissions;
+mod ratelimit;
+mod server;
+mod services;
+mod state;
+mod web;
+mod wings;
+
+fn main() -> anyhow::Result<()> {
+    cli::run()
+}
