@@ -10,6 +10,7 @@ import { ago, dateTime } from '@/lib/format';
 import { useApi, useTitle } from '@/lib/hooks';
 import { Alert, Badge, Button, CodeBox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Modal, PageHead, Panel, Tabs, Textarea, useForm } from '@/components/ui';
 import { ActivityList } from '@/components/ActivityList';
+import { PathFade } from '@/components/Shell';
 
 export default function AccountRoutes() {
   return (
@@ -23,6 +24,7 @@ export default function AccountRoutes() {
           { href: '/account/activity', label: 'Activity' },
         ]}
       />
+      <PathFade>
       <Switch>
         <Route path="/account" component={General} />
         <Route path="/account/api" component={ApiKeys} />
@@ -31,6 +33,7 @@ export default function AccountRoutes() {
           <ActivityPage />
         </Route>
       </Switch>
+      </PathFade>
     </div>
   );
 }

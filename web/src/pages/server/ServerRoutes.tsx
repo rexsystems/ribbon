@@ -6,7 +6,8 @@ import { useApi, invalidate } from '@/lib/hooks';
 import { ServerSocket } from '@/lib/socket';
 import { user } from '@/lib/store';
 import { lazy } from '@/lib/lazy';
-import { Sidebar } from '@/components/Shell';
+import { Sidebar, ShellMain } from '@/components/Shell';
+import { currentServer, notePower } from '@/lib/servers';
 import { Alert, ErrorBlock, Loading } from '@/components/ui';
 import { stateKind } from '@/components/status';
 import { ServerContext, makeCan, ServerCtx } from './context';
@@ -29,6 +30,12 @@ export default function ServerRoutes() {
   const { data, error, loading, reload, mutate } = useApi(`server:${id}`, () => getServer(id));
   const socket = useMemo(() => new ServerSocket(id), [id]);
   useEffect(() => () => socket.close(), [socket]);
+  useEffect(() => {
+    if (data) currentServer.value = { id, name: data.server.name };
+  }, [id, data?.server.name]);
+  useEffect(() => () => void (currentServer.value = null), []);
+  const liveState = socket.state.value;
+  useEffect(() => notePower(id, liveState), [id, liveState]);
 
   // Re-fetch server details when the daemon reports install/transfer changes.
   useEffect(() => {
@@ -92,7 +99,7 @@ export default function ServerRoutes() {
               : []),
           ]}
         />
-        <main class="content">
+        <ShellMain>
           <ServerBanner />
           <Switch>
             <Route path={base}>
@@ -133,7 +140,7 @@ export default function ServerRoutes() {
               <NotFound />
             </Route>
           </Switch>
-        </main>
+        </ShellMain>
       </div>
     </ServerContext.Provider>
   );

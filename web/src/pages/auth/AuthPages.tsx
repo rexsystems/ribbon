@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { Link, useLocation, useSearch, useParams } from 'wouter-preact';
-import { Brand, ThemeToggle } from '@/components/Shell';
+import { ThemeToggle } from '@/components/Shell';
+import { Mark, Wordmark } from '@/components/Logo';
 import { Alert, Button, ErrorBlock, Input, useForm } from '@/components/ui';
 import { auth } from '@/api/client';
 import { config, loadUser, setUserFromLogin } from '@/lib/store';
@@ -10,11 +11,14 @@ import { useTitle } from '@/lib/hooks';
 function AuthFrame({ children }: { children: any }) {
   return (
     <div class="auth-wrap">
-      <div style={{ position: 'fixed', top: 10, right: 10 }}>
+      <div class="auth-corner">
         <ThemeToggle />
       </div>
       <div class="auth-card">
-        <Brand />
+        <div class="auth-brand">
+          <Mark size={144} class="auth-mark" />
+          <Wordmark />
+        </div>
         <div class="panel">
           <div class="panel-body">{children}</div>
         </div>

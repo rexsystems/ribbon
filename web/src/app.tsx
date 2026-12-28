@@ -3,7 +3,7 @@ import { Route, Switch, Redirect, useLocation } from 'wouter-preact';
 import { booted, loadConfig, loadUser, user } from '@/lib/store';
 import { setUnauthorizedHandler } from '@/lib/http';
 import { lazy } from '@/lib/lazy';
-import { TopBar, Toasts } from '@/components/Shell';
+import { TopBar, Toasts, SectionFade } from '@/components/Shell';
 import { Loading, Empty, LinkButton } from '@/components/ui';
 import { LoginPage, ForgotPasswordPage, ResetPasswordPage } from '@/pages/auth/AuthPages';
 import Dashboard from '@/pages/Dashboard';
@@ -57,6 +57,7 @@ export function App() {
         <Route>
           <RequireAuth>
             <TopBar />
+            <SectionFade>
             <Switch>
               <Route path="/" component={Dashboard} />
               <Route path="/account/*?"><AccountRoutes /></Route>
@@ -64,6 +65,7 @@ export function App() {
               <Route path="/admin/*?"><AdminGate /></Route>
               <Route component={NotFound} />
             </Switch>
+            </SectionFade>
           </RequireAuth>
         </Route>
       </Switch>

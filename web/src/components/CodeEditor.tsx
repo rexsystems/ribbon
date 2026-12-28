@@ -112,7 +112,7 @@ async function loadLanguage(lang: string): Promise<Extension> {
 
 // Colors come from CSS variables so the editor follows the light/dark theme without reconfiguring.
 const theme = EditorView.theme({
-  '&': { color: 'var(--text)', backgroundColor: 'var(--bg)', fontSize: '12.5px', height: '100%' },
+  '&': { color: 'var(--text)', backgroundColor: 'var(--bg)', fontSize: '13.5px', height: '100%' },
   '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.55' },
   '.cm-content': { caretColor: 'var(--accent)', padding: '8px 0' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
@@ -125,7 +125,7 @@ const theme = EditorView.theme({
   '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--surface-3)', outline: '1px solid var(--border-strong)' },
   '.cm-panels': { backgroundColor: 'var(--surface-2)', color: 'var(--text)', borderColor: 'var(--border)' },
-  '.cm-panels input, .cm-panels button': { fontFamily: 'var(--font)', fontSize: '12px' },
+  '.cm-panels input, .cm-panels button': { fontFamily: 'var(--font)', fontSize: '13px' },
   '.cm-textfield': { backgroundColor: 'var(--bg)', border: '1px solid var(--border-strong)', borderRadius: '4px', color: 'var(--text)' },
   '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--surface-3)', border: '1px solid var(--border-strong)', borderRadius: '4px', color: 'var(--text)' },
   '.cm-searchMatch': { backgroundColor: 'var(--warn-soft)', outline: '1px solid var(--warn)' },

@@ -9,9 +9,10 @@ import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
 import { useTitle } from '@/lib/hooks';
 import { bytes, ipPort, mb, pct, uptime } from '@/lib/format';
-import { Alert, Button, PageHead } from '@/components/ui';
+import { Alert, Button, Meter, PageHead } from '@/components/ui';
 import { ServerStatus } from '@/components/status';
 import { AreaChart } from '@/components/Chart';
+import { Tween } from '@/lib/motion';
 
 const POINTS = 60;
 
@@ -23,7 +24,7 @@ function termTheme() {
     background: v('--term-bg'),
     foreground: v('--text'),
     cursor: v('--text-2'),
-    selectionBackground: dark ? 'rgba(111,156,243,0.3)' : 'rgba(47,107,220,0.2)',
+    selectionBackground: dark ? 'rgba(240,138,62,0.28)' : 'rgba(204,93,20,0.18)',
     black: dark ? '#1c1f24' : '#2e3338',
     brightBlack: dark ? '#5c6370' : '#7a8088',
     red: dark ? '#e06c75' : '#c83a3a',
@@ -60,7 +61,7 @@ export default function Console() {
   useEffect(() => {
     const term = new Terminal({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'),
-      fontSize: 12.5,
+      fontSize: 13.5,
       lineHeight: 1.25,
       scrollback: 5000,
       convertEol: true,
@@ -194,10 +195,22 @@ export default function Console() {
         <div class="panel stat-side">
           <StatRow icon={Globe} label="Address" value={alloc ? <span class="mono">{ipPort(alloc.ip, alloc.port, alloc.ip_alias)}</span> : '—'} />
           <StatRow icon={Clock} label="Uptime" value={running && stats?.uptime ? uptime(stats.uptime) : state === 'offline' ? 'Offline' : '—'} />
-          <StatRow icon={Cpu} label="CPU" value={running && stats ? pct(stats.cpu_absolute) : '—'} limit={s.limits.cpu ? `${s.limits.cpu}%` : 'Unlimited'} />
-          <StatRow icon={MemoryStick} label="Memory" value={running && stats ? bytes(stats.memory_bytes) : '—'} limit={mb(s.limits.memory)} />
-          <StatRow icon={HardDrive} label="Disk" value={bytes(stats?.disk_bytes ?? initialDisk ?? undefined)} limit={mb(s.limits.disk)} />
-          <StatRow icon={ArrowDownUp} label="Network" value={stats ? `${bytes(stats.network.rx_bytes)} in · ${bytes(stats.network.tx_bytes)} out` : '—'} />
+          <StatRow icon={Cpu} label="CPU" value={running && stats ? <Tween value={stats.cpu_absolute} format={(n) => pct(n)} /> : '—'} limit={s.limits.cpu ? `${s.limits.cpu}%` : 'Unlimited'} meter={running && stats ? [stats.cpu_absolute, s.limits.cpu || 100] : undefined} />
+          <StatRow icon={MemoryStick} label="Memory" value={running && stats ? <Tween value={stats.memory_bytes} format={(n) => bytes(n)} /> : '—'} limit={mb(s.limits.memory)} meter={running && stats && memLimit ? [stats.memory_bytes, memLimit] : undefined} />
+          <StatRow icon={HardDrive} label="Disk" value={<Tween value={stats?.disk_bytes ?? initialDisk ?? undefined} format={(n) => bytes(n)} />} limit={mb(s.limits.disk)} meter={s.limits.disk && (stats?.disk_bytes ?? initialDisk) ? [stats?.disk_bytes ?? initialDisk ?? 0, s.limits.disk * 1024 * 1024] : undefined} />
+          <StatRow
+            icon={ArrowDownUp}
+            label="Network"
+            value={
+              stats ? (
+                <>
+                  <Tween value={stats.network.rx_bytes} format={(n) => bytes(n)} /> <span class="faint">in</span> · <Tween value={stats.network.tx_bytes} format={(n) => bytes(n)} /> <span class="faint">out</span>
+                </>
+              ) : (
+                '—'
+              )
+            }
+          />
         </div>
       </div>
       <div class="grid-3 mt charts">
@@ -207,14 +220,14 @@ export default function Console() {
         </div>
         <div class="panel">
           <div class="chart-title">Memory</div>
-          <AreaChart series={[{ label: 'Used', values: mem, color: 'var(--ok)' }]} max={memLimit || undefined} format={(n) => bytes(n)} />
+          <AreaChart series={[{ label: 'Used', values: mem, color: 'var(--chart-2)' }]} max={memLimit || undefined} format={(n) => bytes(n)} />
         </div>
         <div class="panel">
           <div class="chart-title">Network</div>
           <AreaChart
             series={[
               { label: 'In', values: rx, color: 'var(--accent)' },
-              { label: 'Out', values: tx, color: 'var(--warn)' },
+              { label: 'Out', values: tx, color: 'var(--chart-2)' },
             ]}
             format={(n) => `${bytes(n)}/s`}
           />
@@ -224,7 +237,7 @@ export default function Console() {
   );
 }
 
-function StatRow({ icon: Icon, label, value, limit }: { icon: any; label: string; value: any; limit?: string }) {
+function StatRow({ icon: Icon, label, value, limit, meter }: { icon: any; label: string; value: any; limit?: string; meter?: [number, number] }) {
   return (
     <div class="stat-row">
       <Icon aria-hidden="true" />
@@ -234,6 +247,7 @@ function StatRow({ icon: Icon, label, value, limit }: { icon: any; label: string
           {value}
           {limit ? <span class="faint"> / {limit}</span> : null}
         </div>
+        {meter ? <Meter value={meter[0]} max={meter[1]} /> : null}
       </div>
     </div>
   );

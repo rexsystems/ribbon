@@ -1,7 +1,7 @@
 import { ComponentChildren, toChildArray } from 'preact';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
-import { Link, useRoute } from 'wouter-preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { Link, useLocation, useRoute } from 'wouter-preact';
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Info, Search, X, CheckCircle2, Inbox } from 'lucide-preact';
 import { ApiError, errorMessage } from '@/lib/http';
 import { cls } from '@/lib/format';
@@ -249,13 +249,34 @@ export function PageHead({ title, sub, actions, back }: { title: ComponentChildr
 }
 
 export function Tabs({ items, base }: { items: { href: string; label: ComponentChildren; exact?: boolean }[]; base?: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const [loc] = useLocation();
+  // A single indicator that glides to the active tab (transform only).
+  useLayoutEffect(() => {
+    const nav = ref.current;
+    if (!nav) return;
+    const place = () => {
+      const a = nav.querySelector<HTMLElement>('a.active');
+      const ind = nav.querySelector<HTMLElement>('.tabs-ind');
+      if (!ind) return;
+      if (!a) return void (ind.style.opacity = '0');
+      ind.style.opacity = '1';
+      ind.style.transform = `translateX(${a.offsetLeft + 8}px) scaleX(${Math.max(0, a.offsetWidth - 16)})`;
+      if (!nav.dataset.ready) requestAnimationFrame(() => (nav.dataset.ready = '1'));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [loc, items.length]);
   return (
-    <nav class="tabs" aria-label="Sections">
+    <nav class="tabs" aria-label="Sections" ref={ref}>
       {items.map((t) => (
         <TabLink key={t.href} href={(base || '') + t.href} exact={t.exact}>
           {t.label}
         </TabLink>
       ))}
+      <span class="tabs-ind" aria-hidden="true" />
     </nav>
   );
 }
@@ -273,11 +294,26 @@ export function Spinner({ label }: { label?: string }) {
 }
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
-    <div class="loading-block">
+    <div class="loading-block" role="status">
       <span class="spin" aria-hidden="true" /> {label}
     </div>
   );
 }
+/** Shimmering placeholder rows while a list loads. */
+export function SkeletonRows({ rows = 4, height = 18 }: { rows?: number; height?: number }) {
+  return (
+    <div class="skeleton-rows" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <div class="skeleton-row" key={i}>
+          <div class="skeleton" style={{ height, width: `${38 - ((i * 7) % 14)}%` }} />
+          <div class="skeleton" style={{ height, width: '14%' }} />
+          <div class="skeleton grow" style={{ height }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Empty({ title, children, icon }: { title: ComponentChildren; children?: ComponentChildren; icon?: ComponentChildren }) {
   return (
     <div class="empty">
@@ -331,7 +367,7 @@ export function Meter({ value, max }: { value: number; max: number }) {
   const p = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
     <div class={cls('meter', p > 90 ? 'danger' : p > 75 && 'warn')} role="meter" aria-valuenow={Math.round(p)} aria-valuemin={0} aria-valuemax={100}>
-      <span style={{ width: `${max > 0 ? p : 0}%` }} />
+      <span style={{ transform: `scaleX(${max > 0 ? p / 100 : 0})` }} />
     </div>
   );
 }
@@ -476,7 +512,7 @@ export function FormModal({ open, onClose, title, submitLabel = 'Save', onSubmit
       <form onSubmit={submit} class="stack">
         {error ? <ErrorBlock error={error} /> : null}
         {toChildArray(children)}
-        <div class="modal-foot" style={{ margin: '0 -16px -14px' }}>
+        <div class="modal-foot" style={{ margin: '0 -20px -16px' }}>
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
@@ -537,7 +573,7 @@ export function ConfirmModal({ open, onClose, title, children, confirmLabel = 'C
 }
 
 // ---------- menu ----------
-export function Menu({ trigger, children, align = 'right', up }: { trigger: (p: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; align?: 'left' | 'right'; up?: boolean }) {
+export function Menu({ trigger, children, align = 'right', up, panelClass }: { trigger: (p: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; align?: 'left' | 'right'; up?: boolean; panelClass?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, () => setOpen(false), open);
@@ -545,7 +581,7 @@ export function Menu({ trigger, children, align = 'right', up }: { trigger: (p: 
     <div class="menu-wrap" ref={ref}>
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
       {open ? (
-        <div class={cls('menu', align === 'left' && 'left', up && 'up')} role="menu">
+        <div class={cls('menu', align === 'left' && 'left', up && 'up', panelClass)} role="menu">
           {children(() => setOpen(false))}
         </div>
       ) : null}

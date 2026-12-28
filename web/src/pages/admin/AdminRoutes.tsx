@@ -1,6 +1,6 @@
 import { Route, Switch } from 'wouter-preact';
 import { LayoutDashboard, Settings as Cog, KeyRound, Database, MapPin, Server, HardDrive, Users, FolderTree, Egg } from 'lucide-preact';
-import { Sidebar } from '@/components/Shell';
+import { Sidebar, ShellMain } from '@/components/Shell';
 import { NotFound } from '@/app';
 import Overview from './Overview';
 import PanelSettings from './PanelSettings';
@@ -51,7 +51,7 @@ export default function AdminRoutes() {
           },
         ]}
       />
-      <main class="content">
+      <ShellMain>
         <Switch>
           <Route path="/admin" component={Overview} />
           <Route path="/admin/settings" component={PanelSettings} />
@@ -76,7 +76,7 @@ export default function AdminRoutes() {
           <Route path="/admin/nests/:id">{(p: any) => <NestView id={Number(p.id)} />}</Route>
           <Route component={NotFound} />
         </Switch>
-      </main>
+      </ShellMain>
     </div>
   );
 }

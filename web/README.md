@@ -50,10 +50,14 @@ the `POST`s under `/auth` are API calls. There are no inline scripts, so a stric
 src/
   main.tsx, app.tsx        entry, top-level routes, auth gate
   lib/                     http client (XSRF, errors), signals store, hooks (useApi cache),
-                           websocket manager, formatters, file helpers, YAML writer, lazy()
+                           websocket manager, formatters, file helpers, YAML writer, lazy(),
+                           servers (shared server index and power states for the top bar),
+                           motion (enter fades, number tweens; off with prefers-reduced-motion), md5
   api/                     client.ts (Client API), admin.ts (Application API), fractal helpers
-  components/              ui.tsx (buttons, fields, modals, menus, tables bits), Shell (top bar,
-                           sidebar, toasts), Chart (SVG), CodeEditor (CodeMirror), ActivityList
+  components/              ui.tsx (buttons, fields, modals, menus, tables bits), Shell (top bar with
+                           server switcher, status, activity and account menus; sidebar, toasts),
+                           CommandPalette (Ctrl/Cmd+K), Logo (the T-rex mark, SVG), Chart (SVG),
+                           CodeEditor (CodeMirror), ActivityList
   pages/auth               sign in + 2FA checkpoint, forgot and reset password
   pages/Dashboard.tsx      server list with live usage
   pages/account            account, 2FA, API keys, SSH keys, activity
@@ -64,4 +68,7 @@ dev/mock-server.mjs        mock backend for development
 ```
 
 Theme: `data-theme` on `<html>`, chosen by `public/theme.js` before first paint (saved
-choice, else the system setting). All colors are CSS variables in `styles/base.css`.
+choice, else the system setting). All colors are CSS variables in `styles/base.css`; the
+accent is amber orange (`#f08a3e` dark, `#cc5d14` light) and the logo mark takes its colors
+from the `--mark-*` variables. Motion is CSS transitions plus the small helpers in
+`lib/motion.tsx` (transform and opacity only, 140 to 300 ms, disabled for reduced motion).
