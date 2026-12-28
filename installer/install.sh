@@ -136,6 +136,11 @@ esac
 case "$(uname -m)" in
   x86_64|amd64) ARCH="x86_64" ;;
   aarch64|arm64) ARCH="aarch64" ;;
+  armv7l|armv7*) ARCH="armv7" ;;
+  armv6l|armv6*) ARCH="armv6" ;;
+  i386|i486|i586|i686) ARCH="i686" ;;
+  riscv64) ARCH="riscv64" ;;
+  ppc64le) ARCH="ppc64le" ;;
   *) die "Unsupported CPU architecture: $(uname -m)" ;;
 esac
 log "Detected $PRETTY_NAME ($ARCH)"

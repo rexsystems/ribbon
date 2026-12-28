@@ -42,6 +42,16 @@ jobs:
             target: x86_64-unknown-linux-musl
           - arch: aarch64
             target: aarch64-unknown-linux-musl
+          - arch: armv7
+            target: armv7-unknown-linux-musleabihf
+          - arch: armv6
+            target: arm-unknown-linux-musleabihf
+          - arch: i686
+            target: i686-unknown-linux-musl
+          - arch: riscv64
+            target: riscv64gc-unknown-linux-musl
+          - arch: ppc64le
+            target: powerpc64le-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
       # The panel embeds web/dist at compile time (rust-embed), so the UI
@@ -94,10 +104,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/ribbon-linux-x86_64
-            dist/ribbon-linux-aarch64
-            dist/ribbon-wings-linux-x86_64
-            dist/ribbon-wings-linux-aarch64
+            dist/ribbon-linux-*
+            dist/ribbon-wings-linux-*
             dist/install.sh
             dist/SHA256SUMS
           generate_release_notes: true
