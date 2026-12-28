@@ -14,7 +14,9 @@ use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 
 use crate::activity::Activity;
-use crate::auth::{self, ClientIp, SessionData, SESSION_COOKIE, SESSION_LIFETIME_SECS, XSRF_COOKIE};
+use crate::auth::{
+    self, ClientIp, SessionData, SESSION_COOKIE, SESSION_LIFETIME_SECS, XSRF_COOKIE,
+};
 use crate::crypto;
 use crate::error::{ApiError, ApiResult};
 use crate::models::User;
@@ -44,7 +46,11 @@ pub async fn static_files(uri: Uri) -> Response {
     if !path.is_empty() {
         if let Some(file) = Assets::get(path) {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "public, max-age=300" };
+            let cache = if path.starts_with("assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=300"
+            };
             return Response::builder()
                 .header(header::CONTENT_TYPE, mime.as_ref())
                 .header(header::CACHE_CONTROL, cache)
@@ -55,7 +61,9 @@ pub async fn static_files(uri: Uri) -> Response {
             return StatusCode::NOT_FOUND.into_response();
         }
     }
-    let index = Assets::get("index.html").map(|f| f.data.into_owned()).unwrap_or_default();
+    let index = Assets::get("index.html")
+        .map(|f| f.data.into_owned())
+        .unwrap_or_default();
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-cache")
@@ -76,20 +84,42 @@ fn with_cookies(mut resp: Response, cookies: &[String]) -> Response {
 }
 
 async fn csrf_cookie(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let token = auth::get_cookie(&headers, XSRF_COOKIE).filter(|t| t.len() >= 40).unwrap_or_else(|| crypto::random_string(40));
-    with_cookies(StatusCode::NO_CONTENT.into_response(), &[auth::cookie(&state, XSRF_COOKIE, &token, false, SESSION_LIFETIME_SECS)])
+    let token = auth::get_cookie(&headers, XSRF_COOKIE)
+        .filter(|t| t.len() >= 40)
+        .unwrap_or_else(|| crypto::random_string(40));
+    with_cookies(
+        StatusCode::NO_CONTENT.into_response(),
+        &[auth::cookie(
+            &state,
+            XSRF_COOKIE,
+            &token,
+            false,
+            SESSION_LIFETIME_SECS,
+        )],
+    )
 }
 
 async fn site_config(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let name = crate::db::setting(&state.db, "app:name").await?.unwrap_or_else(|| state.config.app_name.clone());
-    let locale = crate::db::setting(&state.db, "app:locale").await?.unwrap_or_else(|| "en".into());
+    let name = crate::db::setting(&state.db, "app:name")
+        .await?
+        .unwrap_or_else(|| state.config.app_name.clone());
+    let locale = crate::db::setting(&state.db, "app:locale")
+        .await?
+        .unwrap_or_else(|| "en".into());
     let (enabled, site_key) = recaptcha_settings(&state).await?;
-    Ok(Json(json!({ "name": name, "locale": locale, "version": env!("CARGO_PKG_VERSION"), "recaptcha": { "enabled": enabled, "site_key": site_key } })))
+    Ok(Json(
+        json!({ "name": name, "locale": locale, "version": env!("CARGO_PKG_VERSION"), "recaptcha": { "enabled": enabled, "site_key": site_key } }),
+    ))
 }
 
 async fn recaptcha_settings(state: &AppState) -> ApiResult<(bool, String)> {
-    let enabled = crate::db::setting(&state.db, "recaptcha:enabled").await?.map(|v| v == "true" || v == "1").unwrap_or(false);
-    let key = crate::db::setting(&state.db, "recaptcha:website_key").await?.unwrap_or_default();
+    let enabled = crate::db::setting(&state.db, "recaptcha:enabled")
+        .await?
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    let key = crate::db::setting(&state.db, "recaptcha:website_key")
+        .await?
+        .unwrap_or_default();
     Ok((enabled && !key.is_empty(), key))
 }
 
@@ -98,13 +128,19 @@ async fn verify_recaptcha(state: &AppState, response: Option<&str>, ip: &str) ->
     if !enabled {
         return Ok(());
     }
-    let secret = crate::db::setting(&state.db, "recaptcha:secret_key").await?.unwrap_or_default();
+    let secret = crate::db::setting(&state.db, "recaptcha:secret_key")
+        .await?
+        .unwrap_or_default();
     let resp = response.unwrap_or("");
     let ok = async {
         let r: Value = state
             .http
             .post("https://www.google.com/recaptcha/api/siteverify")
-            .form(&[("secret", secret.as_str()), ("response", resp), ("remoteip", ip)])
+            .form(&[
+                ("secret", secret.as_str()),
+                ("response", resp),
+                ("remoteip", ip),
+            ])
             .timeout(Duration::from_secs(10))
             .send()
             .await
@@ -119,7 +155,11 @@ async fn verify_recaptcha(state: &AppState, response: Option<&str>, ip: &str) ->
     if ok {
         Ok(())
     } else {
-        Err(ApiError::new(StatusCode::BAD_REQUEST, "HttpException", "Failed to validate reCAPTCHA data."))
+        Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "HttpException",
+            "Failed to validate reCAPTCHA data.",
+        ))
     }
 }
 
@@ -138,40 +178,86 @@ fn failed(msg: &str) -> ApiError {
     ApiError::display(msg)
 }
 
-async fn start_session(state: &AppState, headers: &HeaderMap, ip: std::net::IpAddr, data: SessionData) -> ApiResult<String> {
+async fn start_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: std::net::IpAddr,
+    data: SessionData,
+) -> ApiResult<String> {
     // Always issue a fresh id on privilege change (session fixation).
     if let Some(old) = auth::get_cookie(headers, SESSION_COOKIE) {
         auth::delete_session(state, &old).await?;
     }
     let id = crypto::random_string(40);
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     auth::save_session(state, &id, &data, ip, ua).await?;
     Ok(id)
 }
 
 fn login_limited(state: &AppState, ip: &str) -> ApiResult<()> {
-    if state.limiter.hit(&format!("login:{ip}"), 10, Duration::from_secs(60)) {
+    if state
+        .limiter
+        .hit(&format!("login:{ip}"), 10, Duration::from_secs(60))
+    {
         Ok(())
     } else {
-        Err(ApiError::too_many("Too many login attempts. Please try again in a minute."))
+        Err(ApiError::too_many(
+            "Too many login attempts. Please try again in a minute.",
+        ))
     }
 }
 
-async fn complete_login(state: &AppState, headers: &HeaderMap, ip: std::net::IpAddr, user: &User) -> ApiResult<Response> {
-    let sid = start_session(state, headers, ip, SessionData { user_id: Some(user.id), ..Default::default() }).await?;
-    Activity::new("auth:success").ip(ip).actor(user.id).subject(crate::activity::USER_CLASS, user.id as u64).log(state).await;
-    let body = Json(json!({ "data": { "complete": true, "intended": "/", "user": vue_user(user) } }));
+async fn complete_login(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: std::net::IpAddr,
+    user: &User,
+) -> ApiResult<Response> {
+    let sid = start_session(
+        state,
+        headers,
+        ip,
+        SessionData {
+            user_id: Some(user.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Activity::new("auth:success")
+        .ip(ip)
+        .actor(user.id)
+        .subject(crate::activity::USER_CLASS, user.id as u64)
+        .log(state)
+        .await;
+    let body =
+        Json(json!({ "data": { "complete": true, "intended": "/", "user": vue_user(user) } }));
     let xsrf = crypto::random_string(40);
     Ok(with_cookies(
         body.into_response(),
-        &[auth::cookie(state, SESSION_COOKIE, &sid, true, SESSION_LIFETIME_SECS), auth::cookie(state, XSRF_COOKIE, &xsrf, false, SESSION_LIFETIME_SECS)],
+        &[
+            auth::cookie(state, SESSION_COOKIE, &sid, true, SESSION_LIFETIME_SECS),
+            auth::cookie(state, XSRF_COOKIE, &xsrf, false, SESSION_LIFETIME_SECS),
+        ],
     ))
 }
 
-async fn login(State(state): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Response> {
+async fn login(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
     auth::check_csrf(&headers)?;
     login_limited(&state, &ip.to_string())?;
-    let login = body.get("user").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let login = body
+        .get("user")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let password = body.get("password").and_then(|v| v.as_str()).unwrap_or("");
     if login.is_empty() || password.is_empty() {
         let mut v = crate::error::Validator::new();
@@ -179,56 +265,132 @@ async fn login(State(state): State<AppState>, ClientIp(ip): ClientIp, headers: H
         v.required(&body, "password");
         v.finish()?;
     }
-    verify_recaptcha(&state, body.get("g-recaptcha-response").and_then(|v| v.as_str()), &ip.to_string()).await?;
-    let col = if login.contains('@') { "email" } else { "username" };
-    let user: Option<User> = sqlx::query_as(&format!("SELECT * FROM users WHERE {col} = ?")).bind(&login).fetch_optional(&state.db).await?;
+    verify_recaptcha(
+        &state,
+        body.get("g-recaptcha-response").and_then(|v| v.as_str()),
+        &ip.to_string(),
+    )
+    .await?;
+    let col = if login.contains('@') {
+        "email"
+    } else {
+        "username"
+    };
+    let user: Option<User> = sqlx::query_as(&format!("SELECT * FROM users WHERE {col} = ?"))
+        .bind(&login)
+        .fetch_optional(&state.db)
+        .await?;
     let Some(user) = user else {
         // Spend comparable time to avoid user enumeration by timing.
-        let _ = crypto::verify_password(password, "$2y$10$abcdefghijklmnopqrstuuJqtwdQd5i4lKcZB8Cm9z8B6XKQ1qbLKS");
+        let _ = crypto::verify_password(
+            password,
+            "$2y$10$abcdefghijklmnopqrstuuJqtwdQd5i4lKcZB8Cm9z8B6XKQ1qbLKS",
+        );
         return Err(failed("These credentials do not match our records."));
     };
     if !crypto::verify_password(password, &user.password) {
-        Activity::new("auth:fail").ip(ip).prop("user", login.clone()).log(&state).await;
+        Activity::new("auth:fail")
+            .ip(ip)
+            .prop("user", login.clone())
+            .log(&state)
+            .await;
         return Err(failed("These credentials do not match our records."));
     }
     if user.use_totp == 1 {
         let token = crypto::random_string(64);
-        let data = SessionData { pending_user: Some(user.id), pending_token: Some(token.clone()), pending_expires: Some(Utc::now().timestamp() + 300), ..Default::default() };
+        let data = SessionData {
+            pending_user: Some(user.id),
+            pending_token: Some(token.clone()),
+            pending_expires: Some(Utc::now().timestamp() + 300),
+            ..Default::default()
+        };
         let sid = start_session(&state, &headers, ip, data).await?;
         let body = Json(json!({ "data": { "complete": false, "confirmation_token": token } }));
-        return Ok(with_cookies(body.into_response(), &[auth::cookie(&state, SESSION_COOKIE, &sid, true, SESSION_LIFETIME_SECS)]));
+        return Ok(with_cookies(
+            body.into_response(),
+            &[auth::cookie(
+                &state,
+                SESSION_COOKIE,
+                &sid,
+                true,
+                SESSION_LIFETIME_SECS,
+            )],
+        ));
     }
     complete_login(&state, &headers, ip, &user).await
 }
 
-async fn checkpoint(State(state): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Response> {
+async fn checkpoint(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
     auth::check_csrf(&headers)?;
     login_limited(&state, &ip.to_string())?;
-    let expired = "The authentication token provided has expired, please refresh the page and try again.";
+    let expired =
+        "The authentication token provided has expired, please refresh the page and try again.";
     let sid = auth::get_cookie(&headers, SESSION_COOKIE).ok_or_else(|| failed(expired))?;
-    let data = auth::load_session(&state, &sid).await?.ok_or_else(|| failed(expired))?;
-    let token = body.get("confirmation_token").and_then(|v| v.as_str()).unwrap_or("");
-    let (Some(uid), Some(expected), Some(exp)) = (data.pending_user, data.pending_token.as_deref(), data.pending_expires) else {
+    let data = auth::load_session(&state, &sid)
+        .await?
+        .ok_or_else(|| failed(expired))?;
+    let token = body
+        .get("confirmation_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let (Some(uid), Some(expected), Some(exp)) = (
+        data.pending_user,
+        data.pending_token.as_deref(),
+        data.pending_expires,
+    ) else {
         return Err(failed(expired));
     };
     if exp < Utc::now().timestamp() || !crypto::ct_eq(expected, token) {
         return Err(failed(expired));
     }
-    let user = auth::find_user(&state, uid).await?.ok_or_else(|| failed(expired))?;
-    if let Some(recovery) = body.get("recovery_token").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        let tokens: Vec<(u32, String)> = sqlx::query_as("SELECT id, token FROM recovery_tokens WHERE user_id = ?").bind(uid).fetch_all(&state.db).await?;
-        if let Some((id, _)) = tokens.iter().find(|(_, h)| crypto::verify_password(recovery, h)) {
-            sqlx::query("DELETE FROM recovery_tokens WHERE id = ?").bind(id).execute(&state.db).await?;
+    let user = auth::find_user(&state, uid)
+        .await?
+        .ok_or_else(|| failed(expired))?;
+    if let Some(recovery) = body
+        .get("recovery_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        let tokens: Vec<(u32, String)> =
+            sqlx::query_as("SELECT id, token FROM recovery_tokens WHERE user_id = ?")
+                .bind(uid)
+                .fetch_all(&state.db)
+                .await?;
+        if let Some((id, _)) = tokens
+            .iter()
+            .find(|(_, h)| crypto::verify_password(recovery, h))
+        {
+            sqlx::query("DELETE FROM recovery_tokens WHERE id = ?")
+                .bind(id)
+                .execute(&state.db)
+                .await?;
             return complete_login(&state, &headers, ip, &user).await;
         }
         return Err(failed("The recovery token provided is not valid."));
     }
-    let code = body.get("authentication_code").and_then(crate::error::as_str).unwrap_or_default();
-    let secret = user.totp_secret.as_deref().and_then(|s| state.enc.decrypt(s).ok()).unwrap_or_default();
+    let code = body
+        .get("authentication_code")
+        .and_then(crate::error::as_str)
+        .unwrap_or_default();
+    let secret = user
+        .totp_secret
+        .as_deref()
+        .and_then(|s| state.enc.decrypt(s).ok())
+        .unwrap_or_default();
     if !secret.is_empty() && crypto::totp::verify(&secret, &code, 1) {
         return complete_login(&state, &headers, ip, &user).await;
     }
-    Activity::new("auth:checkpoint").ip(ip).actor(user.id).description("failed").log(&state).await;
+    Activity::new("auth:checkpoint")
+        .ip(ip)
+        .actor(user.id)
+        .description("failed")
+        .log(&state)
+        .await;
     Err(failed("Two-factor authentication checkpoint failed."))
 }
 
@@ -237,13 +399,26 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
         auth::check_csrf(&headers)?;
         auth::delete_session(&state, &sid).await?;
     }
-    Ok(with_cookies(StatusCode::NO_CONTENT.into_response(), &[auth::cookie(&state, SESSION_COOKIE, "", true, 0)]))
+    Ok(with_cookies(
+        StatusCode::NO_CONTENT.into_response(),
+        &[auth::cookie(&state, SESSION_COOKIE, "", true, 0)],
+    ))
 }
 
-async fn forgot_password(State(state): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+async fn forgot_password(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
     auth::check_csrf(&headers)?;
-    if !state.limiter.hit(&format!("pwreset:{ip}"), 5, Duration::from_secs(60)) {
-        return Err(ApiError::too_many("Too many attempts. Please try again in a minute."));
+    if !state
+        .limiter
+        .hit(&format!("pwreset:{ip}"), 5, Duration::from_secs(60))
+    {
+        return Err(ApiError::too_many(
+            "Too many attempts. Please try again in a minute.",
+        ));
     }
     let mut v = crate::error::Validator::new();
     v.required(&body, "email");
@@ -252,12 +427,27 @@ async fn forgot_password(State(state): State<AppState>, ClientIp(ip): ClientIp, 
     let email = body["email"].as_str().unwrap_or("").trim().to_string();
     // Always answer the same way so the endpoint can't be used to list accounts.
     let status = "We have e-mailed your password reset link!";
-    let user: Option<User> = sqlx::query_as("SELECT * FROM users WHERE email = ?").bind(&email).fetch_optional(&state.db).await?;
+    let user: Option<User> = sqlx::query_as("SELECT * FROM users WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(&state.db)
+        .await?;
     if let Some(user) = user {
         let token = crypto::random_string(64);
-        sqlx::query("DELETE FROM password_resets WHERE email = ?").bind(&email).execute(&state.db).await?;
-        sqlx::query("INSERT INTO password_resets (email, token, created_at) VALUES (?, ?, UTC_TIMESTAMP())").bind(&email).bind(crypto::hash_password(&token)).execute(&state.db).await?;
-        let link = state.url(&format!("/auth/password/reset/{token}?email={}", url::form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()));
+        sqlx::query("DELETE FROM password_resets WHERE email = ?")
+            .bind(&email)
+            .execute(&state.db)
+            .await?;
+        sqlx::query(
+            "INSERT INTO password_resets (email, token, created_at) VALUES (?, ?, UTC_TIMESTAMP())",
+        )
+        .bind(&email)
+        .bind(crypto::hash_password(&token))
+        .execute(&state.db)
+        .await?;
+        let link = state.url(&format!(
+            "/auth/password/reset/{token}?email={}",
+            url::form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()
+        ));
         let body = format!("Hello {},\n\nYou are receiving this email because we received a password reset request for your account.\n\nReset your password: {link}\n\nThis link expires in 60 minutes. If you did not request a password reset, no further action is required.\n", user.username);
         let st = state.clone();
         tokio::spawn(async move {
@@ -269,7 +459,12 @@ async fn forgot_password(State(state): State<AppState>, ClientIp(ip): ClientIp, 
     Ok(Json(json!({ "status": status })))
 }
 
-async fn reset_password(State(state): State<AppState>, ClientIp(ip): ClientIp, headers: HeaderMap, Json(body): Json<Value>) -> ApiResult<Response> {
+async fn reset_password(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
     auth::check_csrf(&headers)?;
     let mut v = crate::error::Validator::new();
     v.required(&body, "token");
@@ -279,24 +474,78 @@ async fn reset_password(State(state): State<AppState>, ClientIp(ip): ClientIp, h
     let email = body["email"].as_str().unwrap_or("");
     let password = body["password"].as_str().unwrap_or("");
     if password.len() < 8 {
-        return Err(ApiError::field("password", "min", "The password must be at least 8 characters."));
+        return Err(ApiError::field(
+            "password",
+            "min",
+            "The password must be at least 8 characters.",
+        ));
     }
     if body.get("password_confirmation").and_then(|v| v.as_str()) != Some(password) {
-        return Err(ApiError::field("password", "confirmed", "The password confirmation does not match."));
+        return Err(ApiError::field(
+            "password",
+            "confirmed",
+            "The password confirmation does not match.",
+        ));
     }
-    let row: Option<(String, Option<chrono::DateTime<Utc>>)> = sqlx::query_as("SELECT token, created_at FROM password_resets WHERE email = ?").bind(email).fetch_optional(&state.db).await?;
-    let valid = row.map(|(hash, created)| created.map(|c| (Utc::now() - c).num_minutes() < 60).unwrap_or(false) && crypto::verify_password(body["token"].as_str().unwrap_or(""), &hash)).unwrap_or(false);
+    let row: Option<(String, Option<chrono::DateTime<Utc>>)> =
+        sqlx::query_as("SELECT token, created_at FROM password_resets WHERE email = ?")
+            .bind(email)
+            .fetch_optional(&state.db)
+            .await?;
+    let valid = row
+        .map(|(hash, created)| {
+            created
+                .map(|c| (Utc::now() - c).num_minutes() < 60)
+                .unwrap_or(false)
+                && crypto::verify_password(body["token"].as_str().unwrap_or(""), &hash)
+        })
+        .unwrap_or(false);
     if !valid {
         return Err(ApiError::display("This password reset token is invalid."));
     }
-    let user: User = sqlx::query_as("SELECT * FROM users WHERE email = ?").bind(email).fetch_one(&state.db).await?;
+    let user: User = sqlx::query_as("SELECT * FROM users WHERE email = ?")
+        .bind(email)
+        .fetch_one(&state.db)
+        .await?;
     sqlx::query("UPDATE users SET password = ?, remember_token = NULL, updated_at = UTC_TIMESTAMP() WHERE id = ?").bind(crypto::hash_password(password)).bind(user.id).execute(&state.db).await?;
-    sqlx::query("DELETE FROM password_resets WHERE email = ?").bind(email).execute(&state.db).await?;
-    sqlx::query("DELETE FROM sessions WHERE user_id = ?").bind(user.id).execute(&state.db).await?;
-    Activity::new("auth:password-reset").ip(ip).actor(user.id).log(&state).await;
+    sqlx::query("DELETE FROM password_resets WHERE email = ?")
+        .bind(email)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(user.id)
+        .execute(&state.db)
+        .await?;
+    Activity::new("auth:password-reset")
+        .ip(ip)
+        .actor(user.id)
+        .log(&state)
+        .await;
     if user.use_totp == 1 {
-        return Ok(Json(json!({ "success": true, "redirect_to": "/auth/login", "send_to_login": true })).into_response());
+        return Ok(Json(
+            json!({ "success": true, "redirect_to": "/auth/login", "send_to_login": true }),
+        )
+        .into_response());
     }
-    let sid = start_session(&state, &headers, ip, SessionData { user_id: Some(user.id), ..Default::default() }).await?;
-    Ok(with_cookies(Json(json!({ "success": true, "redirect_to": "/", "send_to_login": false })).into_response(), &[auth::cookie(&state, SESSION_COOKIE, &sid, true, SESSION_LIFETIME_SECS)]))
+    let sid = start_session(
+        &state,
+        &headers,
+        ip,
+        SessionData {
+            user_id: Some(user.id),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(with_cookies(
+        Json(json!({ "success": true, "redirect_to": "/", "send_to_login": false }))
+            .into_response(),
+        &[auth::cookie(
+            &state,
+            SESSION_COOKIE,
+            &sid,
+            true,
+            SESSION_LIFETIME_SECS,
+        )],
+    ))
 }

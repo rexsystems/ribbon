@@ -23,7 +23,16 @@ pub struct NodeJwt {
 
 impl NodeJwt {
     pub fn new(issuer: &str, audience: &str, identified_by: &str, expires_in: Duration) -> Self {
-        NodeJwt { issuer: issuer.into(), audience: audience.into(), identified_by: identified_by.into(), subject: None, expires_in, claims: Map::new(), user_uuid: None, scopes: vec![] }
+        NodeJwt {
+            issuer: issuer.into(),
+            audience: audience.into(),
+            identified_by: identified_by.into(),
+            subject: None,
+            expires_in,
+            claims: Map::new(),
+            user_uuid: None,
+            scopes: vec![],
+        }
     }
 
     pub fn claim(mut self, k: &str, v: Value) -> Self {
@@ -56,7 +65,10 @@ impl NodeJwt {
         payload.insert("aud".into(), json!([self.audience]));
         payload.insert("jti".into(), json!(jti));
         payload.insert("iat".into(), json!(now.timestamp()));
-        payload.insert("nbf".into(), json!((now - Duration::minutes(5)).timestamp()));
+        payload.insert(
+            "nbf".into(),
+            json!((now - Duration::minutes(5)).timestamp()),
+        );
         payload.insert("exp".into(), json!((now + self.expires_in).timestamp()));
         if let Some(sub) = &self.subject {
             payload.insert("sub".into(), json!(sub));

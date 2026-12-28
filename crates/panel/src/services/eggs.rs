@@ -22,7 +22,10 @@ pub struct ResolvedEgg {
 }
 
 pub async fn load_egg(db: &Db, id: u32) -> Result<Option<Egg>> {
-    Ok(sqlx::query_as::<_, Egg>("SELECT * FROM eggs WHERE id = ?").bind(id).fetch_optional(db).await?)
+    Ok(sqlx::query_as::<_, Egg>("SELECT * FROM eggs WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db)
+        .await?)
 }
 
 pub async fn resolve(db: &Db, egg: &Egg) -> Result<ResolvedEgg> {
@@ -43,8 +46,16 @@ pub async fn resolve(db: &Db, egg: &Egg) -> Result<ResolvedEgg> {
         }
     };
     let denylist = match (egg.config_from, parent.as_ref()) {
-        (Some(_), Some(p)) => p.file_denylist.as_ref().map(|j| j.0.clone()).unwrap_or(json!([])),
-        _ => egg.file_denylist.as_ref().map(|j| j.0.clone()).unwrap_or(json!([])),
+        (Some(_), Some(p)) => p
+            .file_denylist
+            .as_ref()
+            .map(|j| j.0.clone())
+            .unwrap_or(json!([])),
+        _ => egg
+            .file_denylist
+            .as_ref()
+            .map(|j| j.0.clone())
+            .unwrap_or(json!([])),
     };
     let script_install = if egg.script_install.is_some() || egg.copy_script_from.is_none() {
         egg.script_install.clone()
@@ -53,13 +64,22 @@ pub async fn resolve(db: &Db, egg: &Egg) -> Result<ResolvedEgg> {
     };
     Ok(ResolvedEgg {
         config_files: pick(&egg.config_files, parent.as_ref().map(|p| &p.config_files)),
-        config_startup: pick(&egg.config_startup, parent.as_ref().map(|p| &p.config_startup)),
+        config_startup: pick(
+            &egg.config_startup,
+            parent.as_ref().map(|p| &p.config_startup),
+        ),
         config_logs: pick(&egg.config_logs, parent.as_ref().map(|p| &p.config_logs)),
         config_stop: pick(&egg.config_stop, parent.as_ref().map(|p| &p.config_stop)),
         file_denylist: denylist,
         script_install,
-        script_container: script.as_ref().map(|s| s.script_container.clone()).unwrap_or_else(|| egg.script_container.clone()),
-        script_entry: script.as_ref().map(|s| s.script_entry.clone()).unwrap_or_else(|| egg.script_entry.clone()),
+        script_container: script
+            .as_ref()
+            .map(|s| s.script_container.clone())
+            .unwrap_or_else(|| egg.script_container.clone()),
+        script_entry: script
+            .as_ref()
+            .map(|s| s.script_entry.clone())
+            .unwrap_or_else(|| egg.script_entry.clone()),
     })
 }
 
@@ -73,14 +93,24 @@ fn json_text(v: Option<&Value>) -> Option<String> {
 
 /// Parse an egg export, converting PTDL_v1 into PTDL_v2 like Pterodactyl does.
 pub fn parse_export(raw: &Value) -> Result<Value> {
-    let version = raw.pointer("/meta/version").and_then(|v| v.as_str()).unwrap_or("");
+    let version = raw
+        .pointer("/meta/version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let mut egg = raw.clone();
     match version {
         "PTDL_v2" => {}
         "PTDL_v1" => {
             let images: Vec<String> = match raw.get("images").and_then(|v| v.as_array()) {
-                Some(a) => a.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
-                None => vec![raw.get("image").and_then(|v| v.as_str()).unwrap_or("nil").to_string()],
+                Some(a) => a
+                    .iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect(),
+                None => vec![raw
+                    .get("image")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("nil")
+                    .to_string()],
             };
             let mut map = serde_json::Map::new();
             for i in images {
@@ -100,7 +130,12 @@ pub fn parse_export(raw: &Value) -> Result<Value> {
         }
         _ => bail!("The JSON file provided is not in a format that can be recognized."),
     }
-    if egg.get("name").and_then(|v| v.as_str()).map(|s| s.is_empty()).unwrap_or(true) {
+    if egg
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.is_empty())
+        .unwrap_or(true)
+    {
         bail!("The egg is missing a name.");
     }
     Ok(egg)
@@ -108,14 +143,26 @@ pub fn parse_export(raw: &Value) -> Result<Value> {
 
 fn rules_text(v: Option<&Value>) -> String {
     match v {
-        Some(Value::Array(a)) => a.iter().filter_map(|r| r.as_str()).collect::<Vec<_>>().join("|"),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|r| r.as_str())
+            .collect::<Vec<_>>()
+            .join("|"),
         Some(Value::String(s)) => s.clone(),
         _ => String::new(),
     }
 }
 
 fn denylist_json(v: Option<&Value>) -> String {
-    let list: Vec<Value> = v.and_then(|v| v.as_array()).map(|a| a.iter().filter(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false)).cloned().collect()).unwrap_or_default();
+    let list: Vec<Value> = v
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter(|x| x.as_str().map(|s| !s.is_empty()).unwrap_or(false))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     serde_json::to_string(&list).unwrap()
 }
 
@@ -150,7 +197,11 @@ pub async fn import(conn: &mut MySqlConnection, nest_id: u32, egg: &Value) -> Re
     Ok(id)
 }
 
-async fn insert_variables(conn: &mut MySqlConnection, egg_id: u32, vars: Option<&Value>) -> Result<()> {
+async fn insert_variables(
+    conn: &mut MySqlConnection,
+    egg_id: u32,
+    vars: Option<&Value>,
+) -> Result<()> {
     for v in vars.and_then(|v| v.as_array()).cloned().unwrap_or_default() {
         let b = |k: &str| v.get(k).and_then(crate::error::as_bool).unwrap_or(false);
         sqlx::query(
@@ -173,7 +224,12 @@ async fn insert_variables(conn: &mut MySqlConnection, egg_id: u32, vars: Option<
 /// Update an existing egg in place from an export (Pterodactyl's "update egg
 /// from file"): replaces config and scripts, upserts variables by env name and
 /// removes variables no longer present.
-pub async fn update_from_export(conn: &mut MySqlConnection, egg_id: u32, egg: &Value) -> Result<()> {
+#[allow(dead_code)]
+pub async fn update_from_export(
+    conn: &mut MySqlConnection,
+    egg_id: u32,
+    egg: &Value,
+) -> Result<()> {
     let g = |p: &str| egg.pointer(p);
     sqlx::query(
         "UPDATE eggs SET author = ?, name = ?, description = ?, features = ?, docker_images = ?, file_denylist = ?, update_url = ?, config_files = ?, config_startup = ?, config_logs = ?, config_stop = ?, startup = ?, script_container = ?, script_entry = ?, script_install = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?",
@@ -196,8 +252,15 @@ pub async fn update_from_export(conn: &mut MySqlConnection, egg_id: u32, egg: &V
     .bind(egg_id)
     .execute(&mut *conn)
     .await?;
-    let existing: Vec<EggVariable> = sqlx::query_as("SELECT * FROM egg_variables WHERE egg_id = ?").bind(egg_id).fetch_all(&mut *conn).await?;
-    let vars = egg.get("variables").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let existing: Vec<EggVariable> = sqlx::query_as("SELECT * FROM egg_variables WHERE egg_id = ?")
+        .bind(egg_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let vars = egg
+        .get("variables")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut keep = vec![];
     for v in &vars {
         let env = v.get("env_variable").and_then(|x| x.as_str()).unwrap_or("");
@@ -219,8 +282,13 @@ pub async fn update_from_export(conn: &mut MySqlConnection, egg_id: u32, egg: &V
         }
     }
     for ex in existing.iter().filter(|e| !keep.contains(&e.id)) {
-        if !vars.iter().any(|v| v.get("env_variable").and_then(|x| x.as_str()) == Some(ex.env_variable.as_str())) {
-            sqlx::query("DELETE FROM egg_variables WHERE id = ?").bind(ex.id).execute(&mut *conn).await?;
+        if !vars.iter().any(|v| {
+            v.get("env_variable").and_then(|x| x.as_str()) == Some(ex.env_variable.as_str())
+        }) {
+            sqlx::query("DELETE FROM egg_variables WHERE id = ?")
+                .bind(ex.id)
+                .execute(&mut *conn)
+                .await?;
         }
     }
     Ok(())
@@ -228,7 +296,9 @@ pub async fn update_from_export(conn: &mut MySqlConnection, egg_id: u32, egg: &V
 
 fn parse_json_text(s: &Option<String>) -> Value {
     match s {
-        Some(t) if !t.is_empty() => serde_json::from_str(t).unwrap_or_else(|_| Value::String(t.clone())),
+        Some(t) if !t.is_empty() => {
+            serde_json::from_str(t).unwrap_or_else(|_| Value::String(t.clone()))
+        }
         _ => Value::Null,
     }
 }
@@ -236,7 +306,11 @@ fn parse_json_text(s: &Option<String>) -> Value {
 /// Export an egg as Pterodactyl's PTDL_v2 JSON.
 pub async fn export(db: &Db, egg: &Egg) -> Result<Value> {
     let r = resolve(db, egg).await?;
-    let vars: Vec<EggVariable> = sqlx::query_as("SELECT * FROM egg_variables WHERE egg_id = ? ORDER BY id").bind(egg.id).fetch_all(db).await?;
+    let vars: Vec<EggVariable> =
+        sqlx::query_as("SELECT * FROM egg_variables WHERE egg_id = ? ORDER BY id")
+            .bind(egg.id)
+            .fetch_all(db)
+            .await?;
     let variables: Vec<Value> = vars
         .iter()
         .map(|v| {
@@ -294,7 +368,9 @@ static DEFAULT_EGGS: &[(&str, &str, &str, &[&str])] = &[
 
 /// Seed default nests/eggs when the nests table is empty.
 pub async fn seed_defaults(db: &Db) -> Result<usize> {
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nests").fetch_one(db).await?;
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nests")
+        .fetch_one(db)
+        .await?;
     if n > 0 {
         return Ok(0);
     }
@@ -309,7 +385,8 @@ pub async fn seed_defaults(db: &Db) -> Result<usize> {
             .await?;
         let nest_id = res.last_insert_id() as u32;
         for raw in eggs.iter() {
-            let v: Value = serde_json::from_str(raw).map_err(|e| anyhow!("bad bundled egg: {e}"))?;
+            let v: Value =
+                serde_json::from_str(raw).map_err(|e| anyhow!("bad bundled egg: {e}"))?;
             let parsed = parse_export(&v)?;
             import(&mut tx, nest_id, &parsed).await?;
             count += 1;

@@ -377,4 +377,3 @@ pub struct User {
     pub created_at: Ts,
     pub updated_at: Ts,
 }
-

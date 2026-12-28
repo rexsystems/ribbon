@@ -678,7 +678,10 @@ async fn configure(
         std::fs::create_dir_all(parent)?;
     }
     cfg.write_to(target)?;
-    println!("Successfully configured ribbon-wings at {}", target.display());
+    println!(
+        "Successfully configured ribbon-wings at {}",
+        target.display()
+    );
     Ok(())
 }
 

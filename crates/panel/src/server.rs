@@ -1,9 +1,9 @@
 //! HTTP server assembly.
 
-use std::net::SocketAddr;
 use axum::http::HeaderValue;
 use axum::routing::get;
 use axum::{middleware, Router};
+use std::net::SocketAddr;
 use tower_http::compression::CompressionLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
@@ -12,10 +12,19 @@ use crate::state::AppState;
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .nest("/api/application", crate::api::application::routes().layer(middleware::from_fn_with_state(state.clone(), application_rate_limit)))
+        .nest(
+            "/api/application",
+            crate::api::application::routes().layer(middleware::from_fn_with_state(
+                state.clone(),
+                application_rate_limit,
+            )),
+        )
         .nest("/api/client", crate::api::client::routes())
         .merge(crate::web::routes())
-        .layer(middleware::from_fn_with_state(state.clone(), crate::auth::resolve));
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::resolve,
+        ));
 
     Router::new()
         .merge(api)
@@ -36,9 +45,16 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     let app = router(state.clone());
     crate::api::client::start_background(state.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("Ribbon {} listening on http://{addr} (APP_URL {})", env!("CARGO_PKG_VERSION"), state.config.app_url);
+    tracing::info!(
+        "Ribbon {} listening on http://{addr} (APP_URL {})",
+        env!("CARGO_PKG_VERSION"),
+        state.config.app_url
+    );
     // Laravel treats `/api/client/` and `/api/client` the same.
-    let app = tower::Layer::layer(&tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash(), app);
+    let app = tower::Layer::layer(
+        &tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash(),
+        app,
+    );
     axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<SocketAddr>(app))
         .with_graceful_shutdown(async {
             let ctrl_c = tokio::signal::ctrl_c();
@@ -68,9 +84,19 @@ async fn application_rate_limit(
         None => crate::auth::client_ip(&parts, &state).to_string(),
     };
     let req = axum::extract::Request::from_parts(parts, body);
-    let per = crate::api::client::common::env_int(&state, "APP_API_APPLICATION_RATELIMIT", 256).max(1) as u32;
-    if !state.limiter.hit(&format!("api.application:{key}"), per, std::time::Duration::from_secs(60)) {
-        return crate::error::ApiError::new(axum::http::StatusCode::TOO_MANY_REQUESTS, "ThrottleRequestsException", "Too Many Attempts.").into_response();
+    let per = crate::api::client::common::env_int(&state, "APP_API_APPLICATION_RATELIMIT", 256)
+        .max(1) as u32;
+    if !state.limiter.hit(
+        &format!("api.application:{key}"),
+        per,
+        std::time::Duration::from_secs(60),
+    ) {
+        return crate::error::ApiError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "ThrottleRequestsException",
+            "Too Many Attempts.",
+        )
+        .into_response();
     }
     next.run(req).await
 }

@@ -21,7 +21,6 @@ tower-http = { version = "0.6", features = ["compression-gzip", "compression-br"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "mysql", "chrono", "json", "macros", "migrate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde_yaml = "0.9"
 serde_urlencoded = "0.7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -44,7 +43,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 rust-embed = { version = "8", features = ["include-exclude"] }
 mime_guess = "2"
-cron = "0.15"
 regex = "1"
 parking_lot = "0.12"
 ipnet = "2"

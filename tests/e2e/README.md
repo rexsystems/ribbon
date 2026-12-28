@@ -37,10 +37,11 @@ It prints a pass/fail table and exits non-zero on any failure.
 
 Requirements: Docker, a MariaDB/MySQL reachable as root (by default the
 `ptero-db` container on 127.0.0.1:3306, root/root), the `ribbon-wings/yolk:test`
-and `alpine:3.20` images, built binaries, and Python 3 with `paramiko` and
-`websockets`:
+(built from `tests/e2e/yolk`) and `alpine:3.20` images, built binaries, and
+Python 3 with `paramiko` and `websockets`:
 
 ```sh
+docker build -t ribbon-wings/yolk:test tests/e2e/yolk && docker pull alpine:3.20
 python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install paramiko websockets
 docker pull chrislusf/seaweedfs   # optional, enables the S3 steps
 /tmp/rx-e2e-venv/bin/python tests/e2e/full_stack.py

@@ -47,19 +47,25 @@ pub struct ListQuery {
 }
 
 impl ListQuery {
+    #[allow(dead_code)]
     pub fn includes(&self, name: &str) -> bool {
         self.include.iter().any(|i| i == name)
     }
     pub fn filter(&self, name: &str) -> Option<&str> {
-        self.filters.get(name).map(|s| s.as_str()).filter(|s| !s.is_empty())
+        self.filters
+            .get(name)
+            .map(|s| s.as_str())
+            .filter(|s| !s.is_empty())
     }
     pub fn get(&self, name: &str) -> Option<&str> {
         self.raw.get(name).map(|s| s.as_str())
     }
+    #[allow(dead_code)]
     pub fn offset(&self) -> u64 {
         (self.page.saturating_sub(1)) * self.per_page
     }
     /// Sort column and direction from `sort=field` / `sort=-field`, limited to `allowed`.
+    #[allow(dead_code)]
     pub fn sort_by(&self, allowed: &[&str]) -> Option<(String, &'static str)> {
         let s = self.sort.as_deref()?;
         let (field, dir) = match s.strip_prefix('-') {
@@ -69,6 +75,7 @@ impl ListQuery {
         allowed.contains(&field).then(|| (field.to_string(), dir))
     }
     /// Reject includes that aren't allowed for the resource, like Fractal does.
+    #[allow(dead_code)]
     pub fn check_includes(&self, allowed: &[&str]) -> Result<(), ApiError> {
         for inc in &self.include {
             let top = inc.split('.').next().unwrap_or(inc);
@@ -87,14 +94,25 @@ impl<S: Send + Sync> FromRequestParts<S> for ListQuery {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let Query(pairs): Query<Vec<(String, String)>> = Query::try_from_uri(&parts.uri).unwrap_or(Query(vec![]));
-        let mut q = ListQuery { page: 1, per_page: 50, ..Default::default() };
+        let Query(pairs): Query<Vec<(String, String)>> =
+            Query::try_from_uri(&parts.uri).unwrap_or(Query(vec![]));
+        let mut q = ListQuery {
+            page: 1,
+            per_page: 50,
+            ..Default::default()
+        };
         for (k, v) in pairs {
             if let Some(f) = k.strip_prefix("filter[").and_then(|r| r.strip_suffix(']')) {
                 q.filters.insert(f.to_string(), v.clone());
             }
             match k.as_str() {
-                "include" => q.include = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                "include" => {
+                    q.include = v
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                }
                 "page" => q.page = v.parse().unwrap_or(1).max(1),
                 "per_page" => q.per_page = v.parse().unwrap_or(50),
                 "sort" => q.sort = Some(v.clone()),
@@ -110,6 +128,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ListQuery {
 }
 
 /// Wrap a page of items with Pterodactyl's pagination meta.
+#[allow(dead_code)]
 pub fn paginated(data: Vec<Value>, total: u64, q: &ListQuery, base_url: &str) -> Value {
     let per_page = q.per_page.max(1);
     let total_pages = total.div_ceil(per_page).max(1);
@@ -137,6 +156,7 @@ pub fn paginated(data: Vec<Value>, total: u64, q: &ListQuery, base_url: &str) ->
 }
 
 /// Attach `relationships.{name}` to a fractal item.
+#[allow(dead_code)]
 pub fn with_relationship(mut it: Value, name: &str, rel: Value) -> Value {
     if let Some(attrs) = it.get_mut("attributes").and_then(|a| a.as_object_mut()) {
         let rels = attrs.entry("relationships").or_insert_with(|| json!({}));

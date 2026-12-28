@@ -30,7 +30,15 @@ pub struct Activity {
 
 impl Activity {
     pub fn new(event: &str) -> Self {
-        Activity { event: event.into(), ip: "127.0.0.1".into(), actor_id: None, api_key_id: None, description: None, properties: json!({}), subjects: vec![] }
+        Activity {
+            event: event.into(),
+            ip: "127.0.0.1".into(),
+            actor_id: None,
+            api_key_id: None,
+            description: None,
+            properties: json!({}),
+            subjects: vec![],
+        }
     }
     /// Actor, IP and API key from the authenticated request.
     pub fn by(mut self, auth: &Auth) -> Self {

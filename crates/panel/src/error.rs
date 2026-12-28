@@ -14,7 +14,11 @@ pub struct FieldError {
 #[derive(Debug)]
 pub enum ApiError {
     /// Generic error with a status, an exception-style code and a message.
-    Http { status: StatusCode, code: &'static str, detail: String },
+    Http {
+        status: StatusCode,
+        code: &'static str,
+        detail: String,
+    },
     Validation(Vec<FieldError>),
     Internal(anyhow::Error),
 }
@@ -23,16 +27,32 @@ pub type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     pub fn new(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
-        ApiError::Http { status, code, detail: detail.into() }
+        ApiError::Http {
+            status,
+            code,
+            detail: detail.into(),
+        }
     }
     pub fn not_found() -> Self {
-        Self::new(StatusCode::NOT_FOUND, "NotFoundHttpException", "The requested resource could not be found on the server.")
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "NotFoundHttpException",
+            "The requested resource could not be found on the server.",
+        )
     }
     pub fn unauthenticated() -> Self {
-        Self::new(StatusCode::UNAUTHORIZED, "AuthenticationException", "Unauthenticated.")
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "AuthenticationException",
+            "Unauthenticated.",
+        )
     }
     pub fn forbidden() -> Self {
-        Self::new(StatusCode::FORBIDDEN, "AccessDeniedHttpException", "This action is unauthorized.")
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "AccessDeniedHttpException",
+            "This action is unauthorized.",
+        )
     }
     pub fn forbidden_msg(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, "AccessDeniedHttpException", msg)
@@ -47,13 +67,22 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "DisplayException", msg)
     }
     pub fn too_many(msg: impl Into<String>) -> Self {
-        Self::new(StatusCode::TOO_MANY_REQUESTS, "TooManyRequestsHttpException", msg)
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "TooManyRequestsHttpException",
+            msg,
+        )
     }
+    #[allow(dead_code)]
     pub fn daemon(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "DaemonConnectionException", msg)
     }
     pub fn field(field: &str, rule: &str, detail: impl Into<String>) -> Self {
-        ApiError::Validation(vec![FieldError { field: field.into(), rule: rule.into(), detail: detail.into() }])
+        ApiError::Validation(vec![FieldError {
+            field: field.into(),
+            rule: rule.into(),
+            detail: detail.into(),
+        }])
     }
 }
 
@@ -75,9 +104,14 @@ impl From<anyhow::Error> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, body) = match self {
-            ApiError::Http { status, code, detail } => {
-                (status, json!({ "errors": [{ "code": code, "status": status.as_u16().to_string(), "detail": detail }] }))
-            }
+            ApiError::Http {
+                status,
+                code,
+                detail,
+            } => (
+                status,
+                json!({ "errors": [{ "code": code, "status": status.as_u16().to_string(), "detail": detail }] }),
+            ),
             ApiError::Validation(errs) => {
                 let list: Vec<Value> = errs
                     .into_iter()
@@ -110,7 +144,11 @@ impl Validator {
     }
     pub fn add(&mut self, field: &str, rule: &str, detail: impl Into<String>) {
         if !self.errors.iter().any(|e| e.field == field) {
-            self.errors.push(FieldError { field: field.into(), rule: rule.into(), detail: detail.into() });
+            self.errors.push(FieldError {
+                field: field.into(),
+                rule: rule.into(),
+                detail: detail.into(),
+            });
         }
     }
     fn label(field: &str) -> String {
@@ -126,36 +164,70 @@ impl Validator {
             _ => true,
         };
         if !ok {
-            self.add(field, "required", format!("The {} field is required.", Self::label(field)));
+            self.add(
+                field,
+                "required",
+                format!("The {} field is required.", Self::label(field)),
+            );
         }
         ok
     }
+    #[allow(dead_code)]
     pub fn string_max(&mut self, body: &Value, field: &str, max: usize) {
         if let Some(v) = lookup(body, field) {
             match v {
                 Value::Null => {}
                 Value::String(s) if s.chars().count() <= max => {}
-                Value::String(_) => self.add(field, "max", format!("The {} may not be greater than {} characters.", Self::label(field), max)),
-                _ => self.add(field, "string", format!("The {} must be a string.", Self::label(field))),
+                Value::String(_) => self.add(
+                    field,
+                    "max",
+                    format!(
+                        "The {} may not be greater than {} characters.",
+                        Self::label(field),
+                        max
+                    ),
+                ),
+                _ => self.add(
+                    field,
+                    "string",
+                    format!("The {} must be a string.", Self::label(field)),
+                ),
             }
         }
     }
+    #[allow(dead_code)]
     pub fn integer(&mut self, body: &Value, field: &str, min: Option<i64>, max: Option<i64>) {
         if let Some(v) = lookup(body, field) {
             if v.is_null() {
                 return;
             }
             match as_i64(v) {
-                None => self.add(field, "integer", format!("The {} must be an integer.", Self::label(field))),
+                None => self.add(
+                    field,
+                    "integer",
+                    format!("The {} must be an integer.", Self::label(field)),
+                ),
                 Some(n) => {
                     if let Some(m) = min {
                         if n < m {
-                            self.add(field, "min", format!("The {} must be at least {}.", Self::label(field), m));
+                            self.add(
+                                field,
+                                "min",
+                                format!("The {} must be at least {}.", Self::label(field), m),
+                            );
                         }
                     }
                     if let Some(m) = max {
                         if n > m {
-                            self.add(field, "max", format!("The {} may not be greater than {}.", Self::label(field), m));
+                            self.add(
+                                field,
+                                "max",
+                                format!(
+                                    "The {} may not be greater than {}.",
+                                    Self::label(field),
+                                    m
+                                ),
+                            );
                         }
                     }
                 }
@@ -164,9 +236,17 @@ impl Validator {
     }
     pub fn email(&mut self, body: &Value, field: &str) {
         if let Some(Value::String(s)) = lookup(body, field) {
-            let ok = s.len() <= 191 && s.contains('@') && !s.starts_with('@') && !s.ends_with('@') && !s.contains(char::is_whitespace);
+            let ok = s.len() <= 191
+                && s.contains('@')
+                && !s.starts_with('@')
+                && !s.ends_with('@')
+                && !s.contains(char::is_whitespace);
             if !ok {
-                self.add(field, "email", format!("The {} must be a valid email address.", Self::label(field)));
+                self.add(
+                    field,
+                    "email",
+                    format!("The {} must be a valid email address.", Self::label(field)),
+                );
             }
         }
     }
@@ -190,7 +270,9 @@ pub fn lookup<'a>(body: &'a Value, path: &str) -> Option<&'a Value> {
 /// Lenient integer reading: numbers, numeric strings and booleans, like PHP.
 pub fn as_i64(v: &Value) -> Option<i64> {
     match v {
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
         Value::String(s) => s.trim().parse().ok(),
         Value::Bool(b) => Some(*b as i64),
         _ => None,

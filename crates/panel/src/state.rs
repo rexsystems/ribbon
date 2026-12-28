@@ -13,6 +13,7 @@ pub struct Inner {
     pub enc: Encrypter,
     /// HTTP client for talking to nodes (ribbon-wings / Wings).
     pub http: reqwest::Client,
+    #[allow(dead_code)]
     pub started: std::time::Instant,
     pub limiter: crate::ratelimit::Limiter,
 }
@@ -33,7 +34,14 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(30))
             .pool_idle_timeout(std::time::Duration::from_secs(60))
             .build()?;
-        Ok(AppState(Arc::new(Inner { config, db, enc, http, started: std::time::Instant::now(), limiter: Default::default() })))
+        Ok(AppState(Arc::new(Inner {
+            config,
+            db,
+            enc,
+            http,
+            started: std::time::Instant::now(),
+            limiter: Default::default(),
+        })))
     }
 
     /// Absolute URL for a panel path.

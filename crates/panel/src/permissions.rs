@@ -2,7 +2,14 @@
 
 use serde_json::{json, Value};
 
-pub const GROUPS: &[(&str, &str, &[(&str, &str)])] = &[
+/// A permission group: name, description and its `(permission, description)` pairs.
+pub type PermissionGroup = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+pub const GROUPS: &[PermissionGroup] = &[
     ("websocket", "Allows the user to connect to the server websocket, giving them access to view console output and realtime server stats.", &[("connect", "Allows a user to connect to the websocket instance for a server to stream the console.")]),
     ("control", "Permissions that control a user's ability to control the power state of a server, or send commands.", &[
         ("console", "Allows a user to send commands to the server instance via the console."),
@@ -64,12 +71,20 @@ pub const GROUPS: &[(&str, &str, &[(&str, &str)])] = &[
 ];
 
 /// Every valid `group.key` permission string.
+#[allow(dead_code)]
 pub fn all() -> Vec<String> {
-    GROUPS.iter().flat_map(|(g, _, keys)| keys.iter().map(move |(k, _)| format!("{g}.{k}"))).collect()
+    GROUPS
+        .iter()
+        .flat_map(|(g, _, keys)| keys.iter().map(move |(k, _)| format!("{g}.{k}")))
+        .collect()
 }
 
 pub fn is_valid(p: &str) -> bool {
-    GROUPS.iter().any(|(g, _, keys)| p.split_once('.').map(|(pg, pk)| pg == *g && keys.iter().any(|(k, _)| *k == pk)).unwrap_or(false))
+    GROUPS.iter().any(|(g, _, keys)| {
+        p.split_once('.')
+            .map(|(pg, pk)| pg == *g && keys.iter().any(|(k, _)| *k == pk))
+            .unwrap_or(false)
+    })
 }
 
 /// `GET /api/client/permissions` payload.

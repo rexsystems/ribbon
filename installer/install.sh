@@ -12,7 +12,8 @@
 set -euo pipefail
 
 VERSION="${RIBBON_VERSION:-latest}"
-REPO="${RIBBON_REPO:-rexsystems/ribbon}"
+# The old repo name keeps working after a rename (GitHub redirects it).
+REPO="${RIBBON_REPO:-rexsystems/rexactyl}"
 BIN_DIR="/usr/local/bin"
 ENV_FILE="/etc/ribbon/.env"
 

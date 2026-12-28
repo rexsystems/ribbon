@@ -14,6 +14,7 @@ pub struct Config {
     pub app_key: Vec<u8>,
     pub app_url: String,
     pub app_name: String,
+    #[allow(dead_code)]
     pub app_timezone: String,
     pub listen: String,
     pub db: DbConfig,
@@ -37,8 +38,15 @@ impl DbConfig {
         let user = urlencode(&self.username);
         let pass = urlencode(&self.password);
         match &self.socket {
-            Some(sock) => format!("mysql://{user}:{pass}@localhost/{}?socket={}", self.database, urlencode(sock)),
-            None => format!("mysql://{user}:{pass}@{}:{}/{}", self.host, self.port, self.database),
+            Some(sock) => format!(
+                "mysql://{user}:{pass}@localhost/{}?socket={}",
+                self.database,
+                urlencode(sock)
+            ),
+            None => format!(
+                "mysql://{user}:{pass}@{}:{}/{}",
+                self.host, self.port, self.database
+            ),
         }
     }
 }
@@ -69,10 +77,14 @@ pub fn parse_env(text: &str) -> HashMap<String, String> {
             continue;
         }
         let line = line.strip_prefix("export ").unwrap_or(line);
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let k = k.trim().to_string();
         let v = v.trim();
-        let v = if (v.starts_with('"') && v.ends_with('"') && v.len() >= 2) || (v.starts_with('\'') && v.ends_with('\'') && v.len() >= 2) {
+        let v = if (v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+            || (v.starts_with('\'') && v.ends_with('\'') && v.len() >= 2)
+        {
             let inner = &v[1..v.len() - 1];
             if v.starts_with('"') {
                 inner.replace("\\n", "\n").replace("\\\"", "\"")
@@ -96,13 +108,19 @@ pub fn update_env_file(path: &Path, values: &[(&str, String)]) -> Result<()> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut lines: Vec<String> = text.lines().map(|s| s.to_string()).collect();
     for (key, value) in values {
-        let quoted = if value.is_empty() || value.contains(|c: char| c.is_whitespace() || c == '#' || c == '"' || c == '\'' || c == '$') {
+        let quoted = if value.is_empty()
+            || value.contains(|c: char| {
+                c.is_whitespace() || c == '#' || c == '"' || c == '\'' || c == '$'
+            }) {
             format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
         } else {
             value.clone()
         };
         let new_line = format!("{key}={quoted}");
-        if let Some(l) = lines.iter_mut().find(|l| l.trim_start().starts_with(&format!("{key}="))) {
+        if let Some(l) = lines
+            .iter_mut()
+            .find(|l| l.trim_start().starts_with(&format!("{key}=")))
+        {
             *l = new_line;
         } else {
             lines.push(new_line);
@@ -126,7 +144,9 @@ pub fn update_env_file(path: &Path, values: &[(&str, String)]) -> Result<()> {
 pub fn decode_app_key(key: &str) -> Result<Vec<u8>> {
     use base64::Engine;
     let bytes = if let Some(b) = key.strip_prefix("base64:") {
-        base64::engine::general_purpose::STANDARD.decode(b).context("APP_KEY is not valid base64")?
+        base64::engine::general_purpose::STANDARD
+            .decode(b)
+            .context("APP_KEY is not valid base64")?
     } else {
         key.as_bytes().to_vec()
     };
@@ -138,7 +158,11 @@ pub fn decode_app_key(key: &str) -> Result<Vec<u8>> {
 
 /// Default locations searched for the env file, in order.
 pub fn default_env_paths() -> Vec<PathBuf> {
-    vec![PathBuf::from("/etc/ribbon/.env"), PathBuf::from(".env"), PathBuf::from("/var/www/pterodactyl/.env")]
+    vec![
+        PathBuf::from("/etc/ribbon/.env"),
+        PathBuf::from(".env"),
+        PathBuf::from("/var/www/pterodactyl/.env"),
+    ]
 }
 
 pub fn find_env_path(explicit: Option<&Path>) -> PathBuf {
@@ -155,15 +179,26 @@ pub fn find_env_path(explicit: Option<&Path>) -> PathBuf {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let mut raw = parse_env(&text);
         // Real environment variables win over the file, like Laravel.
         for (k, v) in std::env::vars() {
-            if k.starts_with("APP_") || k.starts_with("DB_") || k.starts_with("MAIL_") || k.starts_with("RIBBON_") || k == "TRUSTED_PROXIES" {
+            if k.starts_with("APP_")
+                || k.starts_with("DB_")
+                || k.starts_with("MAIL_")
+                || k.starts_with("RIBBON_")
+                || k == "TRUSTED_PROXIES"
+            {
                 raw.insert(k, v);
             }
         }
-        let get = |k: &str, d: &str| raw.get(k).cloned().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string());
+        let get = |k: &str, d: &str| {
+            raw.get(k)
+                .cloned()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| d.to_string())
+        };
         let app_key = decode_app_key(&get("APP_KEY", ""))?;
         let trusted_proxies = get("TRUSTED_PROXIES", "")
             .split(',')
@@ -172,13 +207,17 @@ impl Config {
                 if s.is_empty() || s == "*" {
                     return None;
                 }
-                s.parse::<ipnet::IpNet>().ok().or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
+                s.parse::<ipnet::IpNet>()
+                    .ok()
+                    .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
             })
             .collect();
         Ok(Config {
             path: path.to_path_buf(),
             app_key,
-            app_url: get("APP_URL", "http://localhost").trim_end_matches('/').to_string(),
+            app_url: get("APP_URL", "http://localhost")
+                .trim_end_matches('/')
+                .to_string(),
             app_name: get("APP_NAME", "Ribbon"),
             app_timezone: get("APP_TIMEZONE", "UTC"),
             listen: get("RIBBON_LISTEN", "127.0.0.1:8100"),
@@ -206,7 +245,10 @@ impl Config {
     }
 
     pub fn trust_all_proxies(&self) -> bool {
-        self.raw.get("TRUSTED_PROXIES").map(|v| v.trim() == "*").unwrap_or(false)
+        self.raw
+            .get("TRUSTED_PROXIES")
+            .map(|v| v.trim() == "*")
+            .unwrap_or(false)
     }
 }
 

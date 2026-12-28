@@ -35,7 +35,12 @@ pub async fn connect(cfg: &DbConfig, max: u32) -> Result<Db> {
         })
         .connect_with(opts)
         .await
-        .with_context(|| format!("connecting to MySQL at {}:{}/{}", cfg.host, cfg.port, cfg.database))?;
+        .with_context(|| {
+            format!(
+                "connecting to MySQL at {}:{}/{}",
+                cfg.host, cfg.port, cfg.database
+            )
+        })?;
     Ok(pool)
 }
 
@@ -57,15 +62,22 @@ pub async fn migrate(db: &Db) -> Result<bool> {
     let mut conn = db.acquire().await?;
     conn.execute("SET FOREIGN_KEY_CHECKS=0").await?;
     for stmt in split_sql(SCHEMA) {
-        conn.execute(stmt.as_str()).await.with_context(|| format!("creating schema: {}", &stmt[..stmt.len().min(80)]))?;
+        conn.execute(stmt.as_str())
+            .await
+            .with_context(|| format!("creating schema: {}", &stmt[..stmt.len().min(80)]))?;
     }
     conn.execute("SET FOREIGN_KEY_CHECKS=1").await?;
     // Record Pterodactyl's migrations as applied, so the database stays usable by
     // Pterodactyl too (`php artisan migrate` sees nothing to do).
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM migrations").fetch_one(&mut *conn).await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
+        .fetch_one(&mut *conn)
+        .await?;
     if count == 0 {
         for name in MIGRATION_NAMES.lines().filter(|l| !l.trim().is_empty()) {
-            sqlx::query("INSERT INTO migrations (migration, batch) VALUES (?, 1)").bind(name.trim()).execute(&mut *conn).await?;
+            sqlx::query("INSERT INTO migrations (migration, batch) VALUES (?, 1)")
+                .bind(name.trim())
+                .execute(&mut *conn)
+                .await?;
         }
     }
     Ok(true)
@@ -74,7 +86,12 @@ pub async fn migrate(db: &Db) -> Result<bool> {
 async fn check_existing(db: &Db) -> Result<()> {
     // Older Pterodactyl versions miss a few columns; tell the operator to update
     // Pterodactyl (or run its migrations) first rather than guessing.
-    let needed = [("activity_logs", "api_key_id"), ("servers", "installed_at"), ("eggs", "force_outgoing_ip"), ("api_keys", "expires_at")];
+    let needed = [
+        ("activity_logs", "api_key_id"),
+        ("servers", "installed_at"),
+        ("eggs", "force_outgoing_ip"),
+        ("api_keys", "expires_at"),
+    ];
     for (table, column) in needed {
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?")
             .bind(table)
@@ -111,7 +128,12 @@ fn split_sql(sql: &str) -> Vec<String> {
 /// Read a value from the `settings` table (Laravel style keys like
 /// `settings::app:name`).
 pub async fn setting(db: &Db, key: &str) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar("SELECT value FROM settings WHERE `key` = ?").bind(format!("settings::{key}")).fetch_optional(db).await?)
+    Ok(
+        sqlx::query_scalar("SELECT value FROM settings WHERE `key` = ?")
+            .bind(format!("settings::{key}"))
+            .fetch_optional(db)
+            .await?,
+    )
 }
 
 pub async fn set_setting(db: &Db, key: &str, value: Option<&str>) -> Result<()> {
@@ -121,7 +143,10 @@ pub async fn set_setting(db: &Db, key: &str, value: Option<&str>) -> Result<()> 
             sqlx::query("INSERT INTO settings (`key`, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)").bind(&k).bind(v).execute(db).await?;
         }
         None => {
-            sqlx::query("DELETE FROM settings WHERE `key` = ?").bind(&k).execute(db).await?;
+            sqlx::query("DELETE FROM settings WHERE `key` = ?")
+                .bind(&k)
+                .execute(db)
+                .await?;
         }
     }
     Ok(())

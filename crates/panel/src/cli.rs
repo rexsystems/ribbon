@@ -12,7 +12,11 @@ use crate::crypto;
 use crate::state::AppState;
 
 #[derive(Parser)]
-#[command(name = "ribbon", version, about = "Ribbon: a fast, lightweight game server panel compatible with the Pterodactyl API")]
+#[command(
+    name = "ribbon",
+    version,
+    about = "Ribbon: a fast, lightweight game server panel compatible with the Pterodactyl API"
+)]
 struct Cli {
     /// Path to the .env file (default: /etc/ribbon/.env, ./.env, /var/www/pterodactyl/.env).
     #[arg(long, global = true, env = "RIBBON_ENV")]
@@ -105,7 +109,10 @@ struct Setup {
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "ribbon=info,tower_http=warn,sqlx=warn".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("RUST_LOG")
+                .unwrap_or_else(|_| "ribbon=info,tower_http=warn,sqlx=warn".into()),
+        )
         .with_target(false)
         .init();
     let env_path = config::find_env_path(cli.env.as_deref());
@@ -114,7 +121,9 @@ pub fn run() -> Result<()> {
         Cmd::Setup(s) => setup(s),
         Cmd::ImportPterodactyl { from, to, listen } => import_pterodactyl(&from, &to, &listen),
         cmd => {
-            let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
             rt.block_on(async move {
                 let cfg = Config::load(&env_path)?;
                 let pool_size = cfg.raw.get("DB_POOL").and_then(|v| v.parse().ok()).unwrap_or(16);
@@ -151,11 +160,18 @@ pub fn run() -> Result<()> {
 }
 
 fn new_app_key() -> String {
-    format!("base64:{}", base64::engine::general_purpose::STANDARD.encode(crypto::random_bytes(32)))
+    format!(
+        "base64:{}",
+        base64::engine::general_purpose::STANDARD.encode(crypto::random_bytes(32))
+    )
 }
 
 fn key_generate(path: &Path, force: bool) -> Result<()> {
-    let existing = std::fs::read_to_string(path).ok().map(|t| config::parse_env(&t)).and_then(|m| m.get("APP_KEY").cloned()).unwrap_or_default();
+    let existing = std::fs::read_to_string(path)
+        .ok()
+        .map(|t| config::parse_env(&t))
+        .and_then(|m| m.get("APP_KEY").cloned())
+        .unwrap_or_default();
     if !existing.is_empty() && !force {
         bail!("{} already has an APP_KEY. Changing it makes all encrypted data (node tokens, API keys, 2FA) unreadable. Use --force if you really mean it.", path.display());
     }
@@ -165,8 +181,15 @@ fn key_generate(path: &Path, force: bool) -> Result<()> {
 }
 
 fn setup(s: Setup) -> Result<()> {
-    let existing = std::fs::read_to_string(&s.path).ok().map(|t| config::parse_env(&t)).unwrap_or_default();
-    let key = existing.get("APP_KEY").cloned().filter(|k| !k.is_empty()).unwrap_or_else(new_app_key);
+    let existing = std::fs::read_to_string(&s.path)
+        .ok()
+        .map(|t| config::parse_env(&t))
+        .unwrap_or_default();
+    let key = existing
+        .get("APP_KEY")
+        .cloned()
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(new_app_key);
     config::update_env_file(
         &s.path,
         &[
@@ -181,7 +204,13 @@ fn setup(s: Setup) -> Result<()> {
             ("DB_DATABASE", s.db_name),
             ("DB_USERNAME", s.db_user),
             ("DB_PASSWORD", s.db_password),
-            ("MAIL_MAILER", existing.get("MAIL_MAILER").cloned().unwrap_or_else(|| "log".into())),
+            (
+                "MAIL_MAILER",
+                existing
+                    .get("MAIL_MAILER")
+                    .cloned()
+                    .unwrap_or_else(|| "log".into()),
+            ),
         ],
     )?;
     println!("Wrote {}", s.path.display());
@@ -190,20 +219,51 @@ fn setup(s: Setup) -> Result<()> {
 
 fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
     let src = from.join(".env");
-    let text = std::fs::read_to_string(&src).with_context(|| format!("reading {}", src.display()))?;
+    let text =
+        std::fs::read_to_string(&src).with_context(|| format!("reading {}", src.display()))?;
     let env = config::parse_env(&text);
     if env.get("APP_KEY").map(|k| k.is_empty()).unwrap_or(true) {
         bail!("{} has no APP_KEY", src.display());
     }
     let keys = [
-        "APP_KEY", "APP_URL", "APP_TIMEZONE", "APP_LOCALE", "DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD", "DB_SOCKET", "MAIL_MAILER", "MAIL_DRIVER", "MAIL_HOST",
-        "MAIL_PORT", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_ENCRYPTION", "MAIL_FROM_ADDRESS", "MAIL_FROM_NAME", "TRUSTED_PROXIES",
+        "APP_KEY",
+        "APP_URL",
+        "APP_TIMEZONE",
+        "APP_LOCALE",
+        "DB_HOST",
+        "DB_PORT",
+        "DB_DATABASE",
+        "DB_USERNAME",
+        "DB_PASSWORD",
+        "DB_SOCKET",
+        "MAIL_MAILER",
+        "MAIL_DRIVER",
+        "MAIL_HOST",
+        "MAIL_PORT",
+        "MAIL_USERNAME",
+        "MAIL_PASSWORD",
+        "MAIL_ENCRYPTION",
+        "MAIL_FROM_ADDRESS",
+        "MAIL_FROM_NAME",
+        "TRUSTED_PROXIES",
     ];
-    let mut values: Vec<(&str, String)> = keys.iter().filter_map(|k| env.get(*k).map(|v| (*k, v.clone()))).collect();
+    let mut values: Vec<(&str, String)> = keys
+        .iter()
+        .filter_map(|k| env.get(*k).map(|v| (*k, v.clone())))
+        .collect();
     values.push(("RIBBON_LISTEN", listen.to_string()));
-    values.push(("APP_NAME", env.get("APP_NAME").cloned().unwrap_or_else(|| "Ribbon".into())));
+    values.push((
+        "APP_NAME",
+        env.get("APP_NAME")
+            .cloned()
+            .unwrap_or_else(|| "Ribbon".into()),
+    ));
     config::update_env_file(to, &values)?;
-    println!("Copied APP_KEY, APP_URL, database and mail settings from {} to {}.", src.display(), to.display());
+    println!(
+        "Copied APP_KEY, APP_URL, database and mail settings from {} to {}.",
+        src.display(),
+        to.display()
+    );
     println!("Ribbon now reads the same database. Point your web server at {listen} instead of PHP-FPM, then start ribbon.");
     Ok(())
 }
@@ -236,6 +296,10 @@ async fn user_make(db: &crate::db::Db, u: UserMake) -> Result<()> {
     .execute(db)
     .await
     .context("creating the user (is the username or email taken?)")?;
-    println!("Created user {} ({uuid}){}", u.username, if u.admin { " as a root admin" } else { "" });
+    println!(
+        "Created user {} ({uuid}){}",
+        u.username,
+        if u.admin { " as a root admin" } else { "" }
+    );
     Ok(())
 }

@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      e2e:
+        description: Run the full stack end-to-end test (Docker + MariaDB)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace -- -D warnings
+      - name: cargo test
+        run: cargo test --workspace
+
+  web:
+    name: Web UI build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  e2e-db:
+    name: Full stack e2e (optional)
+    # Skipped unless started by hand with the "e2e" input: it needs Docker,
+    # a MariaDB container and takes several minutes.
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e
+    needs: [rust, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build web UI
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Build binaries
+        run: |
+          cargo build -p ribbon
+          cargo build --release -p ribbon-wings
+      - name: Start MariaDB and prepare images
+        run: |
+          docker run -d --name ptero-db -e MARIADB_ROOT_PASSWORD=root -p 127.0.0.1:3306:3306 mariadb:11
+          docker build -t ribbon-wings/yolk:test tests/e2e/yolk
+          docker pull alpine:3.20
+          for i in $(seq 60); do docker exec ptero-db mariadb -uroot -proot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+      - name: Python deps
+        run: python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install paramiko websockets
+      - name: Run full_stack.py
+        run: |
+          sudo -E env "PATH=$PATH" E2E_S3=0 \
+            RIBBON_BIN="$PWD/target/debug/ribbon" \
+            RIBBON_WINGS_BIN="$PWD/target/release/ribbon-wings" \
+            /tmp/rx-e2e-venv/bin/python tests/e2e/full_stack.py
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: /tmp/rx-e2e/**/*.log
+          if-no-files-found: ignore

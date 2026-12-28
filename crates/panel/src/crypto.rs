@@ -57,17 +57,25 @@ impl Encrypter {
     pub fn encrypt_raw(&self, plain: &[u8]) -> String {
         let mut iv = [0u8; 16];
         rand::rng().fill_bytes(&mut iv);
-        let ct = Aes256CbcEnc::new(&self.key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plain);
+        let ct =
+            Aes256CbcEnc::new(&self.key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(plain);
         let iv_b = B64.encode(iv);
         let value = B64.encode(ct);
         let mac = self.mac(&iv_b, &value);
-        let payload = Payload { iv: iv_b, value, mac, tag: String::new() };
+        let payload = Payload {
+            iv: iv_b,
+            value,
+            mac,
+            tag: String::new(),
+        };
         B64.encode(serde_json::to_vec(&payload).expect("json"))
     }
 
     /// Decrypt to raw bytes (Laravel `decryptString`).
     pub fn decrypt_raw(&self, payload: &str) -> Result<Vec<u8>, CryptoError> {
-        let json = B64.decode(payload.trim()).map_err(|_| CryptoError::InvalidPayload)?;
+        let json = B64
+            .decode(payload.trim())
+            .map_err(|_| CryptoError::InvalidPayload)?;
         let p: Payload = serde_json::from_slice(&json).map_err(|_| CryptoError::InvalidPayload)?;
         let expected = self.mac(&p.iv, &p.value);
         if !bool::from(expected.as_bytes().ct_eq(p.mac.as_bytes())) {
@@ -77,7 +85,9 @@ impl Encrypter {
         if iv.len() != 16 {
             return Err(CryptoError::InvalidPayload);
         }
-        let ct = B64.decode(&p.value).map_err(|_| CryptoError::InvalidPayload)?;
+        let ct = B64
+            .decode(&p.value)
+            .map_err(|_| CryptoError::InvalidPayload)?;
         let iv: [u8; 16] = iv.try_into().unwrap();
         Aes256CbcDec::new(&self.key.into(), &iv.into())
             .decrypt_padded_vec_mut::<Pkcs7>(&ct)
@@ -119,7 +129,11 @@ pub fn php_unserialize_str(s: &str) -> Option<String> {
 
 /// Laravel `Str::random()`: alphanumeric.
 pub fn random_string(len: usize) -> String {
-    rand::rng().sample_iter(&Alphanumeric).take(len).map(char::from).collect()
+    rand::rng()
+        .sample_iter(&Alphanumeric)
+        .take(len)
+        .map(char::from)
+        .collect()
 }
 
 pub fn random_bytes(len: usize) -> Vec<u8> {
@@ -136,7 +150,11 @@ pub fn hash_password(password: &str) -> String {
 }
 
 pub fn verify_password(password: &str, hash: &str) -> bool {
-    let normalized = if let Some(rest) = hash.strip_prefix("$2y$") { format!("$2b${rest}") } else { hash.to_string() };
+    let normalized = if let Some(rest) = hash.strip_prefix("$2y$") {
+        format!("$2b${rest}")
+    } else {
+        hash.to_string()
+    };
     bcrypt::verify(password, &normalized).unwrap_or(false)
 }
 
@@ -160,6 +178,7 @@ pub mod totp {
     use hmac::{Hmac, Mac};
     use sha1::Sha1;
 
+    #[allow(dead_code)]
     pub fn generate_secret() -> String {
         // Google2FA default: 16 base32 characters. Pterodactyl uses 16.
         let bytes = super::random_bytes(10);
@@ -167,12 +186,23 @@ pub mod totp {
     }
 
     pub fn code_at(secret: &str, counter: u64) -> Option<String> {
-        let key = data_encoding::BASE32_NOPAD.decode(secret.trim().trim_end_matches('=').to_uppercase().as_bytes()).ok()?;
+        let key = data_encoding::BASE32_NOPAD
+            .decode(
+                secret
+                    .trim()
+                    .trim_end_matches('=')
+                    .to_uppercase()
+                    .as_bytes(),
+            )
+            .ok()?;
         let mut mac = Hmac::<Sha1>::new_from_slice(&key).ok()?;
         mac.update(&counter.to_be_bytes());
         let h = mac.finalize().into_bytes();
         let off = (h[19] & 0x0f) as usize;
-        let bin = ((h[off] as u32 & 0x7f) << 24) | ((h[off + 1] as u32) << 16) | ((h[off + 2] as u32) << 8) | (h[off + 3] as u32);
+        let bin = ((h[off] as u32 & 0x7f) << 24)
+            | ((h[off + 1] as u32) << 16)
+            | ((h[off + 2] as u32) << 8)
+            | (h[off + 3] as u32);
         Some(format!("{:06}", bin % 1_000_000))
     }
 
@@ -182,7 +212,11 @@ pub mod totp {
             return false;
         }
         let now = chrono::Utc::now().timestamp() as u64 / 30;
-        (now.saturating_sub(window)..=now + window).any(|c| code_at(secret, c).map(|v| super::ct_eq(&v, code)).unwrap_or(false))
+        (now.saturating_sub(window)..=now + window).any(|c| {
+            code_at(secret, c)
+                .map(|v| super::ct_eq(&v, code))
+                .unwrap_or(false)
+        })
     }
 }
 
