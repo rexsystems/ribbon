@@ -322,7 +322,7 @@ pub fn check_csrf(headers: &HeaderMap) -> Result<(), ApiError> {
 pub fn require_client(auth: &Auth) -> Result<(), ApiError> {
     if let Some(k) = auth.api_key() {
         if k.key_type == KEY_TYPE_APPLICATION {
-            return Err(ApiError::new(axum::http::StatusCode::BAD_REQUEST, "BadRequestHttpException", "You are attempting to use an application API key on an endpoint that requires a client API key."));
+            return Err(ApiError::new(axum::http::StatusCode::FORBIDDEN, "AccessDeniedHttpException", "You are attempting to use an application API key on an endpoint that requires a client API key."));
         }
     }
     Ok(())

@@ -34,15 +34,22 @@ pub async fn resolve(db: &Db, egg: &Egg) -> Result<ResolvedEgg> {
         Some(sid) if sid != egg.id => load_egg(db, sid).await?,
         _ => None,
     };
+    // Same rules as Pterodactyl's Egg accessors: only a NULL own value inherits.
     let pick = |own: &Option<String>, inherited: Option<&Option<String>>| -> Option<String> {
-        match own {
-            Some(v) if !v.is_empty() => Some(v.clone()),
-            _ => inherited.and_then(|i| i.clone()),
+        if own.is_some() || egg.config_from.is_none() {
+            own.clone()
+        } else {
+            inherited.and_then(|i| i.clone())
         }
     };
-    let denylist = match &egg.file_denylist {
-        Some(j) if j.0.as_array().map(|a| !a.is_empty()).unwrap_or(false) => j.0.clone(),
-        _ => parent.as_ref().and_then(|p| p.file_denylist.as_ref().map(|j| j.0.clone())).unwrap_or(json!([])),
+    let denylist = match (egg.config_from, parent.as_ref()) {
+        (Some(_), Some(p)) => p.file_denylist.as_ref().map(|j| j.0.clone()).unwrap_or(json!([])),
+        _ => egg.file_denylist.as_ref().map(|j| j.0.clone()).unwrap_or(json!([])),
+    };
+    let script_install = if egg.script_install.is_some() || egg.copy_script_from.is_none() {
+        egg.script_install.clone()
+    } else {
+        script.as_ref().and_then(|s| s.script_install.clone())
     };
     Ok(ResolvedEgg {
         config_files: pick(&egg.config_files, parent.as_ref().map(|p| &p.config_files)),
@@ -50,7 +57,7 @@ pub async fn resolve(db: &Db, egg: &Egg) -> Result<ResolvedEgg> {
         config_logs: pick(&egg.config_logs, parent.as_ref().map(|p| &p.config_logs)),
         config_stop: pick(&egg.config_stop, parent.as_ref().map(|p| &p.config_stop)),
         file_denylist: denylist,
-        script_install: script.as_ref().map(|s| s.script_install.clone()).unwrap_or_else(|| egg.script_install.clone()),
+        script_install,
         script_container: script.as_ref().map(|s| s.script_container.clone()).unwrap_or_else(|| egg.script_container.clone()),
         script_entry: script.as_ref().map(|s| s.script_entry.clone()).unwrap_or_else(|| egg.script_entry.clone()),
     })

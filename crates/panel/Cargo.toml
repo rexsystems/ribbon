@@ -17,7 +17,7 @@ futures = "0.3"
 bytes = "1"
 axum = { version = "0.8", features = ["macros", "multipart"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["compression-gzip", "compression-br", "trace", "cors", "set-header", "timeout"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "compression-br", "trace", "cors", "set-header", "timeout", "normalize-path"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "mysql", "chrono", "json", "macros", "migrate"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

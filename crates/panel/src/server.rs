@@ -1,9 +1,7 @@
 //! HTTP server assembly.
 
 use std::net::SocketAddr;
-use std::time::Duration;
-
-use axum::http::{HeaderValue, Method};
+use axum::http::HeaderValue;
 use axum::routing::get;
 use axum::{middleware, Router};
 use tower_http::compression::CompressionLayer;
@@ -39,7 +37,9 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     crate::api::client::start_background(state.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("Rexactyl {} listening on http://{addr} (APP_URL {})", env!("CARGO_PKG_VERSION"), state.config.app_url);
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    // Laravel treats `/api/client/` and `/api/client` the same.
+    let app = tower::Layer::layer(&tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash(), app);
+    axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<SocketAddr>(app))
         .with_graceful_shutdown(async {
             let ctrl_c = tokio::signal::ctrl_c();
             #[cfg(unix)]
@@ -51,7 +51,5 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
             tracing::info!("shutting down");
         })
         .await?;
-    let _ = Duration::from_secs(0);
-    let _ = Method::GET;
     Ok(())
 }

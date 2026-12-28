@@ -55,9 +55,9 @@ impl NodeJwt {
         payload.insert("iss".into(), json!(self.issuer));
         payload.insert("aud".into(), json!([self.audience]));
         payload.insert("jti".into(), json!(jti));
-        payload.insert("iat".into(), json!(now.timestamp() as f64));
-        payload.insert("nbf".into(), json!((now - Duration::minutes(5)).timestamp() as f64));
-        payload.insert("exp".into(), json!((now + self.expires_in).timestamp() as f64));
+        payload.insert("iat".into(), json!(now.timestamp()));
+        payload.insert("nbf".into(), json!((now - Duration::minutes(5)).timestamp()));
+        payload.insert("exp".into(), json!((now + self.expires_in).timestamp()));
         if let Some(sub) = &self.subject {
             payload.insert("sub".into(), json!(sub));
             header["sub"] = json!(sub);
