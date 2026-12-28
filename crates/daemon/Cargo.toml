@@ -1,0 +1,8 @@
+[package]
+name = "rexwings"
+description = "Rexwings: the Rexactyl node daemon (Wings-compatible)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
