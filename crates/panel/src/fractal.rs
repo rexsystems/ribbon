@@ -114,13 +114,8 @@ pub fn paginated(data: Vec<Value>, total: u64, q: &ListQuery, base_url: &str) ->
     let per_page = q.per_page.max(1);
     let total_pages = total.div_ceil(per_page).max(1);
     let mut links = Map::new();
-    let mut extra: Vec<(String, String)> = q.raw.iter().filter(|(k, _)| k.as_str() != "page").map(|(k, v)| (k.clone(), v.clone())).collect();
-    extra.sort();
-    let mk = |page: u64| {
-        let mut params = extra.clone();
-        params.push(("page".into(), page.to_string()));
-        format!("{base_url}?{}", serde_urlencoded::to_string(&params).unwrap_or_default())
-    };
+    // Pterodactyl's links carry only the page number.
+    let mk = |page: u64| format!("{base_url}?page={page}");
     if q.page > 1 {
         links.insert("previous".into(), Value::String(mk(q.page - 1)));
     }

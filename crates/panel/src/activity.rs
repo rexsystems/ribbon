@@ -6,16 +6,17 @@ use serde_json::{json, Value};
 use crate::auth::Auth;
 use crate::state::AppState;
 
-pub const USER_CLASS: &str = "Pterodactyl\\Models\\User";
-pub const SERVER_CLASS: &str = "Pterodactyl\\Models\\Server";
-pub const API_KEY_CLASS: &str = "Pterodactyl\\Models\\ApiKey";
-pub const BACKUP_CLASS: &str = "Pterodactyl\\Models\\Backup";
-pub const DATABASE_CLASS: &str = "Pterodactyl\\Models\\Database";
-pub const SCHEDULE_CLASS: &str = "Pterodactyl\\Models\\Schedule";
-pub const TASK_CLASS: &str = "Pterodactyl\\Models\\Task";
-pub const ALLOCATION_CLASS: &str = "Pterodactyl\\Models\\Allocation";
-pub const SUBUSER_CLASS: &str = "Pterodactyl\\Models\\Subuser";
-pub const SSH_KEY_CLASS: &str = "Pterodactyl\\Models\\UserSSHKey";
+// Pterodactyl enforces a morph map, so these are the stored type names.
+pub const USER_CLASS: &str = "user";
+pub const SERVER_CLASS: &str = "server";
+pub const API_KEY_CLASS: &str = "api_key";
+pub const BACKUP_CLASS: &str = "backup";
+pub const DATABASE_CLASS: &str = "database";
+pub const SCHEDULE_CLASS: &str = "schedule";
+pub const TASK_CLASS: &str = "task";
+pub const ALLOCATION_CLASS: &str = "allocation";
+pub const SSH_KEY_CLASS: &str = "ssh_key";
+pub const EGG_VARIABLE_CLASS: &str = "egg_variable";
 
 pub struct Activity {
     pub event: String,

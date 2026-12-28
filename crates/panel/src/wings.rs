@@ -41,7 +41,7 @@ impl<'a> Wings<'a> {
     pub async fn send(&self, rb: reqwest::RequestBuilder) -> ApiResult<reqwest::Response> {
         let resp = rb.send().await.map_err(|e| {
             tracing::warn!(node = self.node.id, error = %e, "daemon request failed");
-            ApiError::daemon("Could not establish a connection to the machine running this server. Please try again.")
+            ApiError::new(axum::http::StatusCode::GATEWAY_TIMEOUT, "DaemonConnectionException", "Could not establish a connection to the machine running this server. Please try again.")
         })?;
         if resp.status().is_success() {
             return Ok(resp);
