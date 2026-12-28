@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="2.5 4.5 63 63"><path fill="#3a1a10" d="M62.6 25.05L38.5 28.3L30.5 31L56 34.6Q56.6 30.2 62.6 25.05Z"/><path fill="#F08A3E" d="M5.5 63C8 54 11 46 11.5 37C11.8 30 12.5 22.5 17.5 15L29.5 9.5L38.5 7.8L43.5 11L56 12.5L60 13.8L63.5 18L63 25L38.5 28.3L30.5 31L56 34.6L57 38.8L43.5 43.6L35 45.4C30 47.6 26.8 51.5 25.2 56L23 63Z"/><path fill="#DD7634" d="M11.5 37C11.8 30 12.5 22.5 17.5 15L24.5 19.5L20 31Z"/><path fill="#FFB27C" d="M17.5 15L29.5 9.5L38.5 7.8L43.5 11L56 12.5L60 13.8L63.5 18L47 17.6L37 14.6L24.5 19.5Z"/><path fill="#C9622A" d="M30.5 31L56 34.6L57 38.8L43.5 43.6L35 45.4C30 47.6 26.8 51.5 25.2 56L23 63L15 63L18.5 48L23.5 38Z"/><path fill="#F7EFE4" d="M57.05 25.61L58.5 28.71L59.95 25.61ZM51.1 26.41L52.5 29.41L53.9 26.41ZM45.3 27.22L46.5 29.82L47.7 27.22ZM50.15 33.96L51.5 31.06L52.85 33.96ZM43.3 32.98L44.5 30.48L45.7 32.98Z"/><path fill="#1a1310" d="M37.2 14.6L45 16.2L40.2 19.2ZM58.6 16L61.3 16.6L59.8 18Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Ribbon</title><rect width="512" height="512" rx="112" fill="#12100d"/><g transform="translate(256 256) scale(1.06) translate(-268 -260)">
+  <g>
+    <!-- stem with swallowtail end -->
+    <path d="M150 150 V410 L182 386 L214 410 V150 Z" fill="#f4ecdd"/>
+    <!-- top fold: band turns from the stem into the top bar -->
+    <path d="M150 150 L214 96 H214 V150 Z" fill="#a99f8e"/>
+    <path d="M214 96 H292 A88 88 0 0 1 292 272 H214 V208 H290 A24 24 0 0 0 290 160 H214 Z" fill="#f4ecdd"/>
+    <!-- lower fold where the bowl hands over to the leg -->
+    <path d="M214 208 V272 H246 Z" fill="#a99f8e"/>
+    <!-- leg with swallowtail end, in the accent -->
+    <path d="M238 268 H310 L401 384 L356 381 L343 424 Z" fill="#f08a3e"/>
+  </g></g></svg>

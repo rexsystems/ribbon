@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Ribbon</title><g transform="translate(256 256) scale(1.06) translate(-268 -260)">
+  <g>
+    <!-- stem with swallowtail end -->
+    <path d="M150 150 V410 L182 386 L214 410 V150 Z" fill="#15120e"/>
+    <!-- top fold: band turns from the stem into the top bar -->
+    <path d="M150 150 L214 96 H214 V150 Z" fill="#5e574c"/>
+    <path d="M214 96 H292 A88 88 0 0 1 292 272 H214 V208 H290 A24 24 0 0 0 290 160 H214 Z" fill="#15120e"/>
+    <!-- lower fold where the bowl hands over to the leg -->
+    <path d="M214 208 V272 H246 Z" fill="#5e574c"/>
+    <!-- leg with swallowtail end, in the accent -->
+    <path d="M238 268 H310 L401 384 L356 381 L343 424 Z" fill="#d9661c"/>
+  </g></g></svg>

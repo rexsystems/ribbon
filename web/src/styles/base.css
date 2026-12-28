@@ -51,13 +51,10 @@
   --panel-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset, 0 1px 2px rgba(0, 0, 0, 0.3);
   --term-bg: #08090b;
   --grid-dot: rgba(255, 255, 255, 0.055);
-  --mark: #f08a3e;
-  --mark-hi: #ffb27c;
-  --mark-mid: #dd7634;
-  --mark-sh: #c9622a;
-  --mark-mouth: #3a1a10;
-  --mark-teeth: #f7efe4;
-  --mark-eye: #1a1310;
+  --mark: #f4ecdd;
+  --mark-fold: #a99f8e;
+  --mark-tail: #f08a3e;
+  --mark-tile: #12100d;
   color-scheme: dark;
 }
 
@@ -92,13 +89,10 @@
   --panel-shadow: 0 1px 2px rgba(22, 22, 26, 0.04);
   --term-bg: #fbfbfa;
   --grid-dot: rgba(22, 22, 26, 0.07);
-  --mark: #e5732b;
-  --mark-hi: #f39a5d;
-  --mark-mid: #d0661f;
-  --mark-sh: #b9581b;
-  --mark-mouth: #3a1a10;
-  --mark-teeth: #fbf4ea;
-  --mark-eye: #1a1310;
+  --mark: #15120e;
+  --mark-fold: #5e574c;
+  --mark-tail: #d9661c;
+  --mark-tile: #f4ecdd;
   color-scheme: light;
 }
 
