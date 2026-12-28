@@ -1,5 +1,5 @@
 //! The Application API (`/api/application/*`): Pterodactyl's admin API plus the
-//! Rexactyl admin additions documented in `docs/API.md`.
+//! Ribbon admin additions documented in `docs/API.md`.
 
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
@@ -103,7 +103,7 @@ pub fn routes() -> Router<AppState> {
             "/nests/{id}/eggs/{egg}/variables/{variable}",
             patch(nests::variable_update).delete(nests::variable_delete),
         )
-        // Rexactyl admin additions
+        // Ribbon admin additions
         .route("/overview", get(admin::overview))
         .route(
             "/settings",

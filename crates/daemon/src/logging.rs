@@ -66,7 +66,7 @@ impl<'a> MakeWriter<'a> for ReopenableFile {
 
 fn filter(debug: bool) -> EnvFilter {
     let base = if debug { "debug" } else { "info" };
-    EnvFilter::try_from_env("REXWINGS_LOG").unwrap_or_else(|_| {
+    EnvFilter::try_from_env("RIBBON_WINGS_LOG").unwrap_or_else(|_| {
         EnvFilter::new(format!(
             "{base},hyper=warn,hyper_util=warn,russh=warn,russh_sftp=warn,bollard=warn,reqwest=warn,h2=warn,rustls=warn,tower=warn,axum=warn,globset=warn,ignore=warn"
         ))

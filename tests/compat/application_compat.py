@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Application API compatibility check: Pterodactyl (reference) vs Rexactyl.
+"""Application API compatibility check: Pterodactyl (reference) vs Ribbon.
 
 Both panels must run on databases cloned from the same snapshot with the same
 APP_KEY. By default this script re-clones the source database into REF_DB and
@@ -81,7 +81,7 @@ INSERT INTO allocations (id, node_id, ip, ip_alias, port, server_id, notes, crea
   (510, 50, '10.0.0.5', NULL, 31000, NULL, NULL, {T}, {T}),
   (511, 50, '10.0.0.5', NULL, 31001, NULL, NULL, {T}, {T});
 INSERT INTO servers (id, external_id, uuid, uuidShort, node_id, name, description, status, skip_scripts, owner_id, memory, swap, disk, io, cpu, threads, oom_disabled, allocation_id, nest_id, egg_id, startup, image, allocation_limit, database_limit, backup_limit, created_at, updated_at, installed_at)
-  VALUES (50, 'ext-50', '5e5e5e5e-0000-4000-8000-000000000050', '5e5e5e5e', 1, 'Fixture One', 'first', NULL, 0, 50, 512, 0, 1024, 500, 100, NULL, 1, 500, 1, 15, 'ash /home/container/server.sh {{{{SERVER_PORT}}}} {{{{GREETING}}}}', '~rexwings/yolk:test', 2, 3, 1, {T}, {T}, {T}),
+  VALUES (50, 'ext-50', '5e5e5e5e-0000-4000-8000-000000000050', '5e5e5e5e', 1, 'Fixture One', 'first', NULL, 0, 50, 512, 0, 1024, 500, 100, NULL, 1, 500, 1, 15, 'ash /home/container/server.sh {{{{SERVER_PORT}}}} {{{{GREETING}}}}', '~ribbon-wings/yolk:test', 2, 3, 1, {T}, {T}, {T}),
          (51, NULL, '5e5e5e5e-0000-4000-8000-000000000051', '5e5e5e51', 50, 'Fixture Two', '', 'suspended', 1, 50, 1024, -1, 2048, 500, 0, '0-1', 0, 510, 1, 5, 'java -jar {{{{SERVER_JARFILE}}}}', 'ghcr.io/pterodactyl/yolks:java_17', NULL, NULL, 0, {T}, {T}, NULL);
 UPDATE allocations SET server_id = 50 WHERE id IN (500, 501);
 UPDATE allocations SET server_id = 51 WHERE id = 510;
@@ -225,15 +225,15 @@ def smoke(name, method, path, body=None, expect=200, key=APP, check_fn=None, raw
     return j
 
 
-def rexactyl_additions():
+def ribbon_additions():
     smoke("overview", "GET", "/overview", check_fn=lambda j: None if j["counts"]["servers"] >= 1 else "bad counts")
     smoke("overview non-admin", "GET", "/overview", key=BOB_KEY, expect=403)
     smoke("settings get", "GET", "/settings", check_fn=lambda j: None if j["attributes"]["app_name"] else "no app_name")
     smoke("settings invalid", "PATCH", "/settings", {"require_2fa": 5, "allocation_auto_start": 1, "mail_from_address": "bad"}, expect=422)
-    smoke("settings update", "PATCH", "/settings", {"app_name": "Rexactyl Test", "require_2fa": 1, "recaptcha_enabled": False, "allocation_auto_enabled": True, "allocation_auto_start": 30000, "allocation_auto_end": 30100},
-          check_fn=lambda j: None if (j["attributes"]["app_name"], j["attributes"]["require_2fa"], j["attributes"]["allocation_auto_enabled"], j["attributes"]["allocation_auto_end"]) == ("Rexactyl Test", 1, True, 30100) else f"not saved: {j}")
+    smoke("settings update", "PATCH", "/settings", {"app_name": "Ribbon Test", "require_2fa": 1, "recaptcha_enabled": False, "allocation_auto_enabled": True, "allocation_auto_start": 30000, "allocation_auto_end": 30100},
+          check_fn=lambda j: None if (j["attributes"]["app_name"], j["attributes"]["require_2fa"], j["attributes"]["allocation_auto_enabled"], j["attributes"]["allocation_auto_end"]) == ("Ribbon Test", 1, True, 30100) else f"not saved: {j}")
     stored = subprocess.run(["docker", "exec", "ptero-db", "mariadb", "-uroot", "-proot", RX_DB, "-N", "-e", "SELECT `key`, value FROM settings ORDER BY `key`"], capture_output=True).stdout.decode()
-    ok = "settings::app:name\tRexactyl Test" in stored and "settings::pterodactyl:client_features:allocations:enabled\ttrue" in stored and "settings::pterodactyl:auth:2fa_required\t1" in stored
+    ok = "settings::app:name\tRibbon Test" in stored and "settings::pterodactyl:client_features:allocations:enabled\ttrue" in stored and "settings::pterodactyl:auth:2fa_required\t1" in stored
     results.append(("rx-only settings stored with Pterodactyl keys", ok, [] if ok else [stored]))
     print(("PASS " if ok else "FAIL ") + "rx-only settings stored with Pterodactyl keys")
     admin_account = KEYS["CLIENT"]  # root admin account key: keys can't be managed with application keys
@@ -455,7 +455,7 @@ def main():
     check("servers external 404", "GET", "/servers/external/none")
     check("servers create empty", "POST", "/servers", {})
     base = {
-        "name": "Created", "user": 50, "egg": 15, "docker_image": "~rexwings/yolk:test", "startup": "ash /home/container/server.sh",
+        "name": "Created", "user": 50, "egg": 15, "docker_image": "~ribbon-wings/yolk:test", "startup": "ash /home/container/server.sh",
         "environment": {"GREETING": "hello"}, "limits": {"memory": 128, "swap": 0, "disk": 512, "io": 500, "cpu": 50},
         "feature_limits": {"databases": 1, "backups": 1}, "allocation": {"default": 502},
     }
@@ -477,8 +477,8 @@ def main():
     check("servers build", "PATCH", "/servers/50/build", {"allocation": 500, "limits": {"memory": 640, "swap": -1, "io": 600, "cpu": 150, "disk": 2048, "threads": "0-1"}, "oom_disabled": False, "add_allocations": [502], "remove_allocations": [501], "feature_limits": {"databases": 5, "allocations": 4, "backups": 2}, "include": "allocations"}, volatile=True)
     check("servers view after build", "GET", "/servers/50?include=allocations", volatile=True)
     check("servers startup invalid", "PATCH", "/servers/50/startup", {"startup": "", "egg": 999})
-    check("servers startup bad env", "PATCH", "/servers/50/startup", {"startup": "x", "environment": {"GREETING": ""}, "egg": 15, "image": "~rexwings/yolk:test", "skip_scripts": False})
-    check("servers startup", "PATCH", "/servers/50/startup", {"startup": "ash run.sh", "environment": {"GREETING": "yo"}, "egg": 15, "image": "~rexwings/yolk:test", "skip_scripts": True}, volatile=True)
+    check("servers startup bad env", "PATCH", "/servers/50/startup", {"startup": "x", "environment": {"GREETING": ""}, "egg": 15, "image": "~ribbon-wings/yolk:test", "skip_scripts": False})
+    check("servers startup", "PATCH", "/servers/50/startup", {"startup": "ash run.sh", "environment": {"GREETING": "yo"}, "egg": 15, "image": "~ribbon-wings/yolk:test", "skip_scripts": True}, volatile=True)
     check("servers startup egg change", "PATCH", "/servers/51/startup?include=variables", {"startup": "java -jar x.jar", "environment": {}, "egg": 15, "image": "ghcr.io/pterodactyl/yolks:java_17", "skip_scripts": False}, volatile=True)
     check("servers suspend already", "POST", "/servers/51/suspend")
     check("servers suspend (daemon offline)", "POST", "/servers/50/suspend")
@@ -509,8 +509,8 @@ def main():
     results.append(("servers database create/reset/delete", not probs, probs))
     print(("PASS " if not probs else "FAIL ") + f"servers database create/reset/delete -> {s1},{s1r},{s1d}" + ("" if not probs else "\n      " + "\n      ".join(probs)))
 
-    # ---------------- Rexactyl additions (no Pterodactyl equivalent: checked on RX only) ----------------
-    rexactyl_additions()
+    # ---------------- Ribbon additions (no Pterodactyl equivalent: checked on RX only) ----------------
+    ribbon_additions()
 
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"\n{passed}/{len(results)} passed")

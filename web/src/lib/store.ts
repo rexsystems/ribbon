@@ -20,7 +20,7 @@ export interface User {
   use_totp?: boolean;
 }
 
-export const config = signal<SiteConfig>({ name: 'Rexactyl', locale: 'en', version: '', recaptcha: { enabled: false, site_key: '' } });
+export const config = signal<SiteConfig>({ name: 'Ribbon', locale: 'en', version: '', recaptcha: { enabled: false, site_key: '' } });
 export const user = signal<User | null>(null);
 export const booted = signal(false);
 
@@ -53,10 +53,10 @@ try {
 
 export async function loadConfig() {
   try {
-    const c = await http.get<Partial<SiteConfig>>('/api/rexactyl/config');
+    const c = await http.get<Partial<SiteConfig>>('/api/ribbon/config');
     if (c && typeof c === 'object') config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
   } catch {
-    /* backend without the Rexactyl config route (e.g. stock Pterodactyl): keep defaults */
+    /* backend without the Ribbon config route (e.g. stock Pterodactyl): keep defaults */
   }
   document.title = config.value.name;
 }

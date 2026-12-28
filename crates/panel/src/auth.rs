@@ -15,7 +15,7 @@ use crate::error::ApiError;
 use crate::models::{ApiKey, User};
 use crate::state::AppState;
 
-pub const SESSION_COOKIE: &str = "rexactyl_session";
+pub const SESSION_COOKIE: &str = "ribbon_session";
 pub const XSRF_COOKIE: &str = "XSRF-TOKEN";
 pub const SESSION_LIFETIME_SECS: i64 = 720 * 60;
 

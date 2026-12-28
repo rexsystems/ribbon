@@ -1,12 +1,12 @@
 [package]
-name = "rexactyl"
-description = "Rexactyl: a fast, lightweight game server panel compatible with the Pterodactyl API"
+name = "ribbon"
+description = "Ribbon: a fast, lightweight game server panel compatible with the Pterodactyl API"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "rexactyl"
+name = "ribbon"
 path = "src/main.rs"
 
 [dependencies]

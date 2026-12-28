@@ -1,12 +1,12 @@
 [package]
-name = "rexwings"
-description = "Rexwings: the Rexactyl node daemon (Wings-compatible)"
+name = "ribbon-wings"
+description = "Ribbon Wings: the Ribbon node daemon (Wings-compatible)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "rexwings"
+name = "ribbon-wings"
 path = "src/main.rs"
 
 [dependencies]

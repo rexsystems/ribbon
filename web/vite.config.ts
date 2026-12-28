@@ -2,8 +2,8 @@ import { defineConfig } from 'vite';
 import preact from '@preact/preset-vite';
 import { fileURLToPath } from 'node:url';
 
-// Backend the dev server proxies to. Defaults to a local Rexactyl panel.
-const target = process.env.REXACTYL_API || 'http://127.0.0.1:8100';
+// Backend the dev server proxies to. Defaults to a local Ribbon panel.
+const target = process.env.RIBBON_API || 'http://127.0.0.1:8100';
 
 const proxy = {
   target,

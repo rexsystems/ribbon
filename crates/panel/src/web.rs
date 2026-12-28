@@ -32,7 +32,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/logout", post(logout))
         .route("/auth/password", post(forgot_password))
         .route("/auth/password/reset", post(reset_password))
-        .route("/api/rexactyl/config", get(site_config))
+        .route("/api/ribbon/config", get(site_config))
 }
 
 /// Serve embedded assets; any other GET falls back to index.html (SPA routing).

@@ -1,4 +1,4 @@
-//! Client for node daemons (rexwings or Pterodactyl Wings).
+//! Client for node daemons (ribbon-wings or Pterodactyl Wings).
 
 use std::time::Duration;
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Remote API (/api/remote, used by Wings/rexwings) compatibility check:
-Pterodactyl (reference) vs Rexactyl.
+"""Remote API (/api/remote, used by Wings/ribbon-wings) compatibility check:
+Pterodactyl (reference) vs Ribbon.
 
 Both panels run on databases cloned from the same snapshot (plus the fixtures
 below) with the same APP_KEY, so the node daemon tokens are the same on both
@@ -196,7 +196,7 @@ INSERT INTO servers (id, uuid, uuidShort, node_id, name, description, status, sk
   (13, '{U["s3"]}', '11111113', 2, 'Bungee suspended', 'proxy', 'suspended', 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 105, 1, 1, 'java -jar {{{{SERVER_JARFILE}}}}', 'ghcr.io/pterodactyl/yolks:java_17', NULL, 0, 0, {T}, {T}, {T}),
   (14, '{U["s4"]}', '11111114', 1, 'Child egg', 'inherits', NULL, 0, 2, 1024, 0, 1000, 500, 0, NULL, 0, 104, 1, 16, 'java -jar server.jar', 'ghcr.io/pterodactyl/yolks:java_21', NULL, 0, 0, {T}, {T}, {T}),
   (15, '{U["s5"]}', '11111115', 1, 'Placeholders', 'egg 17', NULL, 0, 2, 768, 128, 1000, 600, 150, '0-1', 1, 106, 1, 17, './run.sh --port {{{{SERVER_PORT}}}}', 'alpine:3.20', 5, 0, 0, {T}, {T}, {T}),
-  (16, '{U["s6"]}', '11111116', 1, 'Restoring', '', 'restoring_backup', 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 107, 1, 15, 'sh', 'rexwings/yolk:test', NULL, 0, 2, {T}, {T}, {T}),
+  (16, '{U["s6"]}', '11111116', 1, 'Restoring', '', 'restoring_backup', 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 107, 1, 15, 'sh', 'ribbon-wings/yolk:test', NULL, 0, 2, {T}, {T}, {T}),
   (17, '{U["s7"]}', '11111117', 1, 'Transfer ok', '', NULL, 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 108, 1, 5, 'java -jar x.jar', 'ghcr.io/pterodactyl/yolks:java_21', NULL, 0, 0, {T}, {T}, {T}),
   (18, '{U["s8"]}', '11111118', 1, 'Transfer fail', '', NULL, 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 109, 1, 4, 'java -jar x.jar', 'ghcr.io/pterodactyl/yolks:java_21', NULL, 0, 0, {T}, {T}, {T}),
   (19, '{U["s9"]}', '11111119', 1, 'Reinstall target', '', 'suspended', 0, 2, 512, 0, 1000, 500, 0, NULL, 0, 112, 1, 4, 'java -jar x.jar', 'ghcr.io/pterodactyl/yolks:java_21', NULL, 0, 0, {T}, {T}, {T});
@@ -320,7 +320,7 @@ RESULTS = []
 # Deliberate differences. Pterodactyl's `GET /servers` eager-loads egg
 # variables without the per-server join, so the list always sends egg
 # defaults instead of the server's own values (the single-server endpoint
-# gets them right). Rexactyl sends the server's values in both.
+# gets them right). Ribbon sends the server's values in both.
 LIST_KNOWN = [r"\.settings\.environment\.(BUILD_NUMBER|SERVER_JARFILE|MY_VAR):", r"\.process_configuration\.configs\[0\]\.replace\[4\]\.replace_with: \"default-my-default-my\""]
 
 

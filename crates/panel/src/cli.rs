@@ -12,10 +12,10 @@ use crate::crypto;
 use crate::state::AppState;
 
 #[derive(Parser)]
-#[command(name = "rexactyl", version, about = "Rexactyl: a fast, lightweight game server panel compatible with the Pterodactyl API")]
+#[command(name = "ribbon", version, about = "Ribbon: a fast, lightweight game server panel compatible with the Pterodactyl API")]
 struct Cli {
-    /// Path to the .env file (default: /etc/rexactyl/.env, ./.env, /var/www/pterodactyl/.env).
-    #[arg(long, global = true, env = "REXACTYL_ENV")]
+    /// Path to the .env file (default: /etc/ribbon/.env, ./.env, /var/www/pterodactyl/.env).
+    #[arg(long, global = true, env = "RIBBON_ENV")]
     env: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -45,16 +45,16 @@ enum Cmd {
     /// Write the env file (used by the installer).
     Setup(Setup),
     /// Take over an existing Pterodactyl install: copies APP_KEY, APP_URL,
-    /// database and mail settings from its .env so Rexactyl uses the same data.
+    /// database and mail settings from its .env so Ribbon uses the same data.
     #[command(name = "import-pterodactyl")]
     ImportPterodactyl {
         /// Pterodactyl directory (containing .env).
         #[arg(long, default_value = "/var/www/pterodactyl")]
         from: PathBuf,
-        /// Where to write Rexactyl's env file.
-        #[arg(long, default_value = "/etc/rexactyl/.env")]
+        /// Where to write Ribbon's env file.
+        #[arg(long, default_value = "/etc/ribbon/.env")]
         to: PathBuf,
-        /// Address Rexactyl listens on.
+        /// Address Ribbon listens on.
         #[arg(long, default_value = "127.0.0.1:8100")]
         listen: String,
     },
@@ -80,7 +80,7 @@ struct UserMake {
 
 #[derive(Args)]
 struct Setup {
-    #[arg(long, default_value = "/etc/rexactyl/.env")]
+    #[arg(long, default_value = "/etc/ribbon/.env")]
     path: PathBuf,
     #[arg(long)]
     url: String,
@@ -94,18 +94,18 @@ struct Setup {
     db_port: u16,
     #[arg(long, default_value = "panel")]
     db_name: String,
-    #[arg(long, default_value = "rexactyl")]
+    #[arg(long, default_value = "ribbon")]
     db_user: String,
-    #[arg(long, env = "REXACTYL_DB_PASSWORD")]
+    #[arg(long, env = "RIBBON_DB_PASSWORD")]
     db_password: String,
-    #[arg(long, default_value = "Rexactyl")]
+    #[arg(long, default_value = "Ribbon")]
     name: String,
 }
 
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "rexactyl=info,tower_http=warn,sqlx=warn".into()))
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUST_LOG").unwrap_or_else(|_| "ribbon=info,tower_http=warn,sqlx=warn".into()))
         .with_target(false)
         .init();
     let env_path = config::find_env_path(cli.env.as_deref());
@@ -174,7 +174,7 @@ fn setup(s: Setup) -> Result<()> {
             ("APP_KEY", key),
             ("APP_URL", s.url.trim_end_matches('/').to_string()),
             ("APP_TIMEZONE", s.timezone),
-            ("REXACTYL_LISTEN", s.listen),
+            ("RIBBON_LISTEN", s.listen),
             ("DB_CONNECTION", "mysql".into()),
             ("DB_HOST", s.db_host),
             ("DB_PORT", s.db_port.to_string()),
@@ -200,11 +200,11 @@ fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
         "MAIL_PORT", "MAIL_USERNAME", "MAIL_PASSWORD", "MAIL_ENCRYPTION", "MAIL_FROM_ADDRESS", "MAIL_FROM_NAME", "TRUSTED_PROXIES",
     ];
     let mut values: Vec<(&str, String)> = keys.iter().filter_map(|k| env.get(*k).map(|v| (*k, v.clone()))).collect();
-    values.push(("REXACTYL_LISTEN", listen.to_string()));
-    values.push(("APP_NAME", env.get("APP_NAME").cloned().unwrap_or_else(|| "Rexactyl".into())));
+    values.push(("RIBBON_LISTEN", listen.to_string()));
+    values.push(("APP_NAME", env.get("APP_NAME").cloned().unwrap_or_else(|| "Ribbon".into())));
     config::update_env_file(to, &values)?;
     println!("Copied APP_KEY, APP_URL, database and mail settings from {} to {}.", src.display(), to.display());
-    println!("Rexactyl now reads the same database. Point your web server at {listen} instead of PHP-FPM, then start rexactyl.");
+    println!("Ribbon now reads the same database. Point your web server at {listen} instead of PHP-FPM, then start ribbon.");
     Ok(())
 }
 

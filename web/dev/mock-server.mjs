@@ -1,7 +1,7 @@
-// Tiny in-memory stand-in for the Rexactyl panel + a daemon websocket, for UI development
+// Tiny in-memory stand-in for the Ribbon panel + a daemon websocket, for UI development
 // and screenshots when no real backend is running. Not used in production.
 //   node dev/mock-server.mjs            (listens on 127.0.0.1:8111)
-//   REXACTYL_API=http://127.0.0.1:8111 npm run dev
+//   RIBBON_API=http://127.0.0.1:8111 npm run dev
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
@@ -71,7 +71,7 @@ const fileObjs = (dir) =>
     mimetype: isFile ? mime : 'inode/directory', created_at: ago(5000 + i), modified_at: ago(30 + i * 97),
   }));
 const contents = {
-  '/server.properties': `#Minecraft server properties\nenable-jmx-monitoring=false\nrcon.port=25575\nlevel-seed=\ngamemode=survival\nenable-command-block=false\nenable-query=false\nlevel-name=world\nmotd=A Rexactyl Server\nquery.port=25565\npvp=true\ndifficulty=normal\nnetwork-compression-threshold=256\nmax-tick-time=60000\nrequire-resource-pack=false\nuse-native-transport=true\nmax-players=20\nonline-mode=true\nenable-status=true\nallow-flight=false\nview-distance=10\nserver-ip=0.0.0.0\nserver-port=25565\nsimulation-distance=10\nspawn-protection=16\nwhite-list=false\n`,
+  '/server.properties': `#Minecraft server properties\nenable-jmx-monitoring=false\nrcon.port=25575\nlevel-seed=\ngamemode=survival\nenable-command-block=false\nenable-query=false\nlevel-name=world\nmotd=A Ribbon Server\nquery.port=25565\npvp=true\ndifficulty=normal\nnetwork-compression-threshold=256\nmax-tick-time=60000\nrequire-resource-pack=false\nuse-native-transport=true\nmax-players=20\nonline-mode=true\nenable-status=true\nallow-flight=false\nview-distance=10\nserver-ip=0.0.0.0\nserver-port=25565\nsimulation-distance=10\nspawn-protection=16\nwhite-list=false\n`,
   '/bukkit.yml': `settings:\n  allow-end: true\n  warn-on-overload: true\n  permissions-file: permissions.yml\n  update-folder: update\n  plugin-profiling: false\n  connection-throttle: 4000\n  query-plugins: true\n  shutdown-message: Server closed\nspawn-limits:\n  monsters: 70\n  animals: 10\n  water-animals: 5\nchunk-gc:\n  period-in-ticks: 600\nticks-per:\n  animal-spawns: 400\n  monster-spawns: 1\n  autosave: 6000\n`,
 };
 
@@ -156,7 +156,7 @@ const server = http.createServer(async (req, res) => {
   try { body = raw ? JSON.parse(raw) : {}; } catch { body = raw; }
 
   if (p === '/sanctum/csrf-cookie') return send(res, 204, null, { 'Set-Cookie': 'XSRF-TOKEN=mock-token; Path=/' });
-  if (p === '/api/rexactyl/config') return send(res, 200, { name: 'Rexactyl', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' } });
+  if (p === '/api/ribbon/config') return send(res, 200, { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' } });
   if (p === '/auth/login' && m === 'POST') {
     if (body.password !== 'Password123') return send(res, 422, { errors: [{ code: 'DisplayException', status: '422', detail: 'These credentials do not match our records.' }] });
     loggedIn = true;
@@ -167,7 +167,7 @@ const server = http.createServer(async (req, res) => {
 
   // ---- client ----
   if (p === '/api/client/account') return send(res, 200, item('user', me));
-  if (p === '/api/client/account/two-factor' && m === 'GET') return send(res, 200, { data: { image_url_data: 'otpauth://totp/Rexactyl:admin%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Rexactyl' } });
+  if (p === '/api/client/account/two-factor' && m === 'GET') return send(res, 200, { data: { image_url_data: 'otpauth://totp/Ribbon:admin%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Ribbon' } });
   if (p === '/api/client/account/api-keys') return send(res, 200, list('api_key', [{ identifier: 'ptlc_8Hk2', description: 'Deploy script', allowed_ips: [], last_used_at: ago(80), created_at: ago(5000) }]));
   if (p === '/api/client/account/ssh-keys') return send(res, 200, list('ssh_key', [{ name: 'laptop', fingerprint: 'SHA256:2a4f0f6pB0lO0l5v3aQ7mK3n1xV0c8y2Z9e4r7t6u5w', public_key: 'ssh-ed25519 AAAA...', created_at: ago(7000) }]));
   if (p === '/api/client/account/activity') return send(res, 200, list('activity_log', activityRows));
@@ -206,7 +206,7 @@ const server = http.createServer(async (req, res) => {
 
   // ---- application ----
   if (p === '/api/application/overview') return send(res, 200, { version: '0.1.0', counts: { users: users.length, servers: servers.length, nodes: nodes.length, locations: locations.length, nests: nests.length, eggs: eggs.length } });
-  if (p === '/api/application/settings') return send(res, 200, { app_name: 'Rexactyl', locale: 'en', require_2fa: 1, recaptcha_enabled: false, recaptcha_site_key: '', mail_from_address: 'no-reply@example.net', mail_from_name: 'Rexactyl', allocation_auto_enabled: true, allocation_auto_start: 25565, allocation_auto_end: 25665, client_allocations_enabled: true });
+  if (p === '/api/application/settings') return send(res, 200, { app_name: 'Ribbon', locale: 'en', require_2fa: 1, recaptcha_enabled: false, recaptcha_site_key: '', mail_from_address: 'no-reply@example.net', mail_from_name: 'Ribbon', allocation_auto_enabled: true, allocation_auto_start: 25565, allocation_auto_end: 25665, client_allocations_enabled: true });
   if (p === '/api/application/api-keys') return send(res, 200, list('api_key', [{ identifier: 'ptla_Q2xk', memo: 'WHMCS', allowed_ips: [], last_used_at: ago(30), created_at: ago(30000) }]));
   if (p === '/api/application/users') {
     const f = (url.searchParams.get('filter[username]') || url.searchParams.get('filter[email]') || '').toLowerCase();

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rexactyl installer: panel, node (rexwings), or both, on Debian, Ubuntu,
+# Ribbon installer: panel, node (ribbon-wings), or both, on Debian, Ubuntu,
 # Fedora, Rocky/Alma/RHEL. Can also take over an existing Pterodactyl panel
 # or replace Wings on an existing node, keeping all data.
 #
@@ -11,10 +11,10 @@
 # Run with --help for every option.
 set -euo pipefail
 
-VERSION="${REXACTYL_VERSION:-latest}"
-REPO="${REXACTYL_REPO:-rexsystems/rexactyl}"
+VERSION="${RIBBON_VERSION:-latest}"
+REPO="${RIBBON_REPO:-rexsystems/ribbon}"
 BIN_DIR="/usr/local/bin"
-ENV_FILE="/etc/rexactyl/.env"
+ENV_FILE="/etc/ribbon/.env"
 
 MODE_PANEL=0
 MODE_NODE=0
@@ -29,13 +29,13 @@ ADMIN_USER="admin"
 ADMIN_EMAIL=""
 ADMIN_PASSWORD=""
 DB_NAME="panel"
-DB_USER="rexactyl"
+DB_USER="ribbon"
 DB_PASSWORD=""
 PANEL_URL=""
 TOKEN=""
 NODE_ID=""
 FROM_SOURCE=0
-LOCAL_BIN=""          # directory that already holds rexactyl / rexwings binaries
+LOCAL_BIN=""          # directory that already holds ribbon / ribbon-wings binaries
 PTERO_DIR="/var/www/pterodactyl"
 ASSUME_YES=0
 SKIP_SYSTEMD=0
@@ -47,14 +47,14 @@ die()  { warn "$*"; exit 1; }
 
 usage() {
   cat <<'EOF'
-Rexactyl installer
+Ribbon installer
 
 What to install (pick one or more):
-  --panel                 Install the Rexactyl panel (MariaDB, nginx, TLS, systemd).
-  --node                  Install rexwings (Docker, systemd) on this machine.
-  --migrate-panel         Switch an existing Pterodactyl panel to Rexactyl. Uses the same
+  --panel                 Install the Ribbon panel (MariaDB, nginx, TLS, systemd).
+  --node                  Install ribbon-wings (Docker, systemd) on this machine.
+  --migrate-panel         Switch an existing Pterodactyl panel to Ribbon. Uses the same
                           database and APP_KEY, keeps all users, servers, keys and nodes.
-  --migrate-node          Replace Wings with rexwings, keeping /etc/pterodactyl/config.yml
+  --migrate-node          Replace Wings with ribbon-wings, keeping /etc/pterodactyl/config.yml
                           and every server's files.
 
 Panel options:
@@ -77,7 +77,7 @@ Node options:
 Other:
   --version TAG           Release to install (default latest).
   --from-source           Build from source with cargo instead of downloading binaries.
-  --binaries DIR          Use rexactyl / rexwings binaries already in DIR.
+  --binaries DIR          Use ribbon / ribbon-wings binaries already in DIR.
   --no-systemd            Don't install systemd units (containers, custom init).
   -y, --yes               Don't ask for confirmation.
   -h, --help              Show this help.
@@ -168,7 +168,7 @@ fetch_binary() { # name
     install -m 0755 "$LOCAL_BIN/$name" "$dest"
   elif [ "$FROM_SOURCE" = 1 ]; then
     build_from_source
-    install -m 0755 "/opt/rexactyl-src/target/release/$name" "$dest"
+    install -m 0755 "/opt/ribbon-src/target/release/$name" "$dest"
   else
     local url
     if [ "$VERSION" = latest ]; then
@@ -195,13 +195,13 @@ build_from_source() {
     # shellcheck disable=SC1091
     . "$HOME/.cargo/env"
   fi
-  if [ -d /opt/rexactyl-src/.git ]; then
-    git -C /opt/rexactyl-src pull -q
+  if [ -d /opt/ribbon-src/.git ]; then
+    git -C /opt/ribbon-src pull -q
   else
-    git clone -q "https://github.com/$REPO.git" /opt/rexactyl-src
+    git clone -q "https://github.com/$REPO.git" /opt/ribbon-src
   fi
-  (cd /opt/rexactyl-src/web && npm ci --silent && npm run build --silent)
-  (cd /opt/rexactyl-src && cargo build --release -q -p rexactyl -p rexwings)
+  (cd /opt/ribbon-src/web && npm ci --silent && npm run build --silent)
+  (cd /opt/ribbon-src && cargo build --release -q -p ribbon -p ribbon-wings)
   built=1
 }
 
@@ -242,20 +242,20 @@ SQL
 
 write_panel_unit() {
   [ "$SKIP_SYSTEMD" = 1 ] && return
-  id rexactyl >/dev/null 2>&1 || useradd --system --home /var/lib/rexactyl --shell /usr/sbin/nologin rexactyl
-  mkdir -p /var/lib/rexactyl && chown rexactyl: /var/lib/rexactyl
-  chown root:rexactyl "$ENV_FILE" && chmod 0640 "$ENV_FILE"
-  cat >/etc/systemd/system/rexactyl.service <<EOF
+  id ribbon >/dev/null 2>&1 || useradd --system --home /var/lib/ribbon --shell /usr/sbin/nologin ribbon
+  mkdir -p /var/lib/ribbon && chown ribbon: /var/lib/ribbon
+  chown root:ribbon "$ENV_FILE" && chmod 0640 "$ENV_FILE"
+  cat >/etc/systemd/system/ribbon.service <<EOF
 [Unit]
-Description=Rexactyl panel
+Description=Ribbon panel
 After=network-online.target mariadb.service mysql.service
 Wants=network-online.target
 
 [Service]
-User=rexactyl
-Group=rexactyl
-Environment=REXACTYL_ENV=$ENV_FILE
-ExecStart=$BIN_DIR/rexactyl serve
+User=ribbon
+Group=ribbon
+Environment=RIBBON_ENV=$ENV_FILE
+ExecStart=$BIN_DIR/ribbon serve
 Restart=always
 RestartSec=3
 LimitNOFILE=65536
@@ -263,7 +263,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/rexactyl
+ReadWritePaths=/var/lib/ribbon
 
 [Install]
 WantedBy=multi-user.target
@@ -277,11 +277,11 @@ setup_nginx() {
   command -v nginx >/dev/null 2>&1 || pkg_install nginx
   local conf_dir="/etc/nginx/conf.d" conf
   [ -d /etc/nginx/sites-available ] && conf_dir="/etc/nginx/sites-available"
-  conf="$conf_dir/rexactyl.conf"
+  conf="$conf_dir/ribbon.conf"
   local listen6="    listen [::]:80;"
   [ -s /proc/net/if_inet6 ] || listen6="    # no IPv6 on this machine"
   cat >"$conf" <<EOF
-# Rexactyl panel. Generated by the Rexactyl installer.
+# Ribbon panel. Generated by the Ribbon installer.
 server {
     listen 80;
 $listen6
@@ -302,7 +302,7 @@ $listen6
 }
 EOF
   if [ "$conf_dir" = "/etc/nginx/sites-available" ]; then
-    ln -sf "$conf" /etc/nginx/sites-enabled/rexactyl.conf
+    ln -sf "$conf" /etc/nginx/sites-enabled/ribbon.conf
     rm -f /etc/nginx/sites-enabled/default
   fi
   nginx -t >/dev/null 2>&1 || die "nginx rejected the configuration: $(nginx -t 2>&1 | tail -2)"
@@ -320,18 +320,18 @@ install_panel() {
   [ "$SSL" = yes ] && scheme="https"
   install_mariadb
   create_database
-  fetch_binary rexactyl
-  mkdir -p /etc/rexactyl
-  "$BIN_DIR/rexactyl" setup --path "$ENV_FILE" --url "$scheme://$DOMAIN" --listen "$LISTEN" \
+  fetch_binary ribbon
+  mkdir -p /etc/ribbon
+  "$BIN_DIR/ribbon" setup --path "$ENV_FILE" --url "$scheme://$DOMAIN" --listen "$LISTEN" \
     --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" --db-password "$DB_PASSWORD" >/dev/null
   # Trust the local reverse proxy for the client IP.
   grep -q '^TRUSTED_PROXIES=' "$ENV_FILE" || echo 'TRUSTED_PROXIES=127.0.0.1' >>"$ENV_FILE"
-  "$BIN_DIR/rexactyl" --env "$ENV_FILE" migrate
+  "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate
   [ -z "$ADMIN_PASSWORD" ] && ADMIN_PASSWORD="$(rand 20)"
-  "$BIN_DIR/rexactyl" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
+  "$BIN_DIR/ribbon" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
     --password "$ADMIN_PASSWORD" --admin >/dev/null 2>&1 || warn "Admin user not created (it may already exist)"
   write_panel_unit
-  svc_enable rexactyl
+  svc_enable ribbon
   setup_nginx
   ok "Panel ready at $scheme://$DOMAIN"
   printf '\n  Admin login:  %s / %s\n  Config file:  %s\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
@@ -342,25 +342,25 @@ migrate_panel() {
   [ -f "$PTERO_DIR/.env" ] || die "No Pterodactyl install at $PTERO_DIR (use --pterodactyl-dir)"
   log "Taking over the Pterodactyl panel in $PTERO_DIR"
   if [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
-    read -r -p "Rexactyl will use the same database and stop Pterodactyl's queue worker and cron job. Continue? [y/N] " a
+    read -r -p "Ribbon will use the same database and stop Pterodactyl's queue worker and cron job. Continue? [y/N] " a
     [[ "$a" =~ ^[Yy] ]] || die "Cancelled"
   fi
-  fetch_binary rexactyl
-  mkdir -p /etc/rexactyl
-  "$BIN_DIR/rexactyl" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
+  fetch_binary ribbon
+  mkdir -p /etc/ribbon
+  "$BIN_DIR/ribbon" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
   # Check the schema and connection before touching anything else.
-  "$BIN_DIR/rexactyl" --env "$ENV_FILE" migrate --no-seed
-  # Rexactyl runs schedules itself: stop Pterodactyl's worker and cron so nothing runs twice.
+  "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate --no-seed
+  # Ribbon runs schedules itself: stop Pterodactyl's worker and cron so nothing runs twice.
   if [ "$SKIP_SYSTEMD" = 0 ]; then
     systemctl disable --now pteroq >/dev/null 2>&1 && ok "Stopped pteroq.service" || true
   fi
   if crontab -l 2>/dev/null | grep -q 'artisan schedule:run'; then
-    crontab -l | sed 's|^\([^#].*artisan schedule:run.*\)$|# disabled by rexactyl: \1|' | crontab -
+    crontab -l | sed 's|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|' | crontab -
     ok "Commented out Pterodactyl's schedule:run cron job"
   fi
   write_panel_unit
-  svc_enable rexactyl
-  # Point the existing nginx site at Rexactyl, keeping a backup.
+  svc_enable ribbon
+  # Point the existing nginx site at Ribbon, keeping a backup.
   local site=""
   for f in /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/conf.d/pterodactyl.conf; do [ -f "$f" ] && site="$f"; done
   if [ -n "$site" ]; then
@@ -380,7 +380,7 @@ s = re.sub(r"\n\s*root /var/www/pterodactyl/public;", "", s)
 s = re.sub(r"\n\s*index index\.html index\.htm index\.php;", "", s)
 open(path, "w").write(s)
 PY
-    nginx -t >/dev/null 2>&1 && { [ "$SKIP_SYSTEMD" = 1 ] && nginx -s reload || systemctl reload nginx; ok "nginx now sends $site to Rexactyl (backup: $site.pterodactyl-backup)"; } \
+    nginx -t >/dev/null 2>&1 && { [ "$SKIP_SYSTEMD" = 1 ] && nginx -s reload || systemctl reload nginx; ok "nginx now sends $site to Ribbon (backup: $site.pterodactyl-backup)"; } \
       || { cp "$site.pterodactyl-backup" "$site"; warn "nginx rejected the new config, restored the original. Point it at http://$LISTEN yourself."; }
   else
     warn "No Pterodactyl nginx site found. Point your web server at http://$LISTEN"
@@ -400,9 +400,9 @@ install_docker() {
 
 write_node_unit() {
   [ "$SKIP_SYSTEMD" = 1 ] && return
-  cat >/etc/systemd/system/rexwings.service <<EOF
+  cat >/etc/systemd/system/ribbon-wings.service <<EOF
 [Unit]
-Description=Rexwings node daemon (Rexactyl)
+Description=Ribbon Wings node daemon (Ribbon)
 After=docker.service network-online.target
 Requires=docker.service
 PartOf=docker.service
@@ -412,7 +412,7 @@ User=root
 WorkingDirectory=/etc/pterodactyl
 LimitNOFILE=4096
 PIDFile=/var/run/wings/daemon.pid
-ExecStart=$BIN_DIR/rexwings
+ExecStart=$BIN_DIR/ribbon-wings
 Restart=on-failure
 StartLimitInterval=180
 StartLimitBurst=30
@@ -425,30 +425,30 @@ EOF
 
 install_node() {
   install_docker
-  fetch_binary rexwings
+  fetch_binary ribbon-wings
   mkdir -p /etc/pterodactyl /var/run/wings
   if [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
-    "$BIN_DIR/rexwings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override
+    "$BIN_DIR/ribbon-wings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override
     ok "Fetched this node's configuration from $PANEL_URL"
   elif [ ! -f /etc/pterodactyl/config.yml ]; then
     warn "No /etc/pterodactyl/config.yml yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
   fi
   write_node_unit
-  [ -f /etc/pterodactyl/config.yml ] && svc_enable rexwings
+  [ -f /etc/pterodactyl/config.yml ] && svc_enable ribbon-wings
   ok "Node installed"
 }
 
 migrate_node() {
   [ -f /etc/pterodactyl/config.yml ] || die "No /etc/pterodactyl/config.yml: this machine doesn't look like a Wings node"
-  log "Replacing Wings with rexwings (same config and server files)"
-  fetch_binary rexwings
+  log "Replacing Wings with ribbon-wings (same config and server files)"
+  fetch_binary ribbon-wings
   if [ "$SKIP_SYSTEMD" = 0 ]; then
     systemctl disable --now wings >/dev/null 2>&1 && ok "Stopped wings.service" || true
   fi
   [ -f "$BIN_DIR/wings" ] && mv "$BIN_DIR/wings" "$BIN_DIR/wings.backup" && ok "Kept the old binary as $BIN_DIR/wings.backup"
   write_node_unit
-  svc_enable rexwings
-  ok "rexwings is running with your existing config. Servers keep running in Docker during the swap."
+  svc_enable ribbon-wings
+  ok "ribbon-wings is running with your existing config. Servers keep running in Docker during the swap."
 }
 
 # ---------------------------------------------------------------- main

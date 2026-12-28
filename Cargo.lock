@@ -2908,7 +2908,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "rexactyl"
+name = "rfc6979"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
+dependencies = [
+ "crypto-bigint",
+ "hmac 0.13.0",
+]
+
+[[package]]
+name = "ribbon"
 version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
@@ -2956,7 +2966,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rexwings"
+name = "ribbon-wings"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3003,16 +3013,6 @@ dependencies = [
  "uuid",
  "xmltree",
  "zip",
-]
-
-[[package]]
-name = "rfc6979"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
-dependencies = [
- "crypto-bigint",
- "hmac 0.13.0",
 ]
 
 [[package]]

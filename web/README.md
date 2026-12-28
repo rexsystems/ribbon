@@ -1,9 +1,9 @@
-# Rexactyl web UI
+# Ribbon web UI
 
-The browser front end of Rexactyl: the user area (servers, console, files, databases,
+The browser front end of Ribbon: the user area (servers, console, files, databases,
 schedules, users, backups, network, startup, settings, activity, account) and the admin
 area (`/admin`). It talks to the panel over the Pterodactyl v1 Client and Application APIs
-plus the Rexactyl additions in `../docs/API.md`.
+plus the Ribbon additions in `../docs/API.md`.
 
 Stack: Vite, Preact, TypeScript, wouter (history routing), `@preact/signals`, plain CSS
 with variables (dark and light themes). Heavy parts are split out and only loaded when
@@ -15,11 +15,11 @@ Charts are hand-written SVG. Nothing is loaded from a CDN.
 ```sh
 npm install
 npm run dev                                       # proxies to http://127.0.0.1:8100
-REXACTYL_API=http://127.0.0.1:8090 npm run dev    # any Pterodactyl-compatible panel
+RIBBON_API=http://127.0.0.1:8090 npm run dev    # any Pterodactyl-compatible panel
 ```
 
 The dev server proxies `/api`, `/auth/*` (non-HTML requests), `/sanctum` and `/install.sh`
-to `REXACTYL_API` and rewrites `Origin`/`Referer` so session and XSRF checks see a
+to `RIBBON_API` and rewrites `Origin`/`Referer` so session and XSRF checks see a
 same-origin request. Page loads (`GET` with `Accept: text/html`) are served by Vite.
 The console websocket is not proxied: the browser connects straight to the node, like in
 production.
@@ -28,7 +28,7 @@ No backend handy? Run the mock panel (in-memory data plus a fake daemon websocke
 
 ```sh
 npm run mock                                      # http://127.0.0.1:8111, login admin / Password123
-REXACTYL_API=http://127.0.0.1:8111 npm run dev
+RIBBON_API=http://127.0.0.1:8111 npm run dev
 ```
 
 ## Build

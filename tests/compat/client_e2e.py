@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""End-to-end Client API checks: Rexactyl with a live rexwings node.
+"""End-to-end Client API checks: Ribbon with a live ribbon-wings node.
 
 Uses the fixtures of client_compat.py (node 60 / server 6e6e6e60 owned by bob).
-rexwings serves node 60 on 127.0.0.1:8085. Until Rexactyl's Remote API is
-complete, rexwings' `remote` can point at the reference panel copy on the
+ribbon-wings serves node 60 on 127.0.0.1:8085. Until Ribbon's Remote API is
+complete, ribbon-wings' `remote` can point at the reference panel copy on the
 cloned database (REMOTE, default the reference copy), which has the same node,
 server and token; callbacks that only the remote panel records (backup
-completion, restore completion) are mirrored into Rexactyl's database here.
+completion, restore completion) are mirrored into Ribbon's database here.
 
-    RX_BIN=... RX_ENV=... WINGS_BIN=/home/user/target-daemon/release/rexwings python3 tests/compat/client_e2e.py
+    RX_BIN=... RX_ENV=... WINGS_BIN=/home/user/target-daemon/release/ribbon-wings python3 tests/compat/client_e2e.py
 """
 import asyncio
 import http.server
@@ -30,7 +30,7 @@ import client_compat as cc  # noqa: E402
 
 RX = cc.RX
 BOB = cc.BOB
-WINGS_BIN = os.environ.get("WINGS_BIN", "/home/user/target-daemon/release/rexwings")
+WINGS_BIN = os.environ.get("WINGS_BIN", "/home/user/target-daemon/release/ribbon-wings")
 WINGS_CFG = os.environ.get("WINGS_CFG", "/tmp/rxc/wings/config.yml")
 VOLUMES = os.environ.get("WINGS_VOLUMES", "/tmp/rxc/wings/volumes")
 BACKUPS = os.environ.get("WINGS_BACKUPS", "/tmp/rxc/wings/backups")
@@ -45,7 +45,7 @@ callbacks = []
 
 class RemoteProxy(http.server.BaseHTTPRequestHandler):
     """Forwards the daemon's Remote API calls to REMOTE, except backup
-    completion callbacks, which are applied to Rexactyl's database (what its
+    completion callbacks, which are applied to Ribbon's database (what its
     Remote API does)."""
 
     def log_message(self, *a):
@@ -193,7 +193,7 @@ class Console:
 async def flow():
     con = Console()
     await con.connect()
-    check("websocket auth with Rexactyl's token", await con.wait(lambda c: "auth success" in c.states), con.states)
+    check("websocket auth with Ribbon's token", await con.wait(lambda c: "auth success" in c.states), con.states)
 
     st, r = jget("GET", S + "/resources")
     check("resources from daemon", st == 200 and r["object"] == "stats" and "memory_bytes" in r["attributes"]["resources"], (st, r))
@@ -205,9 +205,9 @@ async def flow():
         await con.ws.send(json.dumps({"event": "send logs", "args": []}))
     check("console shows startup", await con.wait(lambda c: any("Done (0.1s)" in l for l in c.lines), 20), con.lines[-5:])
 
-    st, _ = api("POST", S + "/command", {"command": "hello from rexactyl"})
+    st, _ = api("POST", S + "/command", {"command": "hello from ribbon"})
     check("send command", st == 204, st)
-    check("command output on console", await con.wait(lambda c: any("You said: hello from rexactyl" in l for l in c.lines)), con.lines[-5:])
+    check("command output on console", await con.wait(lambda c: any("You said: hello from ribbon" in l for l in c.lines)), con.lines[-5:])
 
     # ---- files
     st, _ = api("POST", S + "/files/write?file=%2Fe2e.txt", raw=b"hello e2e\n", ctype="text/plain")
@@ -347,7 +347,7 @@ async def flow():
 def main():
     cc.clone()
     start_proxy()
-    check("rexwings started", start_wings())
+    check("ribbon-wings started", start_wings())
     asyncio.run(flow())
     ok = sum(1 for r in results if r[1])
     print(f"\n{ok}/{len(results)} passed")

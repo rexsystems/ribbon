@@ -1,4 +1,4 @@
-//! `/api/application/nests`, eggs and (Rexactyl) egg/variable management.
+//! `/api/application/nests`, eggs and (Ribbon) egg/variable management.
 
 use axum::extract::{Path, State};
 use axum::response::Response;
@@ -118,7 +118,7 @@ pub async fn egg(
     .await?))
 }
 
-// ---------- Rexactyl: nest management ----------
+// ---------- Ribbon: nest management ----------
 
 fn author(st: &AppState) -> String {
     st.config
@@ -209,7 +209,7 @@ pub async fn delete(
     Ok(no_content())
 }
 
-// ---------- Rexactyl: egg management ----------
+// ---------- Ribbon: egg management ----------
 
 fn as_json_text(v: Option<&Value>) -> Option<Option<String>> {
     match v {
@@ -572,7 +572,7 @@ pub async fn egg_export(
     Ok(ok(crate::services::eggs::export(&st.db, &egg).await?))
 }
 
-// ---------- Rexactyl: egg variables ----------
+// ---------- Ribbon: egg variables ----------
 
 fn variable_validation(body: &Value, creating: bool) -> Validation<'_> {
     let req = if creating {

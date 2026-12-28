@@ -1,4 +1,4 @@
-//! The server configuration handed to node daemons (Wings / rexwings) through
+//! The server configuration handed to node daemons (Wings / ribbon-wings) through
 //! the Remote API: the `settings` block (what Pterodactyl's
 //! `ServerConfigurationStructureService` builds) and the
 //! `process_configuration` block (what `EggConfigurationService` builds,

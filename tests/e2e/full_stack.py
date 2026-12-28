@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Full stack end-to-end run with ONLY Rexactyl: the rexactyl panel and two
-rexwings nodes, no Pterodactyl anywhere. See README.md in this directory.
+"""Full stack end-to-end run with ONLY Ribbon: the ribbon panel and two
+ribbon-wings nodes, no Pterodactyl anywhere. See README.md in this directory.
 
 Starting from an empty database it installs the panel, creates a location,
-two nodes and their allocations, starts a rexwings daemon per node, imports
+two nodes and their allocations, starts a ribbon-wings daemon per node, imports
 an egg, creates a server and drives it through its whole life: install,
 start, console, files, SFTP, activity, backup + restore, schedules,
 suspension, transfer to the second node and deletion. Prints a pass/fail
@@ -29,8 +29,8 @@ try:
 except ImportError:
     sys.exit("needs paramiko and websockets: python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install paramiko websockets")
 
-REXACTYL = os.environ.get("REXACTYL_BIN", "/home/user/target-remote/debug/rexactyl")
-REXWINGS = os.environ.get("REXWINGS_BIN", "/home/user/target-daemon/release/rexwings")
+RIBBON = os.environ.get("RIBBON_BIN", "/home/user/target-remote/debug/ribbon")
+RIBBON_WINGS = os.environ.get("RIBBON_WINGS_BIN", "/home/user/target-daemon/release/ribbon-wings")
 WORK = os.environ.get("E2E_DIR", "/tmp/rx-e2e")
 DB = os.environ.get("E2E_DB", "rx_e2e")
 DB_HOST = os.environ.get("E2E_DB_HOST", "127.0.0.1")
@@ -43,7 +43,7 @@ NODES = [  # (daemon port, sftp port, allocation ports)
     (8180, 2122, list(range(27100, 27106))),
     (8181, 2123, list(range(27200, 27206))),
 ]
-IMAGE = os.environ.get("E2E_IMAGE", "~rexwings/yolk:test")
+IMAGE = os.environ.get("E2E_IMAGE", "~ribbon-wings/yolk:test")
 INSTALL_IMAGE = os.environ.get("E2E_INSTALL_IMAGE", "alpine:3.20")
 ADMIN_PW = "E2ePassword123"
 # Optional S3 backups against a local SeaweedFS S3 gateway (Docker Hub image).
@@ -166,17 +166,17 @@ def install_panel():
     os.makedirs(WORK)
     mariadb(f"DROP DATABASE IF EXISTS {DB}; CREATE DATABASE {DB} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
     env_path = f"{WORK}/panel.env"
-    r = run([REXACTYL, "setup", "--path", env_path, "--url", PANEL, "--listen", f"127.0.0.1:{PANEL_PORT}", "--db-host", DB_HOST, "--db-port", str(DB_PORT), "--db-name", DB, "--db-user", DB_USER, "--db-password", DB_PASS, "--name", "Rexactyl E2E"])
+    r = run([RIBBON, "setup", "--path", env_path, "--url", PANEL, "--listen", f"127.0.0.1:{PANEL_PORT}", "--db-host", DB_HOST, "--db-port", str(DB_PORT), "--db-name", DB, "--db-user", DB_USER, "--db-password", DB_PASS, "--name", "Ribbon E2E"])
     check("install: setup writes env", r.returncode == 0 and os.path.exists(env_path), r.stderr or r.stdout)
     if "APP_KEY=base64:" not in open(env_path).read():
-        r = run([REXACTYL, "--env", env_path, "key:generate"])
+        r = run([RIBBON, "--env", env_path, "key:generate"])
         check("install: key:generate", r.returncode == 0, r.stderr)
     with open(env_path, "a") as f:
         f.write("\nAPP_BACKUP_DRIVER=wings\nMAIL_MAILER=log\n")
-    r = run([REXACTYL, "--env", env_path, "migrate"])
+    r = run([RIBBON, "--env", env_path, "migrate"])
     tables = mariadb("SHOW TABLES;", DB).split()
     check("install: migrate creates schema + eggs", r.returncode == 0 and "servers" in tables and int(mariadb("SELECT COUNT(*) FROM eggs;", DB)) > 0, r.stderr[-300:])
-    r = run([REXACTYL, "--env", env_path, "user:make", "--email", "admin@e2e.local", "--username", "admin", "--password", ADMIN_PW, "--first", "E2E", "--last", "Admin", "--admin"])
+    r = run([RIBBON, "--env", env_path, "user:make", "--email", "admin@e2e.local", "--username", "admin", "--password", ADMIN_PW, "--first", "E2E", "--last", "Admin", "--admin"])
     check("install: user:make admin", r.returncode == 0, r.stderr or r.stdout)
     start_panel()
     check("panel: serving", wait_panel())
@@ -186,7 +186,7 @@ def start_panel():
     # Real environment variables win over the env file (like Laravel), so keep
     # any AWS_* of the calling shell away from the panel.
     env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
-    PANEL_PROC["p"] = start([REXACTYL, "--env", f"{WORK}/panel.env", "serve"], f"{WORK}/panel.log" if "p" not in PANEL_PROC else f"{WORK}/panel-2.log", env=env)
+    PANEL_PROC["p"] = start([RIBBON, "--env", f"{WORK}/panel.env", "serve"], f"{WORK}/panel.log" if "p" not in PANEL_PROC else f"{WORK}/panel-2.log", env=env)
 
 
 def wait_panel():
@@ -278,9 +278,9 @@ def start_daemon(h, app, i, node):
     # YAML is a superset of JSON, so the daemon reads this as is.
     with open(f"{base}/config.yml", "w") as f:
         json.dump(cfg, f, indent=2)
-    start([REXWINGS, "--config", f"{base}/config.yml"], f"{base}/daemon.log")
+    start([RIBBON_WINGS, "--config", f"{base}/config.yml"], f"{base}/daemon.log")
     online = wait_until(lambda: (h.call("GET", f"/api/application/nodes/{node['id']}/system", key=app)[1] or {}).get("online") or None, 30)
-    check(f"node {i}: rexwings online (panel -> daemon)", online)
+    check(f"node {i}: ribbon-wings online (panel -> daemon)", online)
     boot = wait_until(lambda: "marking installing/restoring servers as normal" in open(f"{base}/daemon.log").read(), 15)
     check(f"node {i}: daemon booted via Remote API (servers list + reset)", boot, open(f"{base}/daemon.log").read()[-400:])
 
@@ -289,7 +289,7 @@ EGG = {
     "meta": {"version": "PTDL_v2", "update_url": None},
     "exported_at": "2026-12-28T00:00:00+00:00",
     "name": "E2E Shell",
-    "author": "e2e@rexactyl.local",
+    "author": "e2e@ribbon.local",
     "description": "Tiny shell game server used by the end-to-end test",
     "features": None,
     "docker_images": {"Test": IMAGE},
@@ -601,7 +601,7 @@ async def lifecycle(h, app, client, nodes):
 
 
 def main():
-    for b in (REXACTYL, REXWINGS):
+    for b in (RIBBON, RIBBON_WINGS):
         if not os.path.exists(b):
             sys.exit(f"missing binary {b}")
     try:

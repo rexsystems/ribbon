@@ -88,7 +88,7 @@ export function useApi<T>(key: string | null, fetcher: () => Promise<T>, opts: {
 
 export function useTitle(title: string | undefined | null) {
   useEffect(() => {
-    const site = config.value.name || 'Rexactyl';
+    const site = config.value.name || 'Ribbon';
     document.title = title ? `${title} · ${site}` : site;
   }, [title]);
 }

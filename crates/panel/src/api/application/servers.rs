@@ -566,7 +566,7 @@ pub async fn delete_force(
     Ok(no_content())
 }
 
-/// Rexactyl: `POST /servers/{id}/transfer`.
+/// Ribbon: `POST /servers/{id}/transfer`.
 pub async fn transfer(
     State(st): State<AppState>,
     auth: Auth,

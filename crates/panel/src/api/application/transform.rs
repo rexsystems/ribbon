@@ -848,7 +848,7 @@ pub fn render_servers<'a>(
         }
         if inc.has("transfer") {
             // Pterodactyl lists `transfer` as an include but has no transformer for it;
-            // Rexactyl returns the active transfer, if any.
+            // Ribbon returns the active transfer, if any.
             let rows: Vec<ServerTransfer> = fetch_in(
                 st,
                 "SELECT * FROM server_transfers WHERE successful IS NULL AND server_id IN",

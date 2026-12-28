@@ -1,6 +1,6 @@
-# Rexactyl HTTP API
+# Ribbon HTTP API
 
-Rexactyl speaks the **Pterodactyl v1 API**. Every route of the Application API
+Ribbon speaks the **Pterodactyl v1 API**. Every route of the Application API
 (`/api/application/*`), the Client API (`/api/client/*`) and the Remote API used
 by nodes (`/api/remote/*`) has the same path, method, request body, query
 parameters (`include`, `filter[...]`, `sort`, `page`, `per_page`) and response
@@ -38,13 +38,13 @@ Every non-GET request made with the session cookie must send the
 this by default). Session requests may also call `/api/client/*`, and, when the
 user is a root admin, `/api/application/*` with full permissions.
 
-`GET /api/rexactyl/config` (no auth) returns the site settings the UI needs:
+`GET /api/ribbon/config` (no auth) returns the site settings the UI needs:
 
 ```json
-{ "name": "Rexactyl", "locale": "en", "version": "0.1.0", "recaptcha": { "enabled": false, "site_key": "" } }
+{ "name": "Ribbon", "locale": "en", "version": "0.1.0", "recaptcha": { "enabled": false, "site_key": "" } }
 ```
 
-## Rexactyl additions to the Application API
+## Ribbon additions to the Application API
 
 These routes do not exist in Pterodactyl 1.x's Application API (Pterodactyl
 only offers them in its server-rendered admin pages). They follow the same

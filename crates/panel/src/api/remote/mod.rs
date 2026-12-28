@@ -1,5 +1,5 @@
 //! The Remote API (`/api/remote/*`), called by node daemons (Pterodactyl's
-//! Wings or Rexactyl's rexwings) with the node's own token.
+//! Wings or Ribbon's ribbon-wings) with the node's own token.
 
 mod activity;
 mod backups;

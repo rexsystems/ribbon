@@ -1,7 +1,7 @@
 import { config } from '@/lib/store';
 import { cls } from '@/lib/format';
 
-// The Rexactyl mark: a faceted T-rex head mid-roar. Drawn on a 64 grid by hand.
+// The Ribbon mark: a faceted T-rex head mid-roar. Drawn on a 64 grid by hand.
 // Colours come from --mark-* variables so it follows the theme; `mono` is a single-colour
 // silhouette (eye and nostril cut out) that takes `currentColor`.
 const OUTLINE =
@@ -36,5 +36,5 @@ export function Mark({ size = 28, mono, class: c, title }: { size?: number; mono
 }
 
 export function Wordmark({ class: c }: { class?: string }) {
-  return <span class={cls('wordmark', c)}>{config.value.name || 'Rexactyl'}</span>;
+  return <span class={cls('wordmark', c)}>{config.value.name || 'Ribbon'}</span>;
 }

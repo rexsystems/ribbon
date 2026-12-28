@@ -145,7 +145,7 @@ export default function Console() {
   const blocked = s.is_suspended || s.status === 'installing' || s.is_transferring;
 
   const power = (sig: 'start' | 'stop' | 'restart' | 'kill') => {
-    if (!socket.power(sig)) termRef.current?.writeln('\x1b[1;31m[rexactyl]\x1b[0m Not connected to the node.');
+    if (!socket.power(sig)) termRef.current?.writeln('\x1b[1;31m[ribbon]\x1b[0m Not connected to the node.');
   };
 
   return (

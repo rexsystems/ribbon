@@ -1,4 +1,4 @@
-//! Rexactyl additions to the Application API (Pterodactyl only offers these in
+//! Ribbon additions to the Application API (Pterodactyl only offers these in
 //! its server-rendered admin pages): overview, settings, application API keys,
 //! database hosts, mounts and server mounts.
 

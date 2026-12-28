@@ -1,4 +1,4 @@
-//! rexwings — the Rexactyl node daemon, a drop-in replacement for Pterodactyl Wings.
+//! ribbon-wings — the Ribbon node daemon, a drop-in replacement for Pterodactyl Wings.
 
 mod activity;
 mod backup;
@@ -46,9 +46,9 @@ pub struct App {
 
 #[derive(Parser)]
 #[command(
-    name = "rexwings",
+    name = "ribbon-wings",
     version,
-    about = "Rexactyl node daemon (Pterodactyl Wings compatible)"
+    about = "Ribbon node daemon (Pterodactyl Wings compatible)"
 )]
 struct Cli {
     /// Location of the configuration file.
@@ -99,13 +99,13 @@ fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .thread_name("rexwings")
+        .thread_name("ribbon-wings")
         .build()
         .expect("failed to build tokio runtime");
     let code = rt.block_on(async move {
         let res = match cli.command {
             Some(Command::Version) => {
-                println!("rexwings v{VERSION}");
+                println!("ribbon-wings v{VERSION}");
                 Ok(())
             }
             Some(Command::Configure {
@@ -126,7 +126,7 @@ fn main() {
             Ok(()) => 0,
             Err(e) => {
                 tracing::error!(error = %format!("{e:#}"), "fatal error");
-                eprintln!("rexwings: {e:#}");
+                eprintln!("ribbon-wings: {e:#}");
                 1
             }
         }
@@ -137,7 +137,7 @@ fn main() {
 
 fn missing_config(path: &Path) -> anyhow::Error {
     eprintln!(
-        "\nError: configuration file not found\n\nrexwings could not find its configuration file and cannot finish booting.\nCopy the node configuration from the panel to the path below, or run\n`rexwings configure`.\n\n    {}\n",
+        "\nError: configuration file not found\n\nribbon-wings could not find its configuration file and cannot finish booting.\nCopy the node configuration from the panel to the path below, or run\n`ribbon-wings configure`.\n\n    {}\n",
         path.display()
     );
     anyhow::anyhow!("configuration file not found")
@@ -160,7 +160,7 @@ async fn run(config_path: PathBuf, debug_flag: bool, insecure: bool) -> anyhow::
         config::DEBUG_VIA_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let log_file = logging::init(cfg.debug, Some(&cfg.system.log_directory));
-    tracing::info!(version = VERSION, "starting rexwings");
+    tracing::info!(version = VERSION, "starting ribbon-wings");
     tracing::debug!("running in debug mode");
     tracing::info!(config_file = %config_path.display(), "loaded configuration from file");
     if insecure {
@@ -678,7 +678,7 @@ async fn configure(
         std::fs::create_dir_all(parent)?;
     }
     cfg.write_to(target)?;
-    println!("Successfully configured rexwings at {}", target.display());
+    println!("Successfully configured ribbon-wings at {}", target.display());
     Ok(())
 }
 
@@ -700,7 +700,7 @@ fn merge_json(dst: &mut serde_json::Value, src: serde_json::Value) {
 }
 
 async fn diagnostics(config_path: &Path) -> anyhow::Result<()> {
-    println!("rexwings v{VERSION}");
+    println!("ribbon-wings v{VERSION}");
     println!("  kernel:       {}", system_info::kernel_version());
     println!("  architecture: {}", system_info::go_arch());
     println!("  cpu threads:  {}", system_info::cpu_threads());

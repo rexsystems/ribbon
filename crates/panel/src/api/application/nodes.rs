@@ -368,7 +368,7 @@ pub async fn delete(
     Ok(no_content())
 }
 
-/// Rexactyl: live daemon information for the admin UI.
+/// Ribbon: live daemon information for the admin UI.
 pub async fn system(
     State(st): State<AppState>,
     auth: Auth,
@@ -386,7 +386,7 @@ pub async fn system(
     }))
 }
 
-/// Rexactyl: rotate the daemon token and return the new configuration.
+/// Ribbon: rotate the daemon token and return the new configuration.
 pub async fn reset_token(
     State(st): State<AppState>,
     auth: Auth,

@@ -422,7 +422,7 @@ function NodeConfiguration({ node }: { node: Node }) {
   const [confirmReset, setConfirmReset] = useState(false);
   const origin = location.origin;
   const key = token || '<APPLICATION_API_KEY>';
-  const configure = `rexwings configure --panel-url ${origin} --token ${key} --node ${node.id}`;
+  const configure = `ribbon-wings configure --panel-url ${origin} --token ${key} --node ${node.id}`;
   const install = `curl -sSL ${origin}/install.sh | bash -s -- --node ${node.id} --panel-url ${origin} --token ${key}`;
 
   const generate = async () => {

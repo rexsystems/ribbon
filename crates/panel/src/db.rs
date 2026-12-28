@@ -1,4 +1,4 @@
-//! Database access. Rexactyl uses Pterodactyl's MySQL/MariaDB schema as is, so
+//! Database access. Ribbon uses Pterodactyl's MySQL/MariaDB schema as is, so
 //! an existing Pterodactyl database works without conversion.
 
 use anyhow::{Context, Result};

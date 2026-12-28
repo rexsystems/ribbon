@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Client API compatibility check: Pterodactyl (reference) vs Rexactyl.
+"""Client API compatibility check: Pterodactyl (reference) vs Ribbon.
 
 Both panels run on databases cloned from the same snapshot (plus the fixtures
 below) with the same APP_KEY, so the same API keys work on both. Every request
@@ -13,7 +13,7 @@ A private reference copy (with bcmath, needed for database hashids) is started w
     cd /home/user/ref/ptero-live && DB_DATABASE=rx_client_ref DB_USERNAME=root DB_PASSWORD=root \\
         APP_URL=http://127.0.0.1:8093 PHP_CLI_SERVER_WORKERS=4 php artisan serve --host=127.0.0.1 --port=8093
 
-With RX_BIN and RX_ENV set the script restarts Rexactyl itself (fresh rate
+With RX_BIN and RX_ENV set the script restarts Ribbon itself (fresh rate
 limiters), and it clears the reference's cache before running.
 
 Daemon-backed endpoints are compared against an unreachable node (both panels
@@ -106,7 +106,7 @@ INSERT INTO api_keys (user_id, key_type, identifier, token, allowed_ips, memo, c
  (63, 1, '{ERIN[:16]}', '{erin_t}', '[]', 'erin', {T}, {T}, 0,0,0,0,0,0,0,0,0);
 INSERT INTO locations (id, short, `long`, created_at, updated_at) VALUES (60, 'cl', 'Client land', {T}, {T});
 INSERT INTO nodes (id, uuid, public, name, description, location_id, fqdn, scheme, behind_proxy, maintenance_mode, memory, memory_overallocate, disk, disk_overallocate, upload_size, daemon_token_id, daemon_token, daemonListen, daemonSFTP, daemonBase, created_at, updated_at) VALUES
- (60, '0e0e0e0e-0000-4000-8000-000000000060', 1, 'rexwings-client', NULL, 60, '127.0.0.1', 'http', 0, 0, 8192, 0, 50000, 0, 100, 'clienttokenid060', '{node_t}', 8085, 2025, '/srv/daemon', {T}, {T}),
+ (60, '0e0e0e0e-0000-4000-8000-000000000060', 1, 'ribbon-wings-client', NULL, 60, '127.0.0.1', 'http', 0, 0, 8192, 0, 50000, 0, 100, 'clienttokenid060', '{node_t}', 8085, 2025, '/srv/daemon', {T}, {T}),
  (61, '0e0e0e0e-0000-4000-8000-000000000061', 1, 'offline', NULL, 60, 'offline.invalid', 'https', 0, 0, 8192, 0, 50000, 0, 100, 'clienttokenid061', '{node_t}', 8099, 2099, '/srv/daemon', {T}, {T}),
  (62, '0e0e0e0e-0000-4000-8000-000000000062', 1, 'maint', NULL, 60, 'maint.invalid', 'https', 0, 1, 8192, 0, 50000, 0, 100, 'clienttokenid062', '{node_t}', 8099, 2099, '/srv/daemon', {T}, {T});
 INSERT INTO allocations (id, node_id, ip, ip_alias, port, server_id, notes, created_at, updated_at) VALUES
@@ -127,12 +127,12 @@ INSERT INTO egg_variables (id, egg_id, name, description, env_variable, default_
  (7601, 15, 'Read only', 'cannot edit', 'READONLY', 'ro', 1, 0, 'nullable|string', {T}, {T}),
  (7602, 15, 'Number', 'a number', 'NUMBER', '5', 1, 1, 'required|integer|between:1,10', {T}, {T});
 INSERT INTO servers (id, external_id, uuid, uuidShort, node_id, name, description, status, skip_scripts, owner_id, memory, swap, disk, io, cpu, threads, oom_disabled, allocation_id, nest_id, egg_id, startup, image, allocation_limit, database_limit, backup_limit, created_at, updated_at, installed_at) VALUES
- (60, 'ext-60', '6e6e6e6e-0000-4000-8000-000000000060', '6e6e6e60', 60, 'Bob Alpha', 'main server', NULL, 0, 60, 512, 0, 1024, 500, 100, NULL, 1, 600, 1, 15, 'ash /home/container/server.sh {{{{SERVER_PORT}}}} {{{{GREETING}}}} {{{{SECRET}}}} {{{{SERVER_MEMORY}}}}', '~rexwings/yolk:test', 3, 2, 2, {T}, {T}, {T}),
+ (60, 'ext-60', '6e6e6e6e-0000-4000-8000-000000000060', '6e6e6e60', 60, 'Bob Alpha', 'main server', NULL, 0, 60, 512, 0, 1024, 500, 100, NULL, 1, 600, 1, 15, 'ash /home/container/server.sh {{{{SERVER_PORT}}}} {{{{GREETING}}}} {{{{SECRET}}}} {{{{SERVER_MEMORY}}}}', '~ribbon-wings/yolk:test', 3, 2, 2, {T}, {T}, {T}),
  (61, NULL, '6e6e6e6e-0000-4000-8000-000000000061', '6e6e6e61', 61, 'Bob Offline', '', NULL, 0, 60, 1024, -1, 2048, 500, 0, '0-1', 0, 610, 1, 60, 'java -jar {{{{SERVER_JARFILE}}}}', 'ghcr.io/pterodactyl/yolks:java_17', NULL, NULL, 0, {T}, {T}, {T}),
- (62, NULL, '6e6e6e6e-0000-4000-8000-000000000062', '6e6e6e62', 61, 'Bob Suspended', '', 'suspended', 0, 60, 128, 0, 128, 500, 0, NULL, 1, 611, 1, 15, 'x', '~rexwings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
- (63, NULL, '6e6e6e6e-0000-4000-8000-000000000063', '6e6e6e63', 61, 'Bob Installing', '', 'installing', 0, 60, 128, 0, 128, 500, 0, NULL, 1, 612, 1, 15, 'x', '~rexwings/yolk:test', NULL, NULL, 0, {T}, {T}, NULL),
- (64, NULL, '6e6e6e6e-0000-4000-8000-000000000064', '6e6e6e64', 62, 'Bob Maint', '', NULL, 0, 60, 128, 0, 128, 500, 0, NULL, 1, 613, 1, 15, 'x', '~rexwings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
- (65, NULL, '6e6e6e6e-0000-4000-8000-000000000065', '6e6e6e65', 61, 'Bob Moving', '', NULL, 0, 60, 128, 0, 128, 500, 0, NULL, 1, 614, 1, 15, 'x', '~rexwings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
+ (62, NULL, '6e6e6e6e-0000-4000-8000-000000000062', '6e6e6e62', 61, 'Bob Suspended', '', 'suspended', 0, 60, 128, 0, 128, 500, 0, NULL, 1, 611, 1, 15, 'x', '~ribbon-wings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
+ (63, NULL, '6e6e6e6e-0000-4000-8000-000000000063', '6e6e6e63', 61, 'Bob Installing', '', 'installing', 0, 60, 128, 0, 128, 500, 0, NULL, 1, 612, 1, 15, 'x', '~ribbon-wings/yolk:test', NULL, NULL, 0, {T}, {T}, NULL),
+ (64, NULL, '6e6e6e6e-0000-4000-8000-000000000064', '6e6e6e64', 62, 'Bob Maint', '', NULL, 0, 60, 128, 0, 128, 500, 0, NULL, 1, 613, 1, 15, 'x', '~ribbon-wings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
+ (65, NULL, '6e6e6e6e-0000-4000-8000-000000000065', '6e6e6e65', 61, 'Bob Moving', '', NULL, 0, 60, 128, 0, 128, 500, 0, NULL, 1, 614, 1, 15, 'x', '~ribbon-wings/yolk:test', NULL, NULL, 0, {T}, {T}, {T}),
  (66, NULL, '6e6e6e6e-0000-4000-8000-000000000066', '6e6e6e66', 61, 'Admin Broken', 'reinstall failed', 'reinstall_failed', 1, 1, 128, 0, 128, 500, 0, NULL, 1, 615, 1, 15, 'x', 'custom/image:1', 1, 0, 1, {T}, {T}, {T});
 UPDATE allocations SET server_id = 60 WHERE id IN (600, 601);
 UPDATE allocations SET server_id = 61 WHERE id IN (610, 616);
@@ -283,7 +283,7 @@ def check(name, method, path, key=ADMIN, body=None, raw=None, ctype=None, volati
     a = (r[0], normalize(r[1], volatile))
     b = (x[0], normalize(x[1], volatile))
     if a[0] == 500 and b[0] == 500:
-        # Unexpected errors carry exception class names (Pterodactyl) or a request id (Rexactyl).
+        # Unexpected errors carry exception class names (Pterodactyl) or a request id (Ribbon).
         a, b = (500, None), (500, None)
     if mask:
         a = (a[0], mask(a[1]))

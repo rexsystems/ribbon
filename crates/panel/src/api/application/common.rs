@@ -148,7 +148,7 @@ pub fn acl(auth: &Auth, res: AppResource, write: bool) -> ApiResult<()> {
     auth.require_app(res, write)
 }
 
-/// Only the admin check (Rexactyl admin routes with no ACL resource).
+/// Only the admin check (Ribbon admin routes with no ACL resource).
 pub fn admin_only(auth: &Auth) -> ApiResult<()> {
     if !auth.is_admin() {
         return Err(ApiError::forbidden_msg(

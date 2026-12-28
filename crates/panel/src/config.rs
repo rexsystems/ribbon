@@ -1,6 +1,6 @@
 //! Panel configuration.
 //!
-//! Rexactyl reads the same `.env` file format Pterodactyl uses, so an existing
+//! Ribbon reads the same `.env` file format Pterodactyl uses, so an existing
 //! `/var/www/pterodactyl/.env` (APP_KEY, APP_URL, DB_*, MAIL_*) can be used as is.
 
 use std::collections::HashMap;
@@ -131,14 +131,14 @@ pub fn decode_app_key(key: &str) -> Result<Vec<u8>> {
         key.as_bytes().to_vec()
     };
     if bytes.len() != 32 {
-        bail!("APP_KEY must be 32 bytes (AES-256-CBC); run `rexactyl key:generate`");
+        bail!("APP_KEY must be 32 bytes (AES-256-CBC); run `ribbon key:generate`");
     }
     Ok(bytes)
 }
 
 /// Default locations searched for the env file, in order.
 pub fn default_env_paths() -> Vec<PathBuf> {
-    vec![PathBuf::from("/etc/rexactyl/.env"), PathBuf::from(".env"), PathBuf::from("/var/www/pterodactyl/.env")]
+    vec![PathBuf::from("/etc/ribbon/.env"), PathBuf::from(".env"), PathBuf::from("/var/www/pterodactyl/.env")]
 }
 
 pub fn find_env_path(explicit: Option<&Path>) -> PathBuf {
@@ -150,7 +150,7 @@ pub fn find_env_path(explicit: Option<&Path>) -> PathBuf {
             return p;
         }
     }
-    PathBuf::from("/etc/rexactyl/.env")
+    PathBuf::from("/etc/ribbon/.env")
 }
 
 impl Config {
@@ -159,7 +159,7 @@ impl Config {
         let mut raw = parse_env(&text);
         // Real environment variables win over the file, like Laravel.
         for (k, v) in std::env::vars() {
-            if k.starts_with("APP_") || k.starts_with("DB_") || k.starts_with("MAIL_") || k.starts_with("REXACTYL_") || k == "TRUSTED_PROXIES" {
+            if k.starts_with("APP_") || k.starts_with("DB_") || k.starts_with("MAIL_") || k.starts_with("RIBBON_") || k == "TRUSTED_PROXIES" {
                 raw.insert(k, v);
             }
         }
@@ -179,9 +179,9 @@ impl Config {
             path: path.to_path_buf(),
             app_key,
             app_url: get("APP_URL", "http://localhost").trim_end_matches('/').to_string(),
-            app_name: get("APP_NAME", "Rexactyl"),
+            app_name: get("APP_NAME", "Ribbon"),
             app_timezone: get("APP_TIMEZONE", "UTC"),
-            listen: get("REXACTYL_LISTEN", "127.0.0.1:8100"),
+            listen: get("RIBBON_LISTEN", "127.0.0.1:8100"),
             db: DbConfig {
                 host: get("DB_HOST", "127.0.0.1"),
                 port: get("DB_PORT", "3306").parse().unwrap_or(3306),
@@ -198,7 +198,7 @@ impl Config {
                 password: get("MAIL_PASSWORD", ""),
                 encryption: get("MAIL_ENCRYPTION", "tls"),
                 from_address: get("MAIL_FROM_ADDRESS", "no-reply@example.com"),
-                from_name: get("MAIL_FROM_NAME", "Rexactyl"),
+                from_name: get("MAIL_FROM_NAME", "Ribbon"),
             },
             trusted_proxies,
             raw,

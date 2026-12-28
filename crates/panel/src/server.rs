@@ -36,7 +36,7 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     let app = router(state.clone());
     crate::api::client::start_background(state.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("Rexactyl {} listening on http://{addr} (APP_URL {})", env!("CARGO_PKG_VERSION"), state.config.app_url);
+    tracing::info!("Ribbon {} listening on http://{addr} (APP_URL {})", env!("CARGO_PKG_VERSION"), state.config.app_url);
     // Laravel treats `/api/client/` and `/api/client` the same.
     let app = tower::Layer::layer(&tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash(), app);
     axum::serve(listener, axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<SocketAddr>(app))

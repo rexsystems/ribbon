@@ -11,7 +11,7 @@ pub struct Inner {
     pub config: Config,
     pub db: Db,
     pub enc: Encrypter,
-    /// HTTP client for talking to nodes (rexwings / Wings).
+    /// HTTP client for talking to nodes (ribbon-wings / Wings).
     pub http: reqwest::Client,
     pub started: std::time::Instant,
     pub limiter: crate::ratelimit::Limiter,
@@ -28,7 +28,7 @@ impl AppState {
     pub fn new(config: Config, db: Db) -> anyhow::Result<Self> {
         let enc = Encrypter::new(&config.app_key);
         let http = reqwest::Client::builder()
-            .user_agent(concat!("Rexactyl/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Ribbon/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(30))
             .pool_idle_timeout(std::time::Duration::from_secs(60))

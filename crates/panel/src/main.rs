@@ -1,4 +1,4 @@
-//! Rexactyl panel.
+//! Ribbon panel.
 
 mod activity;
 mod api;
