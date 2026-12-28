@@ -1,0 +1,19 @@
+name: ribbon
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${NFPM_VERSION}
+section: admin
+priority: optional
+maintainer: RexSystems
+description: "Ribbon panel: a fast game server panel compatible with the Pterodactyl API"
+homepage: https://github.com/rexsystems/rexactyl
+license: MIT
+contents:
+  - src: ./dist/ribbon
+    dst: /usr/bin/ribbon
+    file_info:
+      mode: 0755
+  - src: ./packaging/ribbon.service
+    dst: /lib/systemd/system/ribbon.service
+scripts:
+  postinstall: ./packaging/panel-postinstall.sh

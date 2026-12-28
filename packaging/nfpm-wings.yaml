@@ -1,0 +1,19 @@
+name: ribbon-wings
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${NFPM_VERSION}
+section: admin
+priority: optional
+maintainer: RexSystems
+description: "Ribbon Wings: node daemon for Ribbon, compatible with Pterodactyl Wings"
+homepage: https://github.com/rexsystems/rexactyl
+license: MIT
+contents:
+  - src: ./dist/ribbon-wings
+    dst: /usr/bin/ribbon-wings
+    file_info:
+      mode: 0755
+  - src: ./packaging/ribbon-wings.service
+    dst: /lib/systemd/system/ribbon-wings.service
+scripts:
+  postinstall: ./packaging/wings-postinstall.sh
