@@ -1,0 +1,602 @@
+import { ComponentChildren, toChildArray } from 'preact';
+import type { ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Link, useRoute } from 'wouter-preact';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, CircleAlert, Copy, Info, Search, X, CheckCircle2, Inbox } from 'lucide-preact';
+import { ApiError, errorMessage } from '@/lib/http';
+import { cls } from '@/lib/format';
+import { useClickOutside } from '@/lib/hooks';
+
+// ---------- buttons ----------
+type BtnProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'size'> & {
+  variant?: 'primary' | 'danger' | 'ghost' | 'default';
+  size?: 'sm' | 'md';
+  icon?: boolean;
+  loading?: boolean;
+  block?: boolean;
+  solid?: boolean;
+  type?: 'button' | 'submit';
+  disabled?: boolean;
+};
+export function Button({ variant = 'default', size = 'md', icon, loading, block, solid, class: c, className, children, disabled, type = 'button', ...rest }: BtnProps) {
+  return (
+    <button
+      type={type}
+      class={cls('btn', variant !== 'default' && variant, size === 'sm' && 'sm', icon && 'icon', block && 'block', solid && 'solid', c as string, className as string)}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...rest}
+    >
+      {loading ? <span class="spin" aria-hidden="true" /> : null}
+      {children}
+    </button>
+  );
+}
+
+export function LinkButton({ href, variant = 'default', size = 'md', children, class: c }: { href: string; variant?: string; size?: string; children: ComponentChildren; class?: string }) {
+  return (
+    <Link href={href} class={cls('btn', variant !== 'default' && variant, size === 'sm' && 'sm', c)}>
+      {children}
+    </Link>
+  );
+}
+
+// ---------- form fields ----------
+let fieldSeq = 0;
+function useId(prefix = 'f') {
+  const ref = useRef<string | undefined>(undefined);
+  if (!ref.current) ref.current = `${prefix}${++fieldSeq}`;
+  return ref.current;
+}
+
+interface FieldProps {
+  label?: ComponentChildren;
+  help?: ComponentChildren;
+  error?: string | null;
+  class?: string;
+  children: (id: string) => ComponentChildren;
+}
+export function Field({ label, help, error, class: c, children }: FieldProps) {
+  const id = useId();
+  return (
+    <div class={cls('field', c)}>
+      {label ? <label for={id}>{label}</label> : null}
+      {children(id)}
+      {error ? <div class="err" role="alert">{error}</div> : help ? <div class="help">{help}</div> : null}
+    </div>
+  );
+}
+
+type InputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'label' | 'onInput' | 'value' | 'prefix'> & {
+  label?: ComponentChildren;
+  help?: ComponentChildren;
+  error?: string | null;
+  value?: string | number;
+  onValue?: (v: string) => void;
+  mono?: boolean;
+  fieldClass?: string;
+  addon?: ComponentChildren;
+  lead?: ComponentChildren;
+};
+export function Input({ label, help, error, onValue, mono, fieldClass, addon, lead, class: c, ...rest }: InputProps) {
+  return (
+    <Field label={label} help={help} error={error} class={fieldClass}>
+      {(id) => {
+        const el = (
+          <input
+            id={id}
+            class={cls('input', mono && 'mono', error && 'invalid', c as string)}
+            aria-invalid={error ? true : undefined}
+            onInput={(e) => onValue?.((e.target as HTMLInputElement).value)}
+            {...(rest as any)}
+          />
+        );
+        if (!addon && !lead) return el;
+        return (
+          <div class="input-group">
+            {lead ? <span class="input-addon">{lead}</span> : null}
+            {el}
+            {addon ? <span class="input-addon">{addon}</span> : null}
+          </div>
+        );
+      }}
+    </Field>
+  );
+}
+
+type TextareaProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'label' | 'onInput' | 'value'> & {
+  label?: ComponentChildren;
+  help?: ComponentChildren;
+  error?: string | null;
+  value?: string;
+  onValue?: (v: string) => void;
+  mono?: boolean;
+  fieldClass?: string;
+};
+export function Textarea({ label, help, error, onValue, mono, fieldClass, class: c, ...rest }: TextareaProps) {
+  return (
+    <Field label={label} help={help} error={error} class={fieldClass}>
+      {(id) => (
+        <textarea
+          id={id}
+          class={cls('textarea', mono && 'mono', error && 'invalid', c as string)}
+          onInput={(e) => onValue?.((e.target as HTMLTextAreaElement).value)}
+          {...(rest as any)}
+        />
+      )}
+    </Field>
+  );
+}
+
+export interface Option {
+  value: string | number;
+  label: string;
+  disabled?: boolean;
+}
+type SelectProps = {
+  label?: ComponentChildren;
+  help?: ComponentChildren;
+  error?: string | null;
+  value: string | number | undefined | null;
+  onValue: (v: string) => void;
+  options: (Option | { group: string; options: Option[] })[];
+  placeholder?: string;
+  fieldClass?: string;
+  disabled?: boolean;
+  class?: string;
+  size?: 'sm';
+  'aria-label'?: string;
+};
+export function Select({ label, help, error, value, onValue, options, placeholder, fieldClass, disabled, class: c, size, ...rest }: SelectProps) {
+  return (
+    <Field label={label} help={help} error={error} class={fieldClass}>
+      {(id) => (
+        <select
+          id={id}
+          class={cls('select', size === 'sm' && 'sm', error && 'invalid', c)}
+          value={value === null || value === undefined ? '' : String(value)}
+          disabled={disabled}
+          onChange={(e) => onValue((e.target as HTMLSelectElement).value)}
+          {...rest}
+        >
+          {placeholder !== undefined ? <option value="">{placeholder}</option> : null}
+          {options.map((o) =>
+            'group' in o ? (
+              <optgroup label={o.group} key={o.group}>
+                {o.options.map((x) => (
+                  <option value={String(x.value)} disabled={x.disabled} key={x.value}>
+                    {x.label}
+                  </option>
+                ))}
+              </optgroup>
+            ) : (
+              <option value={String(o.value)} disabled={o.disabled} key={o.value}>
+                {o.label}
+              </option>
+            )
+          )}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+export function Checkbox({ checked, onChange, label, desc, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ComponentChildren; desc?: ComponentChildren; disabled?: boolean }) {
+  return (
+    <label class="check">
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
+      <span>
+        {label}
+        {desc ? <span class="desc">{desc}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label?: ComponentChildren; disabled?: boolean }) {
+  return (
+    <label class="switch">
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
+      <span class="track" aria-hidden="true" />
+      {label ? <span>{label}</span> : null}
+    </label>
+  );
+}
+
+export function SearchInput({ value, onValue, placeholder = 'Search', class: c }: { value: string; onValue: (v: string) => void; placeholder?: string; class?: string }) {
+  return (
+    <div class={cls('search-input', c)}>
+      <Search aria-hidden="true" />
+      <input class="input" type="search" value={value} placeholder={placeholder} aria-label={placeholder} onInput={(e) => onValue((e.target as HTMLInputElement).value)} />
+    </div>
+  );
+}
+
+// ---------- layout bits ----------
+export function Panel({ title, sub, actions, children, footer, class: c, flush }: { title?: ComponentChildren; sub?: ComponentChildren; actions?: ComponentChildren; children?: ComponentChildren; footer?: ComponentChildren; class?: string; flush?: boolean }) {
+  return (
+    <section class={cls('panel', c)}>
+      {title || actions ? (
+        <div class="panel-head">
+          <div class="grow">
+            {title ? <h3>{title}</h3> : null}
+            {sub ? <div class="sub">{sub}</div> : null}
+          </div>
+          {actions}
+        </div>
+      ) : null}
+      {flush ? children : <div class="panel-body">{children}</div>}
+      {footer ? <div class="panel-foot">{footer}</div> : null}
+    </section>
+  );
+}
+
+export function PageHead({ title, sub, actions, back }: { title: ComponentChildren; sub?: ComponentChildren; actions?: ComponentChildren; back?: { href: string; label: string } }) {
+  return (
+    <div class="page-head">
+      <div style={{ minWidth: 0 }}>
+        {back ? (
+          <Link href={back.href} class="back-link">
+            <ChevronLeft /> {back.label}
+          </Link>
+        ) : null}
+        <h1>{title}</h1>
+        {sub ? <p>{sub}</p> : null}
+      </div>
+      {actions ? <div class="actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function Tabs({ items, base }: { items: { href: string; label: ComponentChildren; exact?: boolean }[]; base?: string }) {
+  return (
+    <nav class="tabs" aria-label="Sections">
+      {items.map((t) => (
+        <TabLink key={t.href} href={(base || '') + t.href} exact={t.exact}>
+          {t.label}
+        </TabLink>
+      ))}
+    </nav>
+  );
+}
+function TabLink({ href, exact, children }: { href: string; exact?: boolean; children: ComponentChildren }) {
+  const [match] = useRoute(exact ? href : `${href}/*?`);
+  return (
+    <Link href={href} class={match ? 'active' : ''} aria-current={match ? 'page' : undefined}>
+      {children}
+    </Link>
+  );
+}
+
+export function Spinner({ label }: { label?: string }) {
+  return <span class="spin" role="status" aria-label={label || 'Loading'} />;
+}
+export function Loading({ label = 'Loading' }: { label?: string }) {
+  return (
+    <div class="loading-block">
+      <span class="spin" aria-hidden="true" /> {label}
+    </div>
+  );
+}
+export function Empty({ title, children, icon }: { title: ComponentChildren; children?: ComponentChildren; icon?: ComponentChildren }) {
+  return (
+    <div class="empty">
+      {icon ?? <Inbox aria-hidden="true" />}
+      <strong>{title}</strong>
+      {children ? <div>{children}</div> : null}
+    </div>
+  );
+}
+
+export function Alert({ kind = 'info', children, title }: { kind?: 'info' | 'danger' | 'warn' | 'ok'; children: ComponentChildren; title?: ComponentChildren }) {
+  const Icon = kind === 'danger' ? CircleAlert : kind === 'warn' ? AlertTriangle : kind === 'ok' ? CheckCircle2 : Info;
+  return (
+    <div class={`alert ${kind}`} role={kind === 'danger' ? 'alert' : undefined}>
+      <Icon aria-hidden="true" />
+      <div class="grow">
+        {title ? <div style={{ fontWeight: 600, marginBottom: 2 }}>{title}</div> : null}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function ErrorBlock({ error, retry }: { error: unknown; retry?: () => void }) {
+  if (!error) return null;
+  const notAvailable = error instanceof ApiError && (error.status === 404 || error.status === 405);
+  return (
+    <Alert kind={notAvailable ? 'warn' : 'danger'} title={notAvailable ? 'Not available on this backend' : undefined}>
+      <div class="spread">
+        <span>{notAvailable ? 'This panel API does not provide this endpoint yet.' : errorMessage(error)}</span>
+        {retry ? (
+          <Button size="sm" onClick={retry}>
+            Retry
+          </Button>
+        ) : null}
+      </div>
+    </Alert>
+  );
+}
+
+export function Badge({ kind, children, dot }: { kind?: 'ok' | 'warn' | 'danger' | 'accent'; children: ComponentChildren; dot?: boolean }) {
+  return (
+    <span class={cls('badge', kind)}>
+      {dot ? <span class={cls('dot', kind)} /> : null}
+      {children}
+    </span>
+  );
+}
+
+export function Meter({ value, max }: { value: number; max: number }) {
+  const p = max > 0 ? Math.min(100, (value / max) * 100) : 0;
+  return (
+    <div class={cls('meter', p > 90 ? 'danger' : p > 75 && 'warn')} role="meter" aria-valuenow={Math.round(p)} aria-valuemin={0} aria-valuemax={100}>
+      <span style={{ width: `${max > 0 ? p : 0}%` }} />
+    </div>
+  );
+}
+
+// ---------- copy ----------
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  }
+}
+export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      icon
+      aria-label={label}
+      title={label}
+      onClick={async () => {
+        if (await copyText(text)) {
+          setDone(true);
+          setTimeout(() => setDone(false), 1400);
+        }
+      }}
+    >
+      {done ? <Check /> : <Copy />}
+    </Button>
+  );
+}
+export function CodeBox({ text, mask }: { text: string; mask?: boolean }) {
+  const [show, setShow] = useState(!mask);
+  return (
+    <div class="codebox">
+      <span>{show ? text : '•'.repeat(Math.min(text.length, 24))}</span>
+      {mask ? (
+        <Button size="sm" variant="ghost" onClick={() => setShow(!show)}>
+          {show ? 'Hide' : 'Show'}
+        </Button>
+      ) : null}
+      <CopyButton text={text} />
+    </div>
+  );
+}
+
+// ---------- modal ----------
+export function Modal({ open, onClose, title, children, footer, size, dismissable = true }: { open: boolean; onClose: () => void; title: ComponentChildren; children?: ComponentChildren; footer?: ComponentChildren; size?: 'wide' | 'xwide'; dismissable?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const t = setTimeout(() => {
+      const el = ref.current?.querySelector<HTMLElement>('[data-autofocus], input:not([type=hidden]):not([disabled]), textarea, select, .modal-foot button.primary, button');
+      el?.focus();
+    }, 20);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dismissable) {
+        e.stopPropagation();
+        onClose();
+      }
+      if (e.key === 'Tab' && ref.current) {
+        const f = ref.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])');
+        if (!f.length) return;
+        const first = f[0];
+        const last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    const ov = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener('keydown', onKey, true);
+      document.body.style.overflow = ov;
+      prev?.focus?.();
+    };
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div
+      class="modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && dismissable) onClose();
+      }}
+    >
+      <div class={cls('modal', size)} role="dialog" aria-modal="true" ref={ref}>
+        <div class="modal-head">
+          <h2>{title}</h2>
+          {dismissable ? (
+            <Button variant="ghost" size="sm" icon aria-label="Close" onClick={onClose}>
+              <X />
+            </Button>
+          ) : null}
+        </div>
+        <div class="modal-body">{children}</div>
+        {footer ? <div class="modal-foot">{footer}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Modal that wraps a form; submit runs onSubmit and closes on success. */
+export function FormModal({ open, onClose, title, submitLabel = 'Save', onSubmit, children, danger, size, disabled }: { open: boolean; onClose: () => void; title: ComponentChildren; submitLabel?: string; onSubmit: () => Promise<unknown>; children: ComponentChildren; danger?: boolean; size?: 'wide' | 'xwide'; disabled?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit();
+      onClose();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open={open} onClose={busy ? () => {} : onClose} title={title} size={size}>
+      <form onSubmit={submit} class="stack">
+        {error ? <ErrorBlock error={error} /> : null}
+        {toChildArray(children)}
+        <div class="modal-foot" style={{ margin: '0 -16px -14px' }}>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" variant={danger ? 'danger' : 'primary'} solid={danger} loading={busy} disabled={disabled}>
+            {submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function ConfirmModal({ open, onClose, title, children, confirmLabel = 'Confirm', onConfirm, danger = true, requireText }: { open: boolean; onClose: () => void; title: ComponentChildren; children?: ComponentChildren; confirmLabel?: string; onConfirm: () => Promise<unknown> | void; danger?: boolean; requireText?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [typed, setTyped] = useState('');
+  useEffect(() => {
+    if (open) {
+      setError(null);
+      setTyped('');
+    }
+  }, [open]);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm();
+      onClose();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open={open}
+      onClose={busy ? () => {} : onClose}
+      title={title}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant={danger ? 'danger' : 'primary'} solid={danger} loading={busy} disabled={!!requireText && typed !== requireText} onClick={go} data-autofocus={!requireText || undefined}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div class="stack-sm">
+        {error ? <ErrorBlock error={error} /> : null}
+        <div class="muted">{children}</div>
+        {requireText ? <Input label={<>Type <code>{requireText}</code> to confirm</>} value={typed} onValue={setTyped} autoComplete="off" /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+// ---------- menu ----------
+export function Menu({ trigger, children, align = 'right', up }: { trigger: (p: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; align?: 'left' | 'right'; up?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useClickOutside(ref, () => setOpen(false), open);
+  return (
+    <div class="menu-wrap" ref={ref}>
+      {trigger({ open, toggle: () => setOpen((o) => !o) })}
+      {open ? (
+        <div class={cls('menu', align === 'left' && 'left', up && 'up')} role="menu">
+          {children(() => setOpen(false))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// ---------- pagination ----------
+export function Pager({ page, totalPages, total, onPage }: { page: number; totalPages: number; total?: number; onPage: (p: number) => void }) {
+  if (totalPages <= 1 && !total) return null;
+  return (
+    <div class="pagination">
+      <span>
+        Page {page} of {Math.max(1, totalPages)}
+        {total !== undefined ? ` · ${total} total` : ''}
+      </span>
+      <div class="row">
+        <Button size="sm" icon aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+          <ChevronLeft />
+        </Button>
+        <Button size="sm" icon aria-label="Next page" disabled={page >= totalPages} onClick={() => onPage(page + 1)}>
+          <ChevronRight />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- form state ----------
+export function useForm<T extends Record<string, any>>(initial: T) {
+  const [values, setValues] = useState<T>(initial);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const set = <K extends keyof T>(k: K) => (v: T[K]) => {
+    setValues((prev) => ({ ...prev, [k]: v }));
+    if (errors[k as string]) setErrors((e) => ({ ...e, [k as string]: '' }));
+  };
+  const submit = (fn: (v: T) => Promise<unknown>) => async (e?: Event) => {
+    e?.preventDefault();
+    setBusy(true);
+    setError(null);
+    setErrors({});
+    try {
+      await fn(values);
+    } catch (err) {
+      setError(err);
+      if (err instanceof ApiError) setErrors(err.fields);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { values, setValues, set, errors, setErrors, busy, error, setError, submit, reset: () => setValues(initial) };
+}

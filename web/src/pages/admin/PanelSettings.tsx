@@ -1,0 +1,107 @@
+import { useEffect } from 'preact/hooks';
+import { settings as api, PanelSettings as Settings } from '@/api/admin';
+import { useApi, useTitle } from '@/lib/hooks';
+import { loadConfig } from '@/lib/store';
+import { toast } from '@/lib/toast';
+import { Button, ErrorBlock, Input, Loading, PageHead, Panel, Select, Switch, useForm } from '@/components/ui';
+
+const empty: Settings = {
+  app_name: '',
+  locale: 'en',
+  require_2fa: 0,
+  recaptcha_enabled: false,
+  recaptcha_site_key: '',
+  recaptcha_secret_key: '',
+  mail_from_address: '',
+  mail_from_name: '',
+  allocation_auto_enabled: false,
+  allocation_auto_start: 25565,
+  allocation_auto_end: 25665,
+  client_allocations_enabled: false,
+};
+
+export default function PanelSettings() {
+  useTitle('Settings');
+  const { data, error, loading, reload } = useApi('admin:settings', api.get);
+  const f = useForm<Settings>(empty);
+  useEffect(() => {
+    if (data) f.setValues({ ...empty, ...data, recaptcha_secret_key: '' });
+  }, [data]);
+  const v = f.values;
+
+  const onSubmit = f.submit(async (vals) => {
+    const body: Partial<Settings> = { ...vals, require_2fa: Number(vals.require_2fa), allocation_auto_start: Number(vals.allocation_auto_start), allocation_auto_end: Number(vals.allocation_auto_end) };
+    if (!body.recaptcha_secret_key) delete body.recaptcha_secret_key;
+    await api.update(body);
+    await loadConfig();
+    toast('Settings saved.');
+    reload();
+  });
+
+  if (loading && !data) return <Loading />;
+  return (
+    <form onSubmit={onSubmit}>
+      <PageHead
+        title="Settings"
+        sub="Panel-wide configuration."
+        actions={
+          data ? (
+            <Button type="submit" variant="primary" loading={f.busy}>
+              Save settings
+            </Button>
+          ) : null
+        }
+      />
+      <ErrorBlock error={error} retry={reload} />
+      {f.error && !Object.keys(f.errors).length ? (
+        <div class="mb">
+          <ErrorBlock error={f.error} />
+        </div>
+      ) : null}
+      {data ? (
+        <div class="stack">
+          <Panel title="General">
+            <div class="form-grid">
+              <Input label="Panel name" value={v.app_name} onValue={f.set('app_name')} error={f.errors.app_name} required help="Shown in the header, page titles and emails." />
+              <Input label="Default language" value={v.locale} onValue={f.set('locale')} error={f.errors.locale} help="Language code, for example en." />
+              <Select
+                label="Require two-factor authentication"
+                value={v.require_2fa}
+                onValue={(x) => f.set('require_2fa')(Number(x))}
+                options={[
+                  { value: 0, label: 'Not required' },
+                  { value: 1, label: 'Admins only' },
+                  { value: 2, label: 'All users' },
+                ]}
+              />
+            </div>
+          </Panel>
+          <Panel title="Mail" sub="SMTP connection details are set in the panel's environment file.">
+            <div class="form-grid">
+              <Input label="From address" type="email" value={v.mail_from_address} onValue={f.set('mail_from_address')} error={f.errors.mail_from_address} />
+              <Input label="From name" value={v.mail_from_name} onValue={f.set('mail_from_name')} error={f.errors.mail_from_name} />
+            </div>
+          </Panel>
+          <Panel title="reCAPTCHA" sub="Protects the sign-in and password reset forms.">
+            <div class="stack-sm">
+              <Switch checked={!!v.recaptcha_enabled} onChange={f.set('recaptcha_enabled')} label="Enable reCAPTCHA (invisible v2)" />
+              <div class="form-grid">
+                <Input label="Site key" value={v.recaptcha_site_key} onValue={f.set('recaptcha_site_key')} mono error={f.errors.recaptcha_site_key} />
+                <Input label="Secret key" type="password" value={v.recaptcha_secret_key || ''} onValue={f.set('recaptcha_secret_key')} mono placeholder="Unchanged" autoComplete="off" error={f.errors.recaptcha_secret_key} />
+              </div>
+            </div>
+          </Panel>
+          <Panel title="Allocations" sub="Let users add ports to their own servers from the Network page.">
+            <div class="stack-sm">
+              <Switch checked={!!v.allocation_auto_enabled} onChange={f.set('allocation_auto_enabled')} label="Create allocations automatically when a user adds one" />
+              <div class="form-grid">
+                <Input label="Port range start" type="number" min={1024} max={65535} value={v.allocation_auto_start} onValue={(x) => f.set('allocation_auto_start')(Number(x))} error={f.errors.allocation_auto_start} />
+                <Input label="Port range end" type="number" min={1024} max={65535} value={v.allocation_auto_end} onValue={(x) => f.set('allocation_auto_end')(Number(x))} error={f.errors.allocation_auto_end} />
+              </div>
+            </div>
+          </Panel>
+        </div>
+      ) : null}
+    </form>
+  );
+}

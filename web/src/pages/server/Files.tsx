@@ -1,0 +1,556 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useLocation, useSearch } from 'wouter-preact';
+import { Fragment } from 'preact';
+import {
+  File as FileIcon, FileArchive, FileText, Folder, FolderPlus, FilePlus, Upload, Download, MoreHorizontal, Pencil, Copy, Trash2, Lock,
+  Archive, PackageOpen, Link2, X, ArrowUp, RefreshCw, Image, FileCode,
+} from 'lucide-preact';
+import { files as api, FileObject } from '@/api/client';
+import { useServer } from './context';
+import { useApi, useTitle } from '@/lib/hooks';
+import { uploadWithProgress, errorMessage } from '@/lib/http';
+import { toast } from '@/lib/toast';
+import { bytes, ago, dateTime, cls, plural } from '@/lib/format';
+import { isArchive, isEditable, join, normalize, sortFiles, octal, dirname } from '@/lib/files';
+import { Button, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Menu, SearchInput, Alert } from '@/components/ui';
+
+interface UploadItem {
+  id: number;
+  name: string;
+  loaded: number;
+  total: number;
+  error?: string;
+  done?: boolean;
+  abort: AbortController;
+}
+
+function iconFor(f: FileObject) {
+  if (!f.is_file) return Folder;
+  if (isArchive(f)) return FileArchive;
+  if (/^image\//.test(f.mimetype)) return Image;
+  if (/\.(json|ya?ml|toml|js|ts|py|sh|lua|xml|properties|cfg|conf|ini)$/i.test(f.name)) return FileCode;
+  if (/^text\//.test(f.mimetype)) return FileText;
+  return FileIcon;
+}
+
+let uploadSeq = 0;
+
+export default function Files() {
+  const { id, data, can } = useServer();
+  useTitle(`${data.server.name} · Files`);
+  const [, navigate] = useLocation();
+  const dir = normalize(new URLSearchParams(useSearch()).get('dir') || '/');
+  const { data: list, error, loading, reload, mutate } = useApi(`files:${id}:${dir}`, () => api.list(id, dir).then(sortFiles));
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState('');
+  const [modal, setModal] = useState<null | { kind: 'folder' | 'file' | 'rename' | 'chmod' | 'pull' | 'move'; file?: FileObject }>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
+  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+
+  useEffect(() => {
+    setSelected(new Set());
+    setFilter('');
+  }, [dir]);
+
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return (list || []).filter((f) => !q || f.name.toLowerCase().includes(q));
+  }, [list, filter]);
+
+  const goDir = (d: string) => navigate(`/server/${id}/files${d === '/' ? '' : `?dir=${encodeURIComponent(d)}`}`);
+  const openFile = (f: FileObject) => {
+    if (!f.is_file) return goDir(join(dir, f.name));
+    if (isEditable(f) && can('file.read-content')) return navigate(`/server/${id}/files/edit?file=${encodeURIComponent(join(dir, f.name))}`);
+    download(f);
+  };
+  const download = async (f: FileObject) => {
+    try {
+      const url = await api.download(id, join(dir, f.name));
+      window.location.href = url;
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+  const toggle = (name: string) =>
+    setSelected((prev) => {
+      const n = new Set(prev);
+      n.has(name) ? n.delete(name) : n.add(name);
+      return n;
+    });
+  const allSelected = shown.length > 0 && shown.every((f) => selected.has(f.name));
+
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    try {
+      await fn();
+      if (ok) toast(ok);
+      setSelected(new Set());
+      reload();
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  // ---------- uploads ----------
+  const startUploads = async (fl: FileList | File[]) => {
+    const arr = Array.from(fl).filter((f) => f.size > 0 || f.type !== '');
+    if (!arr.length) return;
+    if (!can('file.create')) return toast('You do not have permission to upload files.', 'danger');
+    const items: UploadItem[] = arr.map((f) => ({ id: ++uploadSeq, name: f.name, loaded: 0, total: f.size, abort: new AbortController() }));
+    setUploads((u) => [...u, ...items]);
+    const target = dir;
+    await Promise.all(
+      arr.map(async (file, i) => {
+        const item = items[i];
+        try {
+          const url = await api.uploadUrl(id);
+          const form = new FormData();
+          form.append('files', file);
+          const full = `${url}${url.includes('?') ? '&' : '?'}directory=${encodeURIComponent(target)}`;
+          await uploadWithProgress(full, form, (loaded, total) => setUploads((u) => u.map((x) => (x.id === item.id ? { ...x, loaded, total } : x))), item.abort.signal);
+          setUploads((u) => u.map((x) => (x.id === item.id ? { ...x, done: true, loaded: x.total } : x)));
+        } catch (e) {
+          setUploads((u) => u.map((x) => (x.id === item.id ? { ...x, error: errorMessage(e) } : x)));
+        }
+      })
+    );
+    reload();
+    setTimeout(() => setUploads((u) => u.filter((x) => !x.done)), 2500);
+  };
+
+  const onDragEnter = (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    dragDepth.current++;
+    setDragging(true);
+  };
+  const onDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (!dragDepth.current) setDragging(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    if (e.dataTransfer?.files?.length) startUploads(e.dataTransfer.files);
+  };
+
+  const parts = dir.split('/').filter(Boolean);
+  const sel = [...selected];
+
+  return (
+    <div class="files-page" onDragEnter={onDragEnter} onDragOver={(e) => e.preventDefault()} onDragLeave={onDragLeave} onDrop={onDrop}>
+      <div class="page-head">
+        <div style={{ minWidth: 0 }}>
+          <h1>Files</h1>
+          <nav class="crumbs mt-sm" aria-label="Path">
+            <button onClick={() => goDir('/')} class="mono">
+              /home/container
+            </button>
+            {parts.map((p, i) => {
+              const path = '/' + parts.slice(0, i + 1).join('/');
+              return (
+                <Fragment key={path}>
+                  <span>/</span>
+                  {i === parts.length - 1 ? (
+                    <span class="cur">{p}</span>
+                  ) : (
+                    <button onClick={() => goDir(path)}>{p}</button>
+                  )}
+                </Fragment>
+              );
+            })}
+          </nav>
+        </div>
+        <div class="actions">
+          <SearchInput value={filter} onValue={setFilter} placeholder="Filter this folder" />
+          <Button icon aria-label="Refresh" title="Refresh" onClick={reload}>
+            <RefreshCw />
+          </Button>
+          {can('file.create') ? (
+            <>
+              <Menu
+                trigger={({ toggle }) => (
+                  <Button onClick={toggle} aria-haspopup="menu">
+                    <FilePlus /> New
+                  </Button>
+                )}
+              >
+                {(close) => (
+                  <>
+                    <button onClick={() => (close(), setModal({ kind: 'file' }))}>
+                      <FilePlus /> File
+                    </button>
+                    <button onClick={() => (close(), setModal({ kind: 'folder' }))}>
+                      <FolderPlus /> Folder
+                    </button>
+                    <button onClick={() => (close(), setModal({ kind: 'pull' }))}>
+                      <Link2 /> Download from URL
+                    </button>
+                  </>
+                )}
+              </Menu>
+              <Button variant="primary" onClick={() => fileInput.current?.click()}>
+                <Upload /> Upload
+              </Button>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const t = e.target as HTMLInputElement;
+                  if (t.files) startUploads(t.files);
+                  t.value = '';
+                }}
+              />
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {uploads.length ? (
+        <div class="panel mb uploads">
+          {uploads.map((u) => (
+            <div class="upload-row" key={u.id}>
+              <Upload aria-hidden="true" />
+              <div class="grow">
+                <div class="spread small">
+                  <span class="truncate">{u.name}</span>
+                  <span class={cls('xs', u.error ? 'danger' : 'faint')}>{u.error ? u.error : u.done ? 'Done' : `${bytes(u.loaded)} / ${bytes(u.total)}`}</span>
+                </div>
+                <div class={cls('meter', u.error && 'danger')}>
+                  <span style={{ width: `${u.total ? (u.loaded / u.total) * 100 : 0}%` }} />
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon
+                aria-label={u.done || u.error ? 'Dismiss' : 'Cancel upload'}
+                onClick={() => {
+                  u.abort.abort();
+                  setUploads((x) => x.filter((y) => y.id !== u.id));
+                }}
+              >
+                <X />
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <ErrorBlock error={error} retry={reload} />
+
+      <div class={cls('panel files-panel', dragging && 'dragging')}>
+        {sel.length ? (
+          <div class="panel-head selection-bar">
+            <span class="small">{plural(sel.length, 'item')} selected</span>
+            <div class="row right">
+              {can('file.update') ? (
+                <Button size="sm" onClick={() => setModal({ kind: 'move' })}>
+                  <Pencil /> Move
+                </Button>
+              ) : null}
+              {can('file.archive') ? (
+                <Button size="sm" onClick={() => run(() => api.compress(id, dir, sel), 'Archive created.')}>
+                  <Archive /> Compress
+                </Button>
+              ) : null}
+              {can('file.delete') ? (
+                <Button size="sm" variant="danger" onClick={() => setConfirmDelete(sel)}>
+                  <Trash2 /> Delete
+                </Button>
+              ) : null}
+              <Button size="sm" variant="ghost" icon aria-label="Clear selection" onClick={() => setSelected(new Set())}>
+                <X />
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {loading && !list ? (
+          <Loading label="Loading files" />
+        ) : (
+          <div class="table-wrap">
+            <table class="table files-table">
+              <thead>
+                <tr>
+                  <th class="shrink">
+                    <input type="checkbox" aria-label="Select all" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(shown.map((f) => f.name)))} />
+                  </th>
+                  <th>Name</th>
+                  <th class="num hide-sm">Size</th>
+                  <th class="hide-sm">Modified</th>
+                  <th class="shrink" />
+                </tr>
+              </thead>
+              <tbody>
+                {dir !== '/' ? (
+                  <tr class="clickable" onClick={() => goDir(dirname(dir))}>
+                    <td />
+                    <td colSpan={4}>
+                      <span class="file-name faint">
+                        <ArrowUp /> ..
+                      </span>
+                    </td>
+                  </tr>
+                ) : null}
+                {shown.map((f) => {
+                  const Icon = iconFor(f);
+                  return (
+                    <tr key={f.name} class={cls('clickable', selected.has(f.name) && 'selected')} onClick={() => openFile(f)}>
+                      <td class="shrink" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" aria-label={`Select ${f.name}`} checked={selected.has(f.name)} onChange={() => toggle(f.name)} />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          class={cls('file-name linklike', !f.is_file && 'dir')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openFile(f);
+                          }}
+                          title={f.is_file ? (isEditable(f) ? 'Open in editor' : 'Download') : 'Open folder'}
+                        >
+                          <Icon aria-hidden="true" />
+                          <span class="truncate">{f.name}</span>
+                          {f.is_symlink ? <span class="badge">link</span> : null}
+                        </button>
+                      </td>
+                      <td class="num hide-sm faint">{f.is_file ? bytes(f.size) : ''}</td>
+                      <td class="hide-sm faint nowrap" title={dateTime(f.modified_at)}>
+                        {ago(f.modified_at)}
+                      </td>
+                      <td class="shrink" onClick={(e) => e.stopPropagation()}>
+                        <FileMenu
+                          f={f}
+                          can={can}
+                          onRename={() => setModal({ kind: 'rename', file: f })}
+                          onChmod={() => setModal({ kind: 'chmod', file: f })}
+                          onCopy={() => run(() => api.copy(id, join(dir, f.name)), 'File copied.')}
+                          onDownload={() => download(f)}
+                          onCompress={() => run(() => api.compress(id, dir, [f.name]), 'Archive created.')}
+                          onDecompress={() => run(() => api.decompress(id, dir, f.name), 'Archive extracted.')}
+                          onDelete={() => setConfirmDelete([f.name])}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {list && !shown.length ? <Empty title={filter ? 'No files match the filter' : 'This folder is empty'}>{can('file.create') && !filter ? 'Drop files here to upload them.' : null}</Empty> : null}
+          </div>
+        )}
+        {dragging ? (
+          <div class="drop-overlay">
+            <Upload /> Drop to upload to <span class="mono">{dir}</span>
+          </div>
+        ) : null}
+      </div>
+
+      <NameModal
+        open={modal?.kind === 'folder'}
+        title="New folder"
+        label="Folder name"
+        onClose={() => setModal(null)}
+        onSubmit={async (name) => {
+          await api.createFolder(id, dir, name);
+          reload();
+        }}
+      />
+      <NameModal
+        open={modal?.kind === 'file'}
+        title="New file"
+        label="File name"
+        submitLabel="Create and edit"
+        onClose={() => setModal(null)}
+        onSubmit={async (name) => {
+          navigate(`/server/${id}/files/edit?file=${encodeURIComponent(join(dir, name))}&new=1`);
+        }}
+      />
+      <NameModal
+        open={modal?.kind === 'rename'}
+        title="Rename or move"
+        label="New name or path"
+        help="Use a relative path such as ../backup/file.txt to move the file."
+        initial={modal?.file?.name}
+        submitLabel="Rename"
+        onClose={() => setModal(null)}
+        onSubmit={async (to) => {
+          await api.rename(id, dir, [{ from: modal!.file!.name, to }]);
+          reload();
+        }}
+      />
+      <NameModal
+        open={modal?.kind === 'move'}
+        title={`Move ${plural(sel.length, 'item')}`}
+        label="Destination folder"
+        help="Relative to the current folder, for example ../ or plugins/old."
+        initial=""
+        submitLabel="Move"
+        onClose={() => setModal(null)}
+        onSubmit={async (dest) => {
+          const d = dest.replace(/\/+$/, '');
+          await api.rename(
+            id,
+            dir,
+            sel.map((name) => ({ from: name, to: `${d ? d + '/' : ''}${name}` }))
+          );
+          setSelected(new Set());
+          reload();
+        }}
+      />
+      <NameModal
+        open={modal?.kind === 'chmod'}
+        title="Permissions"
+        label="Mode (octal)"
+        help="For example 644 for files or 755 for folders and scripts."
+        initial={modal?.file ? octal(modal.file) : ''}
+        pattern="^[0-7]{3,4}$"
+        submitLabel="Apply"
+        onClose={() => setModal(null)}
+        onSubmit={async (mode) => {
+          await api.chmod(id, dir, [{ file: modal!.file!.name, mode }]);
+          reload();
+        }}
+      />
+      <PullModal open={modal?.kind === 'pull'} onClose={() => setModal(null)} dir={dir} onDone={reload} />
+      <ConfirmModal
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title={confirmDelete && confirmDelete.length > 1 ? `Delete ${confirmDelete.length} items` : 'Delete file'}
+        confirmLabel="Delete"
+        onConfirm={async () => {
+          await api.remove(id, dir, confirmDelete!);
+          mutate((prev) => (prev || []).filter((f) => !confirmDelete!.includes(f.name)));
+          setSelected(new Set());
+          toast(confirmDelete!.length > 1 ? 'Files deleted.' : 'File deleted.');
+        }}
+      >
+        {confirmDelete && confirmDelete.length === 1 ? (
+          <>
+            <span class="mono">{confirmDelete[0]}</span> will be deleted permanently.
+          </>
+        ) : (
+          'The selected files and folders will be deleted permanently.'
+        )}
+      </ConfirmModal>
+    </div>
+  );
+}
+
+function FileMenu(p: {
+  f: FileObject;
+  can: (x: string) => boolean;
+  onRename: () => void;
+  onChmod: () => void;
+  onCopy: () => void;
+  onDownload: () => void;
+  onCompress: () => void;
+  onDecompress: () => void;
+  onDelete: () => void;
+}) {
+  const { f, can } = p;
+  return (
+    <Menu
+      trigger={({ toggle, open }) => (
+        <Button size="sm" variant="ghost" icon aria-label={`Actions for ${f.name}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+          <MoreHorizontal />
+        </Button>
+      )}
+    >
+      {(close) => {
+        const act = (fn: () => void) => () => {
+          close();
+          fn();
+        };
+        return (
+          <>
+            {can('file.update') ? (
+              <button onClick={act(p.onRename)}>
+                <Pencil /> Rename or move
+              </button>
+            ) : null}
+            {can('file.update') ? (
+              <button onClick={act(p.onChmod)}>
+                <Lock /> Permissions
+              </button>
+            ) : null}
+            {f.is_file && can('file.create') ? (
+              <button onClick={act(p.onCopy)}>
+                <Copy /> Copy
+              </button>
+            ) : null}
+            {f.is_file && can('file.read-content') ? (
+              <button onClick={act(p.onDownload)}>
+                <Download /> Download
+              </button>
+            ) : null}
+            {isArchive(f) && can('file.archive') ? (
+              <button onClick={act(p.onDecompress)}>
+                <PackageOpen /> Extract
+              </button>
+            ) : can('file.archive') ? (
+              <button onClick={act(p.onCompress)}>
+                <Archive /> Compress
+              </button>
+            ) : null}
+            {can('file.delete') ? (
+              <>
+                <hr />
+                <button class="danger" onClick={act(p.onDelete)}>
+                  <Trash2 /> Delete
+                </button>
+              </>
+            ) : null}
+          </>
+        );
+      }}
+    </Menu>
+  );
+}
+
+function NameModal({ open, onClose, title, label, help, initial = '', submitLabel = 'Create', pattern, onSubmit }: { open: boolean; onClose: () => void; title: string; label: string; help?: string; initial?: string; submitLabel?: string; pattern?: string; onSubmit: (v: string) => Promise<unknown> }) {
+  const [v, setV] = useState(initial);
+  useEffect(() => {
+    if (open) setV(initial);
+  }, [open, initial]);
+  return (
+    <FormModal open={open} onClose={onClose} title={title} submitLabel={submitLabel} onSubmit={() => onSubmit(v.trim())} disabled={!v.trim()}>
+      <Input label={label} value={v} onValue={setV} help={help} required mono pattern={pattern} autoComplete="off" />
+    </FormModal>
+  );
+}
+
+function PullModal({ open, onClose, dir, onDone }: { open: boolean; onClose: () => void; dir: string; onDone: () => void }) {
+  const { id } = useServer();
+  const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
+  useEffect(() => {
+    if (open) {
+      setUrl('');
+      setName('');
+    }
+  }, [open]);
+  return (
+    <FormModal
+      open={open}
+      onClose={onClose}
+      title="Download from URL"
+      submitLabel="Start download"
+      onSubmit={async () => {
+        await api.pull(id, { url: url.trim(), directory: dir, filename: name.trim() || undefined, use_header: !name.trim() });
+        toast('Download started on the node. Refresh in a moment to see the file.');
+        setTimeout(onDone, 1500);
+      }}
+    >
+      <Alert kind="info">The node downloads the file directly into <span class="mono">{dir}</span>.</Alert>
+      <Input label="URL" type="url" value={url} onValue={setUrl} required mono placeholder="https://example.com/file.jar" />
+      <Input label="File name" value={name} onValue={setName} mono help="Optional. Defaults to the name the server sends." />
+    </FormModal>
+  );
+}
+
