@@ -1,0 +1,1295 @@
+//! Docker process environment for a single server (container lifecycle, console
+//! attach, resource polling), equivalent to Wings' `environment/docker` package.
+
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bollard::errors::Error as DockerError;
+use bollard::models::{
+    ContainerCreateBody, ContainerStatsResponse, ContainerUpdateBody, HostConfig,
+    HostConfigLogConfig, Mount, MountType, PortBinding,
+};
+use bollard::query_parameters::{
+    AttachContainerOptions, CreateContainerOptions, CreateImageOptions, KillContainerOptions,
+    ListImagesOptions, LogsOptions, RemoveContainerOptions, StartContainerOptions, StatsOptions,
+    StopContainerOptions, WaitContainerOptions,
+};
+use bollard::Docker;
+use futures::StreamExt;
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+use crate::config::{Configuration, SharedConfig};
+use crate::events::LineSplitter;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ProcessState {
+    Offline = 0,
+    Starting = 1,
+    Running = 2,
+    Stopping = 3,
+}
+
+impl ProcessState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Stopping => "stopping",
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Starting,
+            2 => Self::Running,
+            3 => Self::Stopping,
+            _ => Self::Offline,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct NetworkStats {
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Stats {
+    pub memory_bytes: u64,
+    pub memory_limit_bytes: u64,
+    pub cpu_absolute: f64,
+    pub network: NetworkStats,
+    pub uptime: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MountSpec {
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DefaultMapping {
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub port: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Allocations {
+    #[serde(default)]
+    pub force_outgoing_ip: bool,
+    #[serde(default)]
+    pub default: DefaultMapping,
+    #[serde(default, deserialize_with = "crate::util::null_default")]
+    pub mappings: HashMap<String, Vec<i64>>,
+}
+
+impl Allocations {
+    /// Docker port bindings with Wings' 127.0.0.1 → docker interface rewrite.
+    pub fn docker_bindings(&self, cfg: &Configuration) -> HashMap<String, Vec<PortBinding>> {
+        let net = &cfg.docker.network;
+        let mut out: HashMap<String, Vec<PortBinding>> = HashMap::new();
+        for (ip, ports) in &self.mappings {
+            for port in ports {
+                if !(1..=65535).contains(port) {
+                    continue;
+                }
+                let host_ip = if ip == "127.0.0.1" {
+                    if net.ispn {
+                        continue;
+                    }
+                    net.interface.clone()
+                } else {
+                    ip.clone()
+                };
+                let b = PortBinding {
+                    host_ip: Some(host_ip),
+                    host_port: Some(port.to_string()),
+                };
+                out.entry(format!("{port}/tcp"))
+                    .or_default()
+                    .push(b.clone());
+                out.entry(format!("{port}/udp")).or_default().push(b);
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Limits {
+    #[serde(default)]
+    pub memory_limit: i64,
+    #[serde(default)]
+    pub swap: i64,
+    #[serde(default)]
+    pub io_weight: u16,
+    #[serde(default)]
+    pub cpu_limit: i64,
+    #[serde(default)]
+    pub disk_space: i64,
+    #[serde(default, deserialize_with = "crate::util::null_default")]
+    pub threads: String,
+    #[serde(default)]
+    pub oom_disabled: bool,
+}
+
+pub struct Resources {
+    pub memory: i64,
+    pub memory_reservation: i64,
+    pub memory_swap: i64,
+    pub oom_kill_disable: bool,
+    pub pids_limit: i64,
+    pub blkio_weight: Option<u16>,
+    pub cpu_quota: Option<i64>,
+    pub cpu_period: Option<i64>,
+    pub cpu_shares: Option<i64>,
+    pub cpuset_cpus: Option<String>,
+}
+
+impl Limits {
+    pub fn bounded_memory_limit(&self, cfg: &Configuration) -> i64 {
+        let m = cfg.docker.overhead.multiplier(self.memory_limit);
+        (self.memory_limit as f64 * m * 1024.0 * 1024.0).round() as i64
+    }
+
+    pub fn converted_swap(&self, cfg: &Configuration) -> i64 {
+        if self.swap < 0 {
+            return -1;
+        }
+        self.swap * 1024 * 1024 + self.bounded_memory_limit(cfg)
+    }
+
+    pub fn resources(&self, cfg: &Configuration) -> Resources {
+        let mut r = Resources {
+            memory: self.bounded_memory_limit(cfg),
+            memory_reservation: self.memory_limit * 1024 * 1024,
+            memory_swap: self.converted_swap(cfg),
+            oom_kill_disable: self.oom_disabled,
+            pids_limit: cfg.docker.container_pid_limit,
+            blkio_weight: if blkio_weight_supported() {
+                Some(self.io_weight)
+            } else {
+                None
+            },
+            cpu_quota: None,
+            cpu_period: None,
+            cpu_shares: None,
+            cpuset_cpus: None,
+        };
+        if self.cpu_limit > 0 {
+            let period = cfg.docker.cpu_period_us();
+            r.cpu_quota = Some(self.cpu_limit * period / 100);
+            r.cpu_period = Some(period);
+            r.cpu_shares = Some(cfg.docker.cpu_shares);
+        }
+        if !self.threads.is_empty() {
+            r.cpuset_cpus = Some(self.threads.clone());
+        }
+        r
+    }
+}
+
+impl Resources {
+    fn apply(&self, h: &mut HostConfig) {
+        h.memory = Some(self.memory);
+        h.memory_reservation = Some(self.memory_reservation);
+        h.memory_swap = Some(self.memory_swap);
+        h.oom_kill_disable = Some(self.oom_kill_disable);
+        h.pids_limit = Some(self.pids_limit);
+        if let Some(w) = self.blkio_weight {
+            if w > 0 {
+                h.blkio_weight = Some(w);
+            }
+        }
+        h.cpu_quota = self.cpu_quota;
+        h.cpu_period = self.cpu_period;
+        if let Some(s) = self.cpu_shares {
+            if s > 0 {
+                h.cpu_shares = Some(s);
+            }
+        }
+        h.cpuset_cpus = self.cpuset_cpus.clone();
+    }
+
+    fn update_body(&self) -> ContainerUpdateBody {
+        ContainerUpdateBody {
+            memory: Some(self.memory),
+            memory_reservation: Some(self.memory_reservation),
+            memory_swap: Some(self.memory_swap),
+            oom_kill_disable: Some(self.oom_kill_disable),
+            pids_limit: Some(self.pids_limit),
+            blkio_weight: self.blkio_weight.filter(|w| *w > 0),
+            cpu_quota: self.cpu_quota.or(Some(0)),
+            cpu_period: self.cpu_period.or(Some(0)),
+            cpu_shares: self.cpu_shares.filter(|s| *s > 0),
+            cpuset_cpus: Some(self.cpuset_cpus.clone().unwrap_or_default()),
+            ..Default::default()
+        }
+    }
+}
+
+fn blkio_weight_supported() -> bool {
+    if std::fs::metadata("/sys/fs/cgroup/cgroup.controllers").is_err() {
+        return true;
+    }
+    [
+        "/sys/fs/cgroup/system.slice/io.weight",
+        "/sys/fs/cgroup/io.weight",
+    ]
+    .iter()
+    .any(|p| std::fs::metadata(p).is_ok())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StopConfig {
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EnvSettings {
+    pub mounts: Vec<MountSpec>,
+    pub allocations: Allocations,
+    pub limits: Limits,
+    pub labels: HashMap<String, String>,
+    pub env_vars: Vec<String>,
+    pub image: String,
+    pub stop: StopConfig,
+}
+
+/// Events emitted by the environment to the owning server, processed in order.
+#[derive(Debug)]
+pub enum EnvEvent {
+    State(ProcessState),
+    Stats(Stats),
+    Console(Vec<u8>),
+    PullStarted,
+    PullStatus(String),
+    PullCompleted,
+}
+
+type Stdin = Pin<Box<dyn AsyncWrite + Send>>;
+
+pub struct DockerEnvironment {
+    pub id: String,
+    docker: Docker,
+    config: SharedConfig,
+    state: AtomicU8,
+    settings: RwLock<EnvSettings>,
+    stdin: tokio::sync::Mutex<Option<Stdin>>,
+    attached: AtomicBool,
+    attach_cancel: Mutex<Option<CancellationToken>>,
+    events: mpsc::UnboundedSender<EnvEvent>,
+    reattach: Mutex<(Instant, u32)>,
+}
+
+pub fn is_not_found(e: &DockerError) -> bool {
+    matches!(
+        e,
+        DockerError::DockerResponseServerError {
+            status_code: 404,
+            ..
+        }
+    )
+}
+
+impl DockerEnvironment {
+    pub fn new(
+        id: String,
+        docker: Docker,
+        config: SharedConfig,
+        settings: EnvSettings,
+        events: mpsc::UnboundedSender<EnvEvent>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            docker,
+            config,
+            state: AtomicU8::new(ProcessState::Offline as u8),
+            settings: RwLock::new(settings),
+            stdin: tokio::sync::Mutex::new(None),
+            attached: AtomicBool::new(false),
+            attach_cancel: Mutex::new(None),
+            events,
+            reattach: Mutex::new((Instant::now(), 0)),
+        })
+    }
+
+    pub fn docker(&self) -> &Docker {
+        &self.docker
+    }
+
+    pub fn state(&self) -> ProcessState {
+        ProcessState::from_u8(self.state.load(Ordering::SeqCst))
+    }
+
+    pub fn set_state(&self, s: ProcessState) {
+        let prev = self.state.swap(s as u8, Ordering::SeqCst);
+        if prev != s as u8 {
+            let _ = self.events.send(EnvEvent::State(s));
+        }
+    }
+
+    pub fn update_settings(&self, f: impl FnOnce(&mut EnvSettings)) {
+        f(&mut self.settings.write());
+    }
+
+    pub fn settings(&self) -> EnvSettings {
+        self.settings.read().clone()
+    }
+
+    pub fn is_attached(&self) -> bool {
+        self.attached.load(Ordering::SeqCst)
+    }
+
+    pub async fn inspect(&self) -> Result<bollard::models::ContainerInspectResponse, DockerError> {
+        self.docker.inspect_container(&self.id, None).await
+    }
+
+    pub async fn is_running(&self) -> Result<bool, DockerError> {
+        let c = self.inspect().await?;
+        Ok(c.state.and_then(|s| s.running).unwrap_or(false))
+    }
+
+    /// Returns (exit code, oom killed).
+    pub async fn exit_state(&self) -> Result<(u32, bool), DockerError> {
+        match self.inspect().await {
+            Ok(c) => {
+                let st = c.state.unwrap_or_default();
+                Ok((
+                    st.exit_code.unwrap_or(0) as u32,
+                    st.oom_killed.unwrap_or(false),
+                ))
+            }
+            Err(e) if is_not_found(&e) => Ok((1, false)),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub async fn uptime(&self) -> i64 {
+        let Ok(c) = self.inspect().await else {
+            return 0;
+        };
+        let st = c.state.unwrap_or_default();
+        if !st.running.unwrap_or(false) {
+            return 0;
+        }
+        st.started_at
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(&s).ok())
+            .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_milliseconds())
+            .unwrap_or(0)
+    }
+
+    /// Pulls the image unless it is a local `~image` reference, falling back to a local
+    /// copy if the registry is unreachable.
+    pub async fn ensure_image(&self, image: &str) -> anyhow::Result<()> {
+        let _ = self.events.send(EnvEvent::PullStarted);
+        let res = self.pull(image).await;
+        let _ = self.events.send(EnvEvent::PullCompleted);
+        res
+    }
+
+    async fn pull(&self, image: &str) -> anyhow::Result<()> {
+        if image.starts_with('~') {
+            return Ok(());
+        }
+        let status_tx = self.events.clone();
+        pull_image(&self.docker, &self.config.get(), image, move |s| {
+            let _ = status_tx.send(EnvEvent::PullStatus(s));
+        })
+        .await
+    }
+
+    pub async fn create(&self) -> anyhow::Result<()> {
+        match self.inspect().await {
+            Ok(_) => return Ok(()),
+            Err(e) if is_not_found(&e) => {}
+            Err(e) => {
+                return Err(anyhow::anyhow!(
+                    "environment/docker: failed to inspect container: {e}"
+                ))
+            }
+        }
+        let s = self.settings();
+        self.ensure_image(&s.image).await?;
+        let cfg = self.config.get();
+        let mut env = s.env_vars.clone();
+        for v in env.iter_mut() {
+            if v == "SERVER_IP=127.0.0.1" {
+                *v = format!("SERVER_IP={}", cfg.docker.network.interface);
+            }
+        }
+        let mut labels = s.labels.clone();
+        labels.insert("Service".into(), "Pterodactyl".into());
+        labels.insert("ContainerType".into(), "server_process".into());
+        let bindings = s.allocations.docker_bindings(&cfg);
+        let user = if cfg.system.user.rootless.enabled {
+            format!(
+                "{}:{}",
+                cfg.system.user.rootless.container_uid, cfg.system.user.rootless.container_gid
+            )
+        } else {
+            format!("{}:{}", cfg.system.user.uid, cfg.system.user.gid)
+        };
+
+        let mut network_mode = cfg.docker.network.network_mode.clone();
+        if s.allocations.force_outgoing_ip {
+            let name = format!("ip-{}", s.allocations.default.ip.replace(['.', ':'], "-"));
+            network_mode = name.clone();
+            if let Err(e) = self.docker.inspect_network(&name, None).await {
+                if !is_not_found(&e) {
+                    return Err(e.into());
+                }
+                self.docker
+                    .create_network(bollard::models::NetworkCreateRequest {
+                        name: name.clone(),
+                        driver: Some("bridge".into()),
+                        enable_ipv6: Some(false),
+                        internal: Some(false),
+                        attachable: Some(false),
+                        ingress: Some(false),
+                        config_only: Some(false),
+                        options: Some(HashMap::from([
+                            ("encryption".to_string(), "false".to_string()),
+                            (
+                                "com.docker.network.bridge.default_bridge".to_string(),
+                                "false".to_string(),
+                            ),
+                            (
+                                "com.docker.network.host_ipv4".to_string(),
+                                s.allocations.default.ip.clone(),
+                            ),
+                        ])),
+                        ..Default::default()
+                    })
+                    .await?;
+            }
+        }
+
+        let mut host = HostConfig {
+            port_bindings: Some(
+                bindings
+                    .iter()
+                    .map(|(k, v)| (k.clone(), Some(v.clone())))
+                    .collect(),
+            ),
+            mounts: Some(convert_mounts(&s.mounts)),
+            tmpfs: Some(HashMap::from([(
+                "/tmp".to_string(),
+                format!("rw,exec,nosuid,size={}M", cfg.docker.tmpfs_size),
+            )])),
+            dns: Some(cfg.docker.network.dns.clone()),
+            log_config: log_config(&cfg),
+            security_opt: Some(vec!["no-new-privileges".into()]),
+            readonly_rootfs: Some(true),
+            cap_drop: Some(
+                [
+                    "setpcap",
+                    "mknod",
+                    "audit_write",
+                    "net_raw",
+                    "dac_override",
+                    "fowner",
+                    "fsetid",
+                    "net_bind_service",
+                    "sys_chroot",
+                    "setfcap",
+                ]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ),
+            network_mode: Some(network_mode),
+            userns_mode: if cfg.docker.userns_mode.is_empty() {
+                None
+            } else {
+                Some(cfg.docker.userns_mode.clone())
+            },
+            ..Default::default()
+        };
+        s.limits.resources(&cfg).apply(&mut host);
+
+        let body = ContainerCreateBody {
+            hostname: Some(self.id.clone()),
+            domainname: Some(cfg.docker.domainname.clone()),
+            user: Some(user),
+            attach_stdin: Some(true),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            open_stdin: Some(true),
+            tty: Some(true),
+            exposed_ports: Some(bindings.keys().cloned().collect()),
+            image: Some(s.image.trim_start_matches('~').to_string()),
+            env: Some(env),
+            labels: Some(labels),
+            host_config: Some(host),
+            ..Default::default()
+        };
+        self.docker
+            .create_container(
+                Some(CreateContainerOptions {
+                    name: Some(self.id.clone()),
+                    ..Default::default()
+                }),
+                body,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("environment/docker: failed to create container: {e}"))?;
+        Ok(())
+    }
+
+    pub async fn destroy(&self) -> Result<(), DockerError> {
+        self.set_state(ProcessState::Stopping);
+        let res = self
+            .docker
+            .remove_container(
+                &self.id,
+                Some(RemoveContainerOptions {
+                    v: true,
+                    force: true,
+                    link: false,
+                }),
+            )
+            .await;
+        self.set_state(ProcessState::Offline);
+        match res {
+            Err(e) if !is_not_found(&e) => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    pub async fn in_situ_update(&self) -> anyhow::Result<()> {
+        match self.inspect().await {
+            Ok(_) => {}
+            Err(e) if is_not_found(&e) => return Ok(()),
+            Err(e) => {
+                return Err(anyhow::anyhow!(
+                    "environment/docker: could not inspect container: {e}"
+                ))
+            }
+        }
+        let cfg = self.config.get();
+        let body = self.settings.read().limits.resources(&cfg).update_body();
+        self.docker
+            .update_container(&self.id, body)
+            .await
+            .map_err(|e| anyhow::anyhow!("environment/docker: could not update container: {e}"))?;
+        Ok(())
+    }
+
+    pub async fn on_before_start(&self) -> anyhow::Result<()> {
+        if let Err(e) = self
+            .docker
+            .remove_container(
+                &self.id,
+                Some(RemoveContainerOptions {
+                    v: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+        {
+            if !is_not_found(&e) {
+                anyhow::bail!(
+                    "environment/docker: failed to remove container during pre-boot: {e}"
+                );
+            }
+        }
+        self.create().await
+    }
+
+    pub async fn start(self: &Arc<Self>) -> anyhow::Result<()> {
+        match self.inspect().await {
+            Ok(c) => {
+                if c.state.as_ref().and_then(|s| s.running).unwrap_or(false) {
+                    self.set_state(ProcessState::Running);
+                    return self.attach().await;
+                }
+                if let Some(p) = c.log_path.filter(|p| !p.is_empty()) {
+                    if std::fs::metadata(&p).is_ok() {
+                        let _ = std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(&p)
+                            .and_then(|f| f.set_len(0));
+                    }
+                }
+            }
+            Err(e) if is_not_found(&e) => {}
+            Err(e) => anyhow::bail!("environment/docker: failed to inspect container: {e}"),
+        }
+        self.set_state(ProcessState::Starting);
+        let res: anyhow::Result<()> = async {
+            self.on_before_start().await.map_err(|e| {
+                anyhow::anyhow!("environment/docker: failed to run pre-boot process: {e}")
+            })?;
+            tokio::time::timeout(Duration::from_secs(30), async {
+                self.attach().await.map_err(|e| {
+                    anyhow::anyhow!("environment/docker: failed to attach to container: {e}")
+                })?;
+                self.docker
+                    .start_container(&self.id, None::<StartContainerOptions>)
+                    .await
+                    .map_err(|e| {
+                        anyhow::anyhow!("environment/docker: failed to start container: {e}")
+                    })?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("environment/docker: timed out starting container"))??;
+            Ok(())
+        }
+        .await;
+        if res.is_err() {
+            self.set_state(ProcessState::Stopping);
+            self.set_state(ProcessState::Offline);
+        }
+        res
+    }
+
+    /// Attaches to the container's stdio and starts streaming console output and stats.
+    pub async fn attach(self: &Arc<Self>) -> anyhow::Result<()> {
+        if self.is_attached() {
+            return Ok(());
+        }
+        let res = self
+            .docker
+            .attach_container(
+                &self.id,
+                Some(AttachContainerOptions {
+                    stdin: true,
+                    stdout: true,
+                    stderr: true,
+                    stream: true,
+                    logs: false,
+                    detach_keys: None,
+                }),
+            )
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!("environment/docker: error while attaching to container: {e}")
+            })?;
+        *self.stdin.lock().await = Some(res.input);
+        self.attached.store(true, Ordering::SeqCst);
+        let token = CancellationToken::new();
+        if let Some(old) = self.attach_cancel.lock().replace(token.clone()) {
+            old.cancel();
+        }
+        let me = self.clone();
+        let mut output = res.output;
+        tokio::spawn(async move {
+            let poll_token = token.child_token();
+            {
+                let me = me.clone();
+                let poll_token = poll_token.clone();
+                tokio::spawn(async move {
+                    me.poll_resources(poll_token).await;
+                });
+            }
+            let mut splitter = LineSplitter::default();
+            loop {
+                tokio::select! {
+                    _ = token.cancelled() => break,
+                    item = output.next() => {
+                        match item {
+                            Some(Ok(chunk)) => {
+                                let bytes = chunk.into_bytes();
+                                splitter.feed(&bytes, |line| {
+                                    let _ = me.events.send(EnvEvent::Console(line));
+                                });
+                            }
+                            Some(Err(e)) => {
+                                tracing::warn!(container_id = %me.id, error = %e, "error processing scanner line in console output");
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            }
+            splitter.flush(|line| {
+                let _ = me.events.send(EnvEvent::Console(line));
+            });
+            poll_token.cancel();
+            *me.stdin.lock().await = None;
+            me.attached.store(false, Ordering::SeqCst);
+            if token.is_cancelled() {
+                return;
+            }
+            if me.reattach().await {
+                return;
+            }
+            me.set_state(ProcessState::Offline);
+        });
+        Ok(())
+    }
+
+    /// Boxed because it recurses through [`Self::attach`].
+    fn reattach(
+        self: &Arc<Self>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
+        Box::pin(async move { self.reattach_inner().await })
+    }
+
+    async fn reattach_inner(self: &Arc<Self>) -> bool {
+        let running = matches!(self.is_running().await, Ok(true));
+        if !running {
+            return false;
+        }
+        let count = {
+            let mut r = self.reattach.lock();
+            if r.0.elapsed() > Duration::from_secs(300) {
+                *r = (Instant::now(), 0);
+            }
+            r.1 += 1;
+            r.1
+        };
+        if count <= 3 {
+            tracing::warn!(container_id = %self.id, "lost the attached stream for a running container, attaching again");
+            match self.attach().await {
+                Ok(()) => return true,
+                Err(e) => {
+                    if matches!(self.is_running().await, Ok(false)) {
+                        return false;
+                    }
+                    tracing::error!(container_id = %self.id, error = %e, "failed to attach to running container");
+                }
+            }
+        }
+        tracing::error!(container_id = %self.id, "unable to stay attached to running container, terminating it");
+        let _ = self.terminate("SIGKILL").await;
+        true
+    }
+
+    async fn poll_resources(&self, token: CancellationToken) {
+        if self.state() == ProcessState::Offline {
+            // The container may still be in the process of starting; wait briefly.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        tracing::debug!(container_id = %self.id, "starting resource polling for container");
+        let mut uptime = self.uptime().await;
+        let mut stream = self.docker.stats(
+            &self.id,
+            Some(StatsOptions {
+                stream: true,
+                one_shot: false,
+            }),
+        );
+        loop {
+            let item = tokio::select! {
+                _ = token.cancelled() => break,
+                i = stream.next() => i,
+            };
+            let Some(Ok(v)) = item else { break };
+            if self.state() == ProcessState::Offline {
+                break;
+            }
+            if let (Some(read), Some(pre)) = (&v.read, &v.preread) {
+                if let (Ok(r), Ok(p)) = (
+                    chrono::DateTime::parse_from_rfc3339(read),
+                    chrono::DateTime::parse_from_rfc3339(pre),
+                ) {
+                    if p.timestamp() > 0 {
+                        uptime += (r - p).num_milliseconds();
+                    }
+                }
+            }
+            let st = stats_from(&v, uptime);
+            let _ = self.events.send(EnvEvent::Stats(st));
+        }
+        tracing::debug!(container_id = %self.id, "stopped resource polling for container");
+    }
+
+    pub async fn send_command(&self, c: &str) -> anyhow::Result<()> {
+        if c.chars()
+            .any(|r| ((r as u32) < 0x20 && r != '\t' && r != '\n' && r != '\r') || r as u32 == 0x7f)
+        {
+            anyhow::bail!("environment/docker: command contains control characters");
+        }
+        let stop = self.settings.read().stop.clone();
+        let mut guard = self.stdin.lock().await;
+        let Some(stdin) = guard.as_mut() else {
+            anyhow::bail!(
+                "environment/docker: cannot send command to container: not attached to instance"
+            );
+        };
+        if stop.kind == "command" && c == stop.value {
+            self.set_state(ProcessState::Stopping);
+        }
+        let line = format!("{c}\n");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            stdin.write_all(line.as_bytes()).await?;
+            stdin.flush().await
+        })
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("environment/docker: could not write to container stream: timeout")
+        })?
+        .map_err(|e| {
+            anyhow::anyhow!("environment/docker: could not write to container stream: {e}")
+        })?;
+        Ok(())
+    }
+
+    pub async fn readlog(&self, lines: usize) -> anyhow::Result<Vec<String>> {
+        let mut stream = self.docker.logs(
+            &self.id,
+            Some(LogsOptions {
+                stdout: true,
+                stderr: true,
+                tail: lines.to_string(),
+                ..Default::default()
+            }),
+        );
+        let mut splitter = LineSplitter::default();
+        let mut out = Vec::new();
+        while let Some(item) = stream.next().await {
+            let chunk = item?;
+            splitter.feed(&chunk.into_bytes(), |l| {
+                out.push(String::from_utf8_lossy(&l).to_string())
+            });
+        }
+        splitter.flush(|l| out.push(String::from_utf8_lossy(&l).to_string()));
+        Ok(out)
+    }
+
+    /// Stops the container using the egg's stop configuration.
+    pub async fn stop(&self) -> anyhow::Result<()> {
+        let stop = self.settings.read().stop.clone();
+        if self.state() != ProcessState::Offline {
+            self.set_state(ProcessState::Stopping);
+        }
+        if stop.kind == "signal" {
+            let signal = match stop.value.to_uppercase().as_str() {
+                "SIGABRT" => "SIGABRT",
+                "SIGINT" | "C" => "SIGINT",
+                "SIGTERM" => "SIGTERM",
+                "SIGKILL" => "SIGKILL",
+                _ => {
+                    tracing::info!("Unrecognised signal requested, defaulting to SIGKILL");
+                    "SIGKILL"
+                }
+            };
+            return self.signal(signal).await;
+        }
+        if self.is_attached() && stop.kind == "command" {
+            return self.send_command(&stop.value).await;
+        }
+        if stop.kind.is_empty() {
+            tracing::warn!(container_id = %self.id, "no stop configuration detected for environment, using native docker stop");
+        }
+        match self
+            .docker
+            .stop_container(
+                &self.id,
+                Some(StopContainerOptions {
+                    t: Some(-1),
+                    signal: None,
+                }),
+            )
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) if is_not_found(&e) => {
+                *self.stdin.lock().await = None;
+                self.attached.store(false, Ordering::SeqCst);
+                self.set_state(ProcessState::Offline);
+                Ok(())
+            }
+            Err(e) => anyhow::bail!("environment/docker: cannot stop container: {e}"),
+        }
+    }
+
+    async fn wait_not_running(&self) -> Result<(), DockerError> {
+        let mut s = self.docker.wait_container(
+            &self.id,
+            Some(WaitContainerOptions {
+                condition: "not-running".into(),
+            }),
+        );
+        match s.next().await {
+            Some(Ok(_)) | None => Ok(()),
+            Some(Err(DockerError::DockerContainerWaitError { .. })) => Ok(()),
+            Some(Err(e)) if is_not_found(&e) => Ok(()),
+            Some(Err(e)) => Err(e),
+        }
+    }
+
+    /// Stops the container and waits for it to exit, killing it after `duration`
+    /// when `terminate` is set.
+    pub async fn wait_for_stop(&self, duration: Duration, terminate: bool) -> anyhow::Result<()> {
+        let fut = async {
+            self.stop().await?;
+            self.wait_not_running().await.map_err(anyhow::Error::from)
+        };
+        match tokio::time::timeout(duration, fut).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                if terminate {
+                    tracing::warn!(container_id = %self.id, error = %e, "container stop did not complete in time, terminating process...");
+                    self.terminate("SIGKILL").await
+                } else {
+                    Err(e)
+                }
+            }
+            Err(_) => {
+                if terminate {
+                    tracing::warn!(container_id = %self.id, duration = ?duration, "container stop did not complete in time, terminating process...");
+                    self.terminate("SIGKILL").await
+                } else {
+                    anyhow::bail!("context deadline exceeded")
+                }
+            }
+        }
+    }
+
+    pub async fn signal(&self, signal: &str) -> anyhow::Result<()> {
+        let c = match self.inspect().await {
+            Ok(c) => c,
+            Err(e) if is_not_found(&e) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        if !c.state.and_then(|s| s.running).unwrap_or(false) {
+            if self.state() != ProcessState::Offline {
+                self.set_state(ProcessState::Stopping);
+                self.set_state(ProcessState::Offline);
+            }
+            return Ok(());
+        }
+        self.set_state(ProcessState::Stopping);
+        match self
+            .docker
+            .kill_container(
+                &self.id,
+                Some(KillContainerOptions {
+                    signal: signal.to_string(),
+                }),
+            )
+            .await
+        {
+            Err(e) if !is_not_found(&e) => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub async fn terminate(&self, signal: &str) -> anyhow::Result<()> {
+        self.signal(signal).await?;
+        self.set_state(ProcessState::Offline);
+        Ok(())
+    }
+
+    /// Detaches from the container without touching it (used on shutdown/deletion).
+    pub fn detach(&self) {
+        if let Some(t) = self.attach_cancel.lock().take() {
+            t.cancel();
+        }
+    }
+}
+
+fn convert_mounts(m: &[MountSpec]) -> Vec<Mount> {
+    m.iter()
+        .map(|m| Mount {
+            target: Some(m.target.clone()),
+            source: Some(m.source.clone()),
+            typ: Some(MountType::BIND),
+            read_only: Some(m.read_only),
+            ..Default::default()
+        })
+        .collect()
+}
+
+pub fn log_config(cfg: &Configuration) -> Option<HostConfigLogConfig> {
+    if cfg.docker.log_config.kind.is_empty() {
+        return None;
+    }
+    Some(HostConfigLogConfig {
+        typ: Some(cfg.docker.log_config.kind.clone()),
+        config: Some(cfg.docker.log_config.config.clone().into_iter().collect()),
+    })
+}
+
+/// Pulls an image with registry credentials from the config; if the pull fails but
+/// the image exists locally the error is ignored (Wings behaviour).
+pub async fn pull_image(
+    docker: &Docker,
+    cfg: &Configuration,
+    image: &str,
+    mut on_status: impl FnMut(String),
+) -> anyhow::Result<()> {
+    let creds = cfg.docker.registry_auth_for(image).map(|(reg, c)| {
+        tracing::debug!(registry = %reg, "using authentication for registry");
+        c.to_docker_credentials()
+    });
+    let mut stream = docker.create_image(
+        Some(CreateImageOptions {
+            from_image: Some(image.to_string()),
+            ..Default::default()
+        }),
+        None,
+        creds,
+    );
+    let mut err = None;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(info) => {
+                let status = info.status.unwrap_or_default();
+                on_status(status);
+            }
+            Err(e) => {
+                err = Some(e);
+                break;
+            }
+        }
+    }
+    let Some(e) = err else {
+        tracing::debug!(image, "completed docker image pull");
+        return Ok(());
+    };
+    let images = docker.list_images(None::<ListImagesOptions>).await?;
+    let wanted = normalize_tag(image);
+    for img in images {
+        if img
+            .repo_tags
+            .iter()
+            .any(|t| *t == image || normalize_tag(t) == wanted)
+        {
+            tracing::warn!(image, error = %e, "unable to pull requested image from remote source, however the image exists locally");
+            return Ok(());
+        }
+    }
+    anyhow::bail!("environment/docker: failed to pull \"{image}\" image for server: {e}")
+}
+
+fn normalize_tag(t: &str) -> String {
+    let last = t.rsplit('/').next().unwrap_or(t);
+    if last.contains(':') || t.contains('@') {
+        t.to_string()
+    } else {
+        format!("{t}:latest")
+    }
+}
+
+fn stats_from(v: &ContainerStatsResponse, uptime: i64) -> Stats {
+    let mem = v.memory_stats.clone().unwrap_or_default();
+    let usage = mem.usage.unwrap_or(0);
+    let stats = mem.stats.unwrap_or_default();
+    let memory = if let Some(&inactive) = stats.get("total_inactive_file").filter(|v| **v < usage) {
+        usage - inactive
+    } else {
+        let inactive = stats.get("inactive_file").copied().unwrap_or(0);
+        if inactive < usage {
+            usage - inactive
+        } else {
+            usage
+        }
+    };
+    let cpu = v.cpu_stats.clone().unwrap_or_default();
+    let pre = v.precpu_stats.clone().unwrap_or_default();
+    let cpu_delta = cpu
+        .cpu_usage
+        .as_ref()
+        .and_then(|u| u.total_usage)
+        .unwrap_or(0) as f64
+        - pre
+            .cpu_usage
+            .as_ref()
+            .and_then(|u| u.total_usage)
+            .unwrap_or(0) as f64;
+    let sys_delta =
+        cpu.system_cpu_usage.unwrap_or(0) as f64 - pre.system_cpu_usage.unwrap_or(0) as f64;
+    let mut cpus = cpu.online_cpus.unwrap_or(0) as f64;
+    if cpus == 0.0 {
+        cpus = cpu
+            .cpu_usage
+            .as_ref()
+            .and_then(|u| u.percpu_usage.as_ref())
+            .map(|p| p.len() as f64)
+            .unwrap_or(0.0);
+    }
+    let mut percent = 0.0;
+    if sys_delta > 0.0 && cpu_delta > 0.0 {
+        percent = cpu_delta / sys_delta * 100.0;
+        if cpus > 0.0 {
+            percent *= cpus;
+        }
+    }
+    let mut net = NetworkStats::default();
+    for n in v.networks.clone().unwrap_or_default().values() {
+        net.rx_bytes += n.rx_bytes.unwrap_or(0);
+        net.tx_bytes += n.tx_bytes.unwrap_or(0);
+    }
+    Stats {
+        memory_bytes: memory,
+        memory_limit_bytes: mem.limit.unwrap_or(0),
+        cpu_absolute: (percent * 1000.0).round() / 1000.0,
+        network: net,
+        uptime,
+    }
+}
+
+/// Creates the `pterodactyl_nw` network when missing and records the driver details.
+fn network_request(
+    nw: &crate::config::DockerNetworkConfiguration,
+    ipv6: bool,
+) -> bollard::models::NetworkCreateRequest {
+    let mut ipam = vec![bollard::models::IpamConfig {
+        subnet: Some(nw.interfaces.v4.subnet.clone()),
+        gateway: Some(nw.interfaces.v4.gateway.clone()),
+        ..Default::default()
+    }];
+    if ipv6 {
+        ipam.push(bollard::models::IpamConfig {
+            subnet: Some(nw.interfaces.v6.subnet.clone()),
+            gateway: Some(nw.interfaces.v6.gateway.clone()),
+            ..Default::default()
+        });
+    }
+    let options = [
+        ("encryption", "false".to_string()),
+        (
+            "com.docker.network.bridge.default_bridge",
+            "false".to_string(),
+        ),
+        (
+            "com.docker.network.bridge.enable_icc",
+            nw.enable_icc.to_string(),
+        ),
+        (
+            "com.docker.network.bridge.enable_ip_masquerade",
+            "true".to_string(),
+        ),
+        (
+            "com.docker.network.bridge.host_binding_ipv4",
+            "0.0.0.0".to_string(),
+        ),
+        ("com.docker.network.bridge.name", "pterodactyl0".to_string()),
+        ("com.docker.network.driver.mtu", nw.network_mtu.to_string()),
+    ];
+    bollard::models::NetworkCreateRequest {
+        name: nw.name.clone(),
+        driver: Some(nw.driver.clone()),
+        enable_ipv6: Some(ipv6),
+        internal: Some(nw.is_internal),
+        ipam: Some(bollard::models::Ipam {
+            config: Some(ipam),
+            ..Default::default()
+        }),
+        options: Some(
+            options
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        ),
+        ..Default::default()
+    }
+}
+
+pub async fn configure_docker(docker: &Docker, config: &SharedConfig) -> anyhow::Result<()> {
+    let nw = config.get().docker.network.clone();
+    let driver = match docker.inspect_network(&nw.name, None).await {
+        Ok(n) => n.driver.unwrap_or_else(|| nw.driver.clone()),
+        Err(e) if is_not_found(&e) => {
+            tracing::info!(
+                "creating missing pterodactyl0 interface, this could take a few seconds..."
+            );
+            if let Err(e) = docker.create_network(network_request(&nw, true)).await {
+                // Hosts with IPv6 disabled in the kernel cannot create a dual-stack bridge.
+                if !e.to_string().to_ascii_lowercase().contains("ipv6") {
+                    return Err(e.into());
+                }
+                tracing::warn!(error = %e, "could not create an IPv6 enabled network, falling back to IPv4 only");
+                docker.create_network(network_request(&nw, false)).await?;
+            }
+            if nw.driver != "host" && nw.driver != "overlay" && nw.driver != "weavemesh" {
+                config.update(|c| {
+                    c.docker.network.interface = c.docker.network.interfaces.v4.gateway.clone()
+                });
+            }
+            nw.driver.clone()
+        }
+        Err(e) => return Err(e.into()),
+    };
+    config.update(|c| {
+        c.docker.network.driver = driver.clone();
+        match driver.as_str() {
+            "host" => {
+                c.docker.network.interface = "127.0.0.1".into();
+                c.docker.network.ispn = false;
+            }
+            "overlay" | "weavemesh" => {
+                c.docker.network.interface = String::new();
+                c.docker.network.ispn = true;
+            }
+            _ => c.docker.network.ispn = false,
+        }
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resources_match_wings_math() {
+        let cfg = Configuration::default();
+        let l = Limits {
+            memory_limit: 1024,
+            swap: 0,
+            io_weight: 500,
+            cpu_limit: 150,
+            disk_space: 0,
+            threads: "0-1".into(),
+            oom_disabled: true,
+        };
+        let r = l.resources(&cfg);
+        assert_eq!(
+            r.memory,
+            (1024.0f64 * 1.15 * 1024.0 * 1024.0).round() as i64
+        );
+        assert_eq!(r.memory_reservation, 1024 * 1024 * 1024);
+        assert_eq!(r.memory_swap, r.memory);
+        assert_eq!(r.cpu_quota, Some(150_000));
+        assert_eq!(r.cpu_period, Some(100_000));
+        assert_eq!(r.pids_limit, 512);
+        assert_eq!(r.cpuset_cpus.as_deref(), Some("0-1"));
+        let unlimited_swap = Limits { swap: -1, ..l };
+        assert_eq!(unlimited_swap.converted_swap(&cfg), -1);
+    }
+
+    #[test]
+    fn port_bindings_rewrite_loopback() {
+        let cfg = Configuration::default();
+        let a = Allocations {
+            force_outgoing_ip: false,
+            default: DefaultMapping {
+                ip: "127.0.0.1".into(),
+                port: 25565,
+            },
+            mappings: HashMap::from([("127.0.0.1".to_string(), vec![25565, 0, 70000])]),
+        };
+        let b = a.docker_bindings(&cfg);
+        assert_eq!(b.len(), 2);
+        let tcp = &b["25565/tcp"][0];
+        assert_eq!(tcp.host_ip.as_deref(), Some("172.18.0.1"));
+        assert_eq!(tcp.host_port.as_deref(), Some("25565"));
+    }
+}
