@@ -148,31 +148,63 @@ pub fn client_ip(parts: &Parts, state: &AppState) -> IpAddr {
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
         .unwrap_or(IpAddr::from([127, 0, 0, 1]));
-    let trusted = state.config.trust_all_proxies()
-        || peer.is_loopback()
-        || state
-            .config
-            .trusted_proxies
-            .iter()
-            .any(|n| n.contains(&peer));
-    if trusted {
-        if let Some(xff) = parts
-            .headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-        {
-            if let Some(ip) = xff.split(',').next().and_then(|s| s.trim().parse().ok()) {
-                return ip;
-            }
-        }
-        if let Some(ip) = parts
-            .headers
-            .get("x-real-ip")
+    resolve_client_ip(
+        peer,
+        &parts.headers,
+        &state.config.trusted_proxies,
+        state.config.trust_all_proxies(),
+        state.config.real_ip_header.as_deref(),
+    )
+}
+
+/// The visitor's address, the way Laravel's TrustProxies finds it: headers are
+/// only read when the connection comes from a trusted proxy (loopback, a
+/// TRUSTED_PROXIES entry, or anyone with `*`), and X-Forwarded-For is read from
+/// the right, skipping trusted hops, so a visitor can't spoof it by sending
+/// their own header through nginx or Cloudflare.
+pub fn resolve_client_ip(
+    peer: IpAddr,
+    headers: &HeaderMap,
+    trusted: &[ipnet::IpNet],
+    trust_peer: bool,
+    real_ip_header: Option<&str>,
+) -> IpAddr {
+    let is_trusted = |ip: &IpAddr| ip.is_loopback() || trusted.iter().any(|n| n.contains(ip));
+    if !(trust_peer || is_trusted(&peer)) {
+        return peer;
+    }
+    if let Some(name) = real_ip_header {
+        if let Some(ip) = headers
+            .get(name)
             .and_then(|v| v.to_str().ok())
             .and_then(|s| s.trim().parse().ok())
         {
             return ip;
         }
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let hops: Vec<IpAddr> = xff
+            .split(',')
+            .filter_map(|s| {
+                let s = s.trim();
+                s.parse()
+                    .ok()
+                    .or_else(|| s.parse::<SocketAddr>().ok().map(|a| a.ip()))
+            })
+            .collect();
+        if let Some(ip) = hops.iter().rev().find(|ip| !is_trusted(ip)) {
+            return *ip;
+        }
+        if let Some(ip) = hops.first() {
+            return *ip;
+        }
+    }
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse().ok())
+    {
+        return ip;
     }
     peer
 }
@@ -431,4 +463,83 @@ pub fn require_client(auth: &Auth) -> Result<(), ApiError> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        for (k, v) in pairs {
+            m.insert(*k, v.parse().unwrap());
+        }
+        m
+    }
+
+    #[test]
+    fn client_ip_from_proxies() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let lo = ip("127.0.0.1");
+        // nginx on the same machine appends the real address to a spoofed header.
+        assert_eq!(
+            resolve_client_ip(
+                lo,
+                &h(&[("x-forwarded-for", "6.6.6.6, 203.0.113.9")]),
+                &[],
+                false,
+                None
+            ),
+            ip("203.0.113.9")
+        );
+        // Cloudflare edge, then nginx: skip the trusted edge hop.
+        let cf = crate::config::parse_trusted_proxies("cloudflare");
+        assert_eq!(
+            resolve_client_ip(
+                lo,
+                &h(&[("x-forwarded-for", "203.0.113.9, 172.70.1.2")]),
+                &cf,
+                false,
+                None
+            ),
+            ip("203.0.113.9")
+        );
+        // Untrusted peers can't set headers.
+        assert_eq!(
+            resolve_client_ip(
+                ip("198.51.100.7"),
+                &h(&[("x-forwarded-for", "1.2.3.4")]),
+                &[],
+                false,
+                None
+            ),
+            ip("198.51.100.7")
+        );
+        // cloudflared in Docker with TRUSTED_PROXIES=private and the CF header.
+        let private = crate::config::parse_trusted_proxies("private");
+        assert_eq!(
+            resolve_client_ip(
+                ip("172.17.0.3"),
+                &h(&[
+                    ("cf-connecting-ip", "203.0.113.5"),
+                    ("x-forwarded-for", "203.0.113.5")
+                ]),
+                &private,
+                false,
+                Some("cf-connecting-ip")
+            ),
+            ip("203.0.113.5")
+        );
+        // `*` trusts the peer only.
+        assert_eq!(
+            resolve_client_ip(
+                ip("198.51.100.7"),
+                &h(&[("x-forwarded-for", "1.2.3.4, 5.6.7.8")]),
+                &[],
+                true,
+                None
+            ),
+            ip("5.6.7.8")
+        );
+    }
 }

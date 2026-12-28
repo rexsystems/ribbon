@@ -1,7 +1,22 @@
+Ribbon
+Copyright (c) 2026 RexSystems. Released under the MIT License (see LICENSE).
+
 Ribbon is a from-scratch implementation that is compatible with Pterodactyl
 (https://pterodactyl.io): it speaks the same HTTP APIs, uses the same database
-schema and the same node protocol so existing installs can switch over.
+schema and the same node protocol so existing installs can switch over. It is
+not affiliated with or endorsed by Pterodactyl Software. Pterodactyl® is a
+trademark of its owners.
 
-The default eggs in crates/panel/eggs/ and the database schema in
-crates/panel/migrations/schema.sql come from Pterodactyl Panel,
-Copyright (c) Pterodactyl Software, released under the MIT License.
+Parts that come from other projects:
+
+- The default eggs in crates/panel/eggs/ and the database schema in
+  crates/panel/migrations/schema.sql come from Pterodactyl Panel,
+  Copyright (c) Dane Everitt and contributors, released under the MIT License.
+  The full license text is in LICENSES/Pterodactyl-MIT.txt.
+
+- The validation messages in crates/panel/src/api/application/laravel_messages.json
+  follow Laravel's English language files, Copyright (c) Taylor Otwell,
+  released under the MIT License.
+
+Third-party Rust crates and npm packages keep their own licenses; see
+Cargo.lock and web/package-lock.json for the full list.

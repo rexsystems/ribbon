@@ -1,0 +1,7 @@
+[Unit]
+Description=Update the Ribbon panel to a new release
+
+[Service]
+Type=oneshot
+Environment=RIBBON_ENV=/etc/ribbon/.env
+ExecStart=/usr/bin/ribbon update --from-request /var/lib/ribbon/update

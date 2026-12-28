@@ -286,6 +286,37 @@ export const apiKeys = {
   create: (body: Record<string, any>) => http.post<FractalItem<AppApiKey>>(`${A}/api-keys`, body).then((r) => ({ key: r.attributes, secret: (r.meta?.secret_token as string) || '' })),
   remove: (identifier: string) => http.delete(`${A}/api-keys/${identifier}`),
 };
+export interface UpdateCheck {
+  current: string;
+  latest: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  notes: string | null;
+  published_at: string | null;
+  checked_at: string;
+  error: string | null;
+}
+export interface UpdateStatus {
+  state: 'queued' | 'running' | 'done' | 'failed' | string;
+  message: string;
+  version: string | null;
+  updated_at: string | null;
+}
+export interface UpdateInfo {
+  current: string;
+  commit: string | null;
+  arch: string;
+  repository: string;
+  check: UpdateCheck | null;
+  self_update: { available: boolean; reason: string };
+  commands: { panel: string; wings: string };
+  status: UpdateStatus | null;
+}
+export const updates = {
+  get: () => http.get<UpdateInfo>(`${A}/update`),
+  check: () => http.post<UpdateInfo>(`${A}/update/check`),
+  start: (version?: string) => http.post<UpdateInfo>(`${A}/update`, version ? { version } : {}),
+};
 export const overview = () => http.get<any>(`${A}/overview`).then((r): Overview => r?.attributes ?? r);
 export const settings = {
   get: () => http.get<any>(`${A}/settings`).then((r): PanelSettings => r?.attributes ?? r),

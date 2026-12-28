@@ -6,7 +6,7 @@ section: admin
 priority: optional
 maintainer: RexSystems
 description: "Ribbon panel: a fast game server panel compatible with the Pterodactyl API"
-homepage: https://github.com/rexsystems/rexactyl
+homepage: https://github.com/rexsystems/ribbon
 license: MIT
 contents:
   - src: ./dist/ribbon
@@ -15,5 +15,9 @@ contents:
       mode: 0755
   - src: ./packaging/ribbon.service
     dst: /lib/systemd/system/ribbon.service
+  - src: ./packaging/ribbon-update.path
+    dst: /lib/systemd/system/ribbon-update.path
+  - src: ./packaging/ribbon-update.service
+    dst: /lib/systemd/system/ribbon-update.service
 scripts:
   postinstall: ./packaging/panel-postinstall.sh

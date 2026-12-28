@@ -105,6 +105,8 @@ pub fn routes() -> Router<AppState> {
         )
         // Ribbon admin additions
         .route("/overview", get(admin::overview))
+        .route("/update", get(admin::update_get).post(admin::update_start))
+        .route("/update/check", post(admin::update_check))
         .route(
             "/settings",
             get(admin::settings_get).patch(admin::settings_update),

@@ -26,9 +26,95 @@ pub async fn overview(State(st): State<AppState>, auth: Auth) -> ApiResult<Respo
     .fetch_one(&st.db)
     .await?;
     Ok(ok(json!({
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": ribbon_updater::VERSION,
         "counts": { "users": row.0, "servers": row.1, "nodes": row.2, "locations": row.3, "nests": row.4, "eggs": row.5 },
     })))
+}
+
+// ---------- updates ----------
+
+async fn update_body(st: &AppState, check: Option<ribbon_updater::Check>) -> Value {
+    let (self_update, reason) = crate::update::self_update(st);
+    let check = check.or_else(|| st.updates.last.read().clone());
+    json!({
+        "current": ribbon_updater::VERSION,
+        "commit": ribbon_updater::COMMIT,
+        "arch": ribbon_updater::arch(),
+        "repository": crate::update::repo(st),
+        "check": check,
+        "self_update": { "available": self_update, "reason": reason },
+        "commands": { "panel": "sudo ribbon update", "wings": "sudo ribbon-wings update" },
+        "status": crate::update::status(st),
+    })
+}
+
+pub async fn update_get(State(st): State<AppState>, auth: Auth) -> ApiResult<Response> {
+    admin_only(&auth)?;
+    Ok(ok(update_body(&st, None).await))
+}
+
+pub async fn update_check(State(st): State<AppState>, auth: Auth) -> ApiResult<Response> {
+    admin_only(&auth)?;
+    let c = crate::update::check_now(&st).await;
+    Ok(ok(update_body(&st, Some(c)).await))
+}
+
+/// Starts a one-click update. Only signed-in root admins can do this, not API keys.
+pub async fn update_start(
+    State(st): State<AppState>,
+    auth: Auth,
+    body: Option<axum::Json<Value>>,
+) -> ApiResult<Response> {
+    admin_only(&auth)?;
+    if auth.api_key().is_some() {
+        return Err(ApiError::forbidden_msg(
+            "Updates can only be started by a signed-in administrator.",
+        ));
+    }
+    let (available, reason) = crate::update::self_update(&st);
+    if !available {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "DisplayException",
+            format!("{reason} Run `sudo ribbon update` on the panel's machine."),
+        ));
+    }
+    if let Some(s) = crate::update::status(&st) {
+        let recent = s
+            .updated_at
+            .map(|t| chrono::Utc::now() - t < chrono::Duration::minutes(10))
+            .unwrap_or(false);
+        if recent && matches!(s.state.as_str(), "queued" | "running") {
+            return Err(ApiError::new(
+                axum::http::StatusCode::CONFLICT,
+                "DisplayException",
+                "An update is already running.",
+            ));
+        }
+    }
+    let version = body
+        .as_ref()
+        .and_then(|b| b.get("version"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from);
+    if let Some(v) = &version {
+        if ribbon_updater::parse_version(v).is_none() {
+            return Err(ApiError::new(
+                axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "DisplayException",
+                "The version must look like v0.1.4.",
+            ));
+        }
+    }
+    crate::update::request(&st, version.as_deref()).map_err(ApiError::Internal)?;
+    crate::activity::Activity::new("admin:panel.update")
+        .by(&auth)
+        .prop("version", json!(version))
+        .log(&st)
+        .await;
+    Ok(ok(update_body(&st, None).await))
 }
 
 // ---------- settings ----------

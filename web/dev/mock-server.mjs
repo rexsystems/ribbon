@@ -205,6 +205,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ---- application ----
+  if (p.startsWith('/api/application/update')) return send(res, 200, { current: '0.1.0', commit: null, arch: 'x86_64', repository: 'rexsystems/ribbon', check: { current: '0.1.0', latest: '0.1.3', update_available: true, release_url: 'https://github.com/rexsystems/ribbon/releases/tag/v0.1.3', notes: 'Mock release notes.', published_at: new Date().toISOString(), checked_at: new Date().toISOString(), error: null }, self_update: { available: false, reason: 'The ribbon-update service isn\'t installed.' }, commands: { panel: 'sudo ribbon update', wings: 'sudo ribbon-wings update' }, status: null });
   if (p === '/api/application/overview') return send(res, 200, { version: '0.1.0', counts: { users: users.length, servers: servers.length, nodes: nodes.length, locations: locations.length, nests: nests.length, eggs: eggs.length } });
   if (p === '/api/application/settings') return send(res, 200, { app_name: 'Ribbon', locale: 'en', require_2fa: 1, recaptcha_enabled: false, recaptcha_site_key: '', mail_from_address: 'no-reply@example.net', mail_from_name: 'Ribbon', allocation_auto_enabled: true, allocation_auto_start: 25565, allocation_auto_end: 25665, client_allocations_enabled: true });
   if (p === '/api/application/api-keys') return send(res, 200, list('api_key', [{ identifier: 'ptla_Q2xk', memo: 'WHMCS', allowed_ips: [], last_used_at: ago(30), created_at: ago(30000) }]));

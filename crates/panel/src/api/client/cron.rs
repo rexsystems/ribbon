@@ -4,7 +4,9 @@
 //! `n#k` (k-th weekday n), `7` as Sunday, and day-of-month OR day-of-week
 //! when both are restricted.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc,
+};
 
 #[derive(Debug, Clone)]
 enum Dom {
@@ -164,7 +166,36 @@ impl Cron {
     }
 
     /// The next run strictly after `from` (seconds dropped), like `getNextRunDate()`.
+    #[cfg(test)]
     pub fn next_after(&self, from: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.next_after_naive(from.naive_utc()).map(|n| n.and_utc())
+    }
+
+    /// The next run after `from`, with the expression read as wall-clock time in
+    /// `tz`. Times skipped by a DST change are skipped; repeated ones run once.
+    pub fn next_after_in<Tz: TimeZone>(
+        &self,
+        from: DateTime<Utc>,
+        tz: &Tz,
+    ) -> Option<DateTime<Utc>> {
+        let mut cursor = from.with_timezone(tz).naive_local();
+        for _ in 0..10_000 {
+            let n = self.next_after_naive(cursor)?;
+            match tz.from_local_datetime(&n) {
+                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => {
+                    let utc = t.with_timezone(&Utc);
+                    if utc > from {
+                        return Some(utc);
+                    }
+                }
+                LocalResult::None => {}
+            }
+            cursor = n;
+        }
+        None
+    }
+
+    fn next_after_naive(&self, from: NaiveDateTime) -> Option<NaiveDateTime> {
         let mut t = from.with_second(0)?.with_nanosecond(0)? + Duration::minutes(1);
         let limit = from + Duration::days(366 * 5);
         while t < limit {
@@ -174,12 +205,11 @@ impl Cron {
                 } else {
                     (t.year(), t.month() + 1)
                 };
-                t = Utc.with_ymd_and_hms(y, m, 1, 0, 0, 0).single()?;
+                t = NaiveDate::from_ymd_opt(y, m, 1)?.and_hms_opt(0, 0, 0)?;
                 continue;
             }
-            if !self.day_matches(t.date_naive()) {
-                t = Utc
-                    .from_utc_datetime(&(t.date_naive() + Duration::days(1)).and_hms_opt(0, 0, 0)?);
+            if !self.day_matches(t.date()) {
+                t = (t.date() + Duration::days(1)).and_hms_opt(0, 0, 0)?;
                 continue;
             }
             if !self.hours[t.hour() as usize] {
@@ -209,7 +239,7 @@ pub fn next_run(
     month: &str,
     dow: &str,
 ) -> Option<DateTime<Utc>> {
-    Cron::parse(minute, hour, dom, month, dow)?.next_after(Utc::now())
+    Cron::parse(minute, hour, dom, month, dow)?.next_after_in(Utc::now(), &crate::tz::get())
 }
 
 #[cfg(test)]
@@ -227,6 +257,33 @@ mod tests {
             .next_after(at(from))
             .unwrap()
             .to_rfc3339()
+    }
+
+    #[test]
+    fn next_run_in_app_timezone() {
+        let c = Cron::parse("0", "3", "*", "*", "*").unwrap();
+        let tz: chrono_tz::Tz = "Europe/Bucharest".parse().unwrap();
+        // 03:00 in Bucharest (UTC+2 in winter) is 01:00 UTC.
+        assert_eq!(
+            c.next_after_in(at("2026-12-28T10:00:00Z"), &tz)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-29T01:00:00+00:00"
+        );
+        // 03:30 on the spring-forward day doesn't exist in Bucharest; the next one is a day later.
+        let c = Cron::parse("30", "3", "*", "*", "*").unwrap();
+        assert_eq!(
+            c.next_after_in(at("2027-03-27T12:00:00Z"), &tz)
+                .unwrap()
+                .to_rfc3339(),
+            "2027-03-29T00:30:00+00:00"
+        );
+        assert_eq!(
+            c.next_after_in(at("2026-12-28T10:00:00Z"), &chrono_tz::UTC)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-12-29T03:30:00+00:00"
+        );
     }
 
     #[test]

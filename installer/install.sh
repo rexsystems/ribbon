@@ -3,17 +3,18 @@
 # Fedora, Rocky/Alma/RHEL. Can also take over an existing Pterodactyl panel
 # or replace Wings on an existing node, keeping all data.
 #
-#   curl -sSL https://<your-host>/install.sh | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
+#   curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
+#   sudo bash install.sh --panel --local-only --domain panel.example.com   # behind Cloudflare Tunnel: 127.0.0.1 + free port, no nginx
 #   sudo bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
 #   sudo bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
 #   sudo bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml
+#   sudo bash install.sh --update                   # update ribbon / ribbon-wings to the newest release
 #
 # Run with --help for every option.
 set -euo pipefail
 
 VERSION="${RIBBON_VERSION:-latest}"
-# The old repo name keeps working after a rename (GitHub redirects it).
-REPO="${RIBBON_REPO:-rexsystems/rexactyl}"
+REPO="${RIBBON_REPO:-rexsystems/ribbon}"
 BIN_DIR="/usr/local/bin"
 ENV_FILE="/etc/ribbon/.env"
 
@@ -21,6 +22,9 @@ MODE_PANEL=0
 MODE_NODE=0
 MIGRATE_PANEL=0
 MIGRATE_NODE=0
+MODE_UPDATE=0
+LOCAL_ONLY=0
+PORT=""
 DOMAIN=""
 EMAIL=""
 SSL="auto"            # auto | yes | no
@@ -57,9 +61,13 @@ What to install (pick one or more):
                           database and APP_KEY, keeps all users, servers, keys and nodes.
   --migrate-node          Replace Wings with ribbon-wings, keeping /etc/pterodactyl/config.yml
                           and every server's files.
+  --update                Update the installed ribbon and ribbon-wings to the newest release.
 
 Panel options:
-  --domain NAME           Public domain of the panel (required for --panel).
+  --domain NAME           Public domain of the panel (required for --panel unless --local-only).
+  --local-only            Only listen on 127.0.0.1 (a free port, or --port) and set up no web
+                          server or certificate. For Cloudflare Tunnel or your own proxy.
+  --port PORT             Port for --local-only (default: 8100, or a free one if it's taken).
   --email ADDR            Email for Let's Encrypt and the first admin account.
   --ssl auto|yes|no       Get a Let's Encrypt certificate (auto = yes when --email is set).
   --webserver nginx|none  Reverse proxy to set up (default nginx).
@@ -91,6 +99,9 @@ while [ $# -gt 0 ]; do
     --node) MODE_NODE=1 ;;
     --migrate-panel) MIGRATE_PANEL=1 ;;
     --migrate-node) MIGRATE_NODE=1 ;;
+    --update) MODE_UPDATE=1 ;;
+    --local-only|--tunnel) LOCAL_ONLY=1 ;;
+    --port) PORT="$2"; shift ;;
     --domain) DOMAIN="$2"; shift ;;
     --email) EMAIL="$2"; shift ;;
     --ssl) SSL="$2"; shift ;;
@@ -117,9 +128,19 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE" = "0000" ] && { usage; exit 1; }
+[ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE$MODE_UPDATE" = "00000" ] && { usage; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "Run this as root (sudo)."
-[ "$MODE_PANEL" = 1 ] && [ -z "$DOMAIN" ] && die "--panel needs --domain"
+if [ "$LOCAL_ONLY" = 1 ]; then
+  WEBSERVER="none"
+  SSL="no"
+  if [ -n "$PORT" ]; then
+    case "$PORT" in ''|*[!0-9]*) die "--port must be a number" ;; esac
+    LISTEN="127.0.0.1:$PORT"
+  else
+    LISTEN="127.0.0.1:auto"
+  fi
+fi
+[ "$MODE_PANEL" = 1 ] && [ -z "$DOMAIN" ] && [ "$LOCAL_ONLY" = 0 ] && die "--panel needs --domain (or --local-only)"
 [ -z "$ADMIN_EMAIL" ] && ADMIN_EMAIL="${EMAIL:-admin@${DOMAIN:-localhost}}"
 if [ "$SSL" = "auto" ]; then
   if [ -n "$EMAIL" ] && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
@@ -184,9 +205,26 @@ fetch_binary() { # name
     fi
     log "Downloading $name ($VERSION)"
     curl -fsSL --retry 3 "$url" -o "$dest.tmp" || die "Download failed: $url (use --from-source if there is no release yet)"
+    verify_checksum "$dest.tmp" "$name-linux-$ARCH"
     chmod 0755 "$dest.tmp" && mv "$dest.tmp" "$dest"
   fi
   ok "$name installed: $("$dest" --version 2>/dev/null | head -1 || echo "$dest")"
+}
+
+sums_file=""
+verify_checksum() { # file asset-name
+  if [ -z "$sums_file" ]; then
+    sums_file="$(mktemp)"
+    local url="https://github.com/$REPO/releases/latest/download/SHA256SUMS"
+    [ "$VERSION" = latest ] || url="https://github.com/$REPO/releases/download/$VERSION/SHA256SUMS"
+    curl -fsSL --retry 3 "$url" -o "$sums_file" || die "Couldn't download SHA256SUMS from $url"
+  fi
+  local want got
+  want="$(awk -v n="$2" '$2 == n || $2 == "*" n { print $1 }' "$sums_file" | head -1)"
+  [ -n "$want" ] || die "SHA256SUMS has no entry for $2"
+  got="$(sha256sum "$1" | cut -d' ' -f1)"
+  [ "$want" = "$got" ] || { rm -f "$1"; die "Checksum mismatch for $2 (expected $want, got $got)"; }
+  ok "Checksum verified for $2"
 }
 
 built=0
@@ -249,7 +287,7 @@ SQL
 write_panel_unit() {
   [ "$SKIP_SYSTEMD" = 1 ] && return
   id ribbon >/dev/null 2>&1 || useradd --system --home /var/lib/ribbon --shell /usr/sbin/nologin ribbon
-  mkdir -p /var/lib/ribbon && chown ribbon: /var/lib/ribbon
+  mkdir -p /var/lib/ribbon && chown ribbon: /var/lib/ribbon && chmod 0750 /var/lib/ribbon
   chown root:ribbon "$ENV_FILE" && chmod 0640 "$ENV_FILE"
   cat >/etc/systemd/system/ribbon.service <<EOF
 [Unit]
@@ -274,6 +312,31 @@ ReadWritePaths=/var/lib/ribbon
 [Install]
 WantedBy=multi-user.target
 EOF
+  # One-click updates from Admin > Updates: the panel (unprivileged) drops a
+  # request file and systemd runs the update as root.
+  mkdir -p /var/lib/ribbon/update && chown ribbon: /var/lib/ribbon/update && chmod 0750 /var/lib/ribbon/update
+  cat >/etc/systemd/system/ribbon-update.path <<EOF
+[Unit]
+Description=Watch for Ribbon panel update requests
+
+[Path]
+PathExists=/var/lib/ribbon/update/request
+Unit=ribbon-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  cat >/etc/systemd/system/ribbon-update.service <<EOF
+[Unit]
+Description=Update the Ribbon panel to a new release
+
+[Service]
+Type=oneshot
+Environment=RIBBON_ENV=$ENV_FILE
+ExecStart=$BIN_DIR/ribbon update --from-request /var/lib/ribbon/update
+EOF
+  systemctl daemon-reload
+  systemctl enable --now ribbon-update.path >/dev/null 2>&1 || warn "Couldn't enable ribbon-update.path (one-click updates stay off)"
 }
 
 setup_nginx() {
@@ -322,14 +385,27 @@ EOF
 }
 
 install_panel() {
-  local scheme="http"
+  local scheme="http" url
   [ "$SSL" = yes ] && scheme="https"
   install_mariadb
   create_database
   fetch_binary ribbon
   mkdir -p /etc/ribbon
-  "$BIN_DIR/ribbon" setup --path "$ENV_FILE" --url "$scheme://$DOMAIN" --listen "$LISTEN" \
+  # Behind a tunnel the public address is the tunnel's hostname, served over HTTPS.
+  if [ -n "$DOMAIN" ]; then
+    url="$scheme://$DOMAIN"
+    [ "$LOCAL_ONLY" = 1 ] && url="https://$DOMAIN"
+  else
+    url="http://127.0.0.1"
+  fi
+  "$BIN_DIR/ribbon" setup --path "$ENV_FILE" --url "$url" --listen "$LISTEN" \
     --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" --db-password "$DB_PASSWORD" >/dev/null
+  # setup turns "auto" into a free port; read back what it picked.
+  LISTEN="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | tail -1)"
+  if [ -z "$DOMAIN" ]; then
+    url="http://$LISTEN"
+    "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set APP_URL "$url" >/dev/null
+  fi
   # Trust the local reverse proxy for the client IP.
   grep -q '^TRUSTED_PROXIES=' "$ENV_FILE" || echo 'TRUSTED_PROXIES=127.0.0.1' >>"$ENV_FILE"
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate
@@ -339,8 +415,16 @@ install_panel() {
   write_panel_unit
   svc_enable ribbon
   setup_nginx
-  ok "Panel ready at $scheme://$DOMAIN"
-  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
+  if [ "$LOCAL_ONLY" = 1 ]; then
+    ok "Panel running on http://$LISTEN (only reachable from this machine)"
+    printf '\n  Point your tunnel at:  http://%s\n' "$LISTEN"
+    printf '  Cloudflare Tunnel:     cloudflared tunnel --url http://%s  (or set it as the service of a public hostname)\n' "$LISTEN"
+    [ -n "$DOMAIN" ] && printf '  Public address:        %s\n' "$url"
+    printf '  Change it later:       ribbon listen --local [--port N] [--url https://panel.example.com]\n'
+  else
+    ok "Panel ready at $url"
+  fi
+  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n  Updates:      sudo ribbon update (or Admin > Updates)\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
 }
 
 # ---------------------------------------------------------------- migration
@@ -354,6 +438,7 @@ migrate_panel() {
   fetch_binary ribbon
   mkdir -p /etc/ribbon
   "$BIN_DIR/ribbon" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
+  LISTEN="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | tail -1)"
   # Check the schema and connection before touching anything else.
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate --no-seed
   # Ribbon runs schedules itself: stop Pterodactyl's worker and cron so nothing runs twice.
@@ -457,8 +542,17 @@ migrate_node() {
   ok "ribbon-wings is running with your existing config. Servers keep running in Docker during the swap."
 }
 
+update_installed() {
+  local any=0 args=(--yes)
+  [ "$VERSION" = latest ] || args+=(--version "$VERSION")
+  if [ -x "$BIN_DIR/ribbon" ]; then any=1; RIBBON_UPDATE_REPO="$REPO" "$BIN_DIR/ribbon" --env "$ENV_FILE" update "${args[@]}"; fi
+  if [ -x "$BIN_DIR/ribbon-wings" ]; then any=1; RIBBON_UPDATE_REPO="$REPO" "$BIN_DIR/ribbon-wings" update "${args[@]}"; fi
+  [ "$any" = 1 ] || die "Neither ribbon nor ribbon-wings is installed in $BIN_DIR"
+}
+
 # ---------------------------------------------------------------- main
 command -v curl >/dev/null 2>&1 || { pkg_refresh; pkg_install curl; }
+if [ "$MODE_UPDATE" = 1 ]; then update_installed; exit 0; fi
 [ "$MIGRATE_PANEL" = 1 ] && migrate_panel
 [ "$MODE_PANEL" = 1 ] && install_panel
 [ "$MIGRATE_NODE" = 1 ] && migrate_node

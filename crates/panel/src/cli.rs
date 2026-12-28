@@ -14,7 +14,7 @@ use crate::state::AppState;
 #[derive(Parser)]
 #[command(
     name = "ribbon",
-    version,
+    version = ribbon_updater::VERSION,
     about = "Ribbon: a fast, lightweight game server panel compatible with the Pterodactyl API"
 )]
 struct Cli {
@@ -64,6 +64,49 @@ enum Cmd {
     },
     /// Print the configuration and check the database connection.
     Check,
+    /// Update the panel to the newest release (download, verify, swap, restart).
+    Update(Update),
+    /// Show or change the address the panel listens on. `--local` puts it on
+    /// 127.0.0.1 and a free port, for Cloudflare Tunnel or another proxy on this machine.
+    Listen {
+        /// Address to listen on, for example 127.0.0.1:8100 or 0.0.0.0:8100.
+        /// `auto` picks a free port on 127.0.0.1; `HOST:auto` a free port on HOST.
+        address: Option<String>,
+        /// Shortcut for 127.0.0.1 and a free port (or --port).
+        #[arg(long, conflicts_with = "address")]
+        local: bool,
+        /// Port to use with --local.
+        #[arg(long, requires = "local")]
+        port: Option<u16>,
+        /// Also set APP_URL (the address people open in the browser).
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// Set a value in the env file, for example `ribbon env:set APP_TIMEZONE Europe/Bucharest`.
+    #[command(name = "env:set")]
+    EnvSet { key: String, value: String },
+}
+
+#[derive(Args)]
+struct Update {
+    /// Only check, don't install.
+    #[arg(long)]
+    check: bool,
+    /// Install this release instead of the newest one (e.g. v0.1.4).
+    #[arg(long = "version", value_name = "TAG")]
+    target: Option<String>,
+    /// Don't ask for confirmation.
+    #[arg(short, long)]
+    yes: bool,
+    /// Reinstall the same version or allow a downgrade.
+    #[arg(long)]
+    force: bool,
+    /// Don't restart the ribbon systemd service afterwards.
+    #[arg(long)]
+    no_restart: bool,
+    /// Process an update requested from the admin area (used by ribbon-update.service).
+    #[arg(long, value_name = "DIR", hide = true)]
+    from_request: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -118,14 +161,45 @@ pub fn run() -> Result<()> {
     let env_path = config::find_env_path(cli.env.as_deref());
     match cli.cmd.unwrap_or(Cmd::Serve) {
         Cmd::KeyGenerate { force } => key_generate(&env_path, force),
-        Cmd::Setup(s) => setup(s),
-        Cmd::ImportPterodactyl { from, to, listen } => import_pterodactyl(&from, &to, &listen),
+        Cmd::Update(u) => update(&env_path, u),
+        Cmd::Listen {
+            address,
+            local,
+            port,
+            url,
+        } => listen(&env_path, address, local, port, url),
+        Cmd::EnvSet { key, value } => {
+            if !key
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                || key.is_empty()
+            {
+                bail!("{key} isn't a valid env key (use A-Z, 0-9 and _)");
+            }
+            if key == "APP_KEY" {
+                bail!("use `ribbon key:generate` to change APP_KEY");
+            }
+            config::update_env_file(&env_path, &[(key.as_str(), value)])?;
+            println!(
+                "Set {key} in {}. Restart ribbon to apply it.",
+                env_path.display()
+            );
+            Ok(())
+        }
+        Cmd::Setup(mut s) => {
+            s.listen = resolve_listen(&s.listen)?;
+            setup(s)
+        }
+        Cmd::ImportPterodactyl { from, to, listen } => {
+            import_pterodactyl(&from, &to, &resolve_listen(&listen)?)
+        }
         cmd => {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?;
             rt.block_on(async move {
                 let cfg = Config::load(&env_path)?;
+                crate::tz::init(&cfg.app_timezone);
                 let pool_size = cfg.raw.get("DB_POOL").and_then(|v| v.parse().ok()).unwrap_or(16);
                 let db = crate::db::connect(&cfg.db, pool_size).await?;
                 match cmd {
@@ -157,6 +231,149 @@ pub fn run() -> Result<()> {
             })
         }
     }
+}
+
+/// Expands `auto`, `local` and `HOST:auto` into a concrete address with a free port.
+pub fn resolve_listen(spec: &str) -> Result<String> {
+    let spec = spec.trim();
+    let (host, port) = match spec {
+        "auto" | "local" | "" => ("127.0.0.1", "auto"),
+        _ => match spec.rsplit_once(':') {
+            Some((h, p)) => (h, p),
+            None => bail!("listen address must be HOST:PORT, HOST:auto or auto, not {spec}"),
+        },
+    };
+    if port != "auto" {
+        let addr = format!("{host}:{port}");
+        addr.parse::<std::net::SocketAddr>()
+            .with_context(|| format!("{addr} isn't a valid address"))?;
+        return Ok(addr);
+    }
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let ip: std::net::IpAddr = host
+        .parse()
+        .with_context(|| format!("{host} isn't an IP address"))?;
+    let port = free_port(ip, None)?;
+    Ok(std::net::SocketAddr::new(ip, port).to_string())
+}
+
+/// A port nothing listens on: `preferred`, else 8100, else a free one in
+/// 8101-8999, else whatever the system hands out.
+fn free_port(ip: std::net::IpAddr, preferred: Option<u16>) -> Result<u16> {
+    let free = |p: u16| std::net::TcpListener::bind((ip, p)).is_ok();
+    if let Some(p) = preferred {
+        if free(p) {
+            return Ok(p);
+        }
+        bail!("port {p} on {ip} is already in use");
+    }
+    if free(8100) {
+        return Ok(8100);
+    }
+    let start = 8101 + (rand::random::<u16>() % 899);
+    for i in 0..899u16 {
+        let p = 8101 + (start - 8101 + i) % 899;
+        if free(p) {
+            return Ok(p);
+        }
+    }
+    Ok(std::net::TcpListener::bind((ip, 0))?.local_addr()?.port())
+}
+
+fn listen(
+    env_path: &Path,
+    address: Option<String>,
+    local: bool,
+    port: Option<u16>,
+    url: Option<String>,
+) -> Result<()> {
+    let current = std::fs::read_to_string(env_path)
+        .ok()
+        .map(|t| config::parse_env(&t))
+        .and_then(|m| m.get("RIBBON_LISTEN").cloned())
+        .unwrap_or_else(|| "127.0.0.1:8100".into());
+    let new = if local {
+        let ip = std::net::IpAddr::from([127, 0, 0, 1]);
+        format!("127.0.0.1:{}", free_port(ip, port)?)
+    } else if let Some(a) = address {
+        resolve_listen(&a)?
+    } else {
+        if url.is_none() {
+            println!("{current}");
+            return Ok(());
+        }
+        current.clone()
+    };
+    let mut values = vec![("RIBBON_LISTEN", new.clone())];
+    if let Some(u) = &url {
+        let parsed = url::Url::parse(u)
+            .context("--url must be a full URL like https://panel.example.com")?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            bail!("--url must start with http:// or https://");
+        }
+        values.push(("APP_URL", u.trim_end_matches('/').to_string()));
+    }
+    config::update_env_file(env_path, &values)?;
+    println!(
+        "The panel now listens on {new}{}.",
+        url.map(|u| format!(" and APP_URL is {u}"))
+            .unwrap_or_default()
+    );
+    println!("Restart it to apply: sudo systemctl restart ribbon");
+    Ok(())
+}
+
+fn update(env_path: &Path, u: Update) -> Result<()> {
+    // The env file may be unreadable for the user running a plain check; that's fine.
+    let env = std::fs::read_to_string(env_path)
+        .ok()
+        .map(|t| config::parse_env(&t))
+        .unwrap_or_default();
+    let pick = |k: &str| {
+        std::env::var(k)
+            .ok()
+            .or_else(|| env.get(k).cloned())
+            .filter(|v| !v.is_empty())
+    };
+    let mut target = u.target.clone();
+    let mut yes = u.yes;
+    let status_dir = u.from_request.clone();
+    if let Some(dir) = &u.from_request {
+        let req = dir.join("request");
+        let Ok(text) = std::fs::read_to_string(&req) else {
+            println!("No update request in {}", dir.display());
+            return Ok(());
+        };
+        let _ = std::fs::remove_file(&req);
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        target = v.get("version").and_then(|v| v.as_str()).map(String::from);
+        if let Some(t) = &target {
+            if ribbon_updater::parse_version(t).is_none() {
+                ribbon_updater::Status::write(
+                    dir,
+                    "failed",
+                    "The requested version isn't valid.",
+                    None,
+                );
+                bail!("invalid version in the update request: {t:?}");
+            }
+        }
+        yes = true;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(ribbon_updater::run_cli(ribbon_updater::CliOptions {
+        program: "ribbon",
+        check_only: u.check,
+        version: target,
+        yes,
+        force: u.force,
+        restart: !u.no_restart,
+        repo: pick("RIBBON_UPDATE_REPO"),
+        token: pick("RIBBON_UPDATE_TOKEN").or_else(|| std::env::var("GITHUB_TOKEN").ok()),
+        status_dir,
+    }))
 }
 
 fn new_app_key() -> String {

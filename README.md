@@ -39,19 +39,46 @@ Fresh panel (Debian, Ubuntu, Fedora, Rocky, Alma; MariaDB, nginx and a Let's
 Encrypt certificate are set up for you):
 
 ```sh
-curl -sSL https://github.com/rexsystems/rexactyl/releases/latest/download/install.sh \
+curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
   | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
 ```
 
 A node (installs Docker and Ribbon Wings, then pulls its config from the panel):
 
 ```sh
-curl -sSL https://github.com/rexsystems/rexactyl/releases/latest/download/install.sh \
+curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
   | sudo bash -s -- --node --panel-url https://panel.example.com --token ptla_... --node-id 1
 ```
 
-`install.sh --help` lists every option. `--from-source` builds from this
-repository instead of downloading release binaries.
+Behind Cloudflare Tunnel (or any proxy on the same machine): no nginx, no
+certificate, the panel only listens on `127.0.0.1` and a free port, and the
+installer prints the address to point the tunnel at:
+
+```sh
+curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
+  | sudo bash -s -- --panel --local-only --domain panel.example.com
+```
+
+`install.sh --help` lists every option. Downloads are checked against the
+release's `SHA256SUMS`. `--from-source` builds from this repository instead.
+
+## Releases and updates
+
+Every push to `main` is built, tested and published as a release (`v0.1.0`,
+`v0.1.1`, ...) with static Linux binaries for x86_64, aarch64, armv7, armv6,
+i686, riscv64 and ppc64le, macOS and Windows panel builds, `.deb`/`.rpm`
+packages, `install.sh`, `SHA256SUMS`, and Docker images at
+`ghcr.io/rexsystems/ribbon` and `ghcr.io/rexsystems/ribbon-wings`. See
+[.github/workflows/release.yml](.github/workflows/release.yml).
+
+Updating:
+
+- **Admin > Updates** shows the installed and newest version (checked every 6
+  hours), every node's version, and updates the panel in one click.
+- `sudo ribbon update` / `sudo ribbon-wings update` from a terminal
+  (`--check` only looks). The download is verified against `SHA256SUMS`,
+  started once to check its version, then swapped in; the old binary stays as
+  `ribbon.old`.
 
 ## Moving from Pterodactyl
 
@@ -94,15 +121,22 @@ ribbon key:generate           write a new APP_KEY
 ribbon setup                  write /etc/ribbon/.env (used by the installer)
 ribbon import-pterodactyl     take over a Pterodactyl install's settings
 ribbon check                  show the configuration and test the database
+ribbon update                 update to the newest release (--check to only look)
+ribbon listen                 show or change the listen address (--local: 127.0.0.1 + free port)
+ribbon env:set KEY VALUE      change one setting in the env file
 
-ribbon-wings                  run the node daemon
+ribbon-wings                  run the node daemon (--auto-tls --tls-hostname for Let's Encrypt)
 ribbon-wings configure        fetch this node's config from the panel
-ribbon-wings diagnostics      print node diagnostics
+ribbon-wings diagnostics      print node diagnostics, optionally upload them
+ribbon-wings update           update to the newest release
 ```
 
 Configuration uses the same `.env` keys as Pterodactyl (`APP_URL`, `APP_KEY`,
-`DB_*`, `MAIL_*`, `TRUSTED_PROXIES`, `APP_API_*_RATELIMIT`) plus
-`RIBBON_LISTEN` (default `127.0.0.1:8100`).
+`DB_*`, `MAIL_*`, `APP_TIMEZONE`, `TRUSTED_PROXIES`, `APP_API_*_RATELIMIT`)
+plus `RIBBON_LISTEN` (default `127.0.0.1:8100`) and the `RIBBON_UPDATE_*`
+settings. `TRUSTED_PROXIES` also accepts `cloudflare` and `private`.
+
+Full documentation: https://docs.rexsystems.me/ribbon/
 
 ## Layout
 
@@ -110,6 +144,7 @@ Configuration uses the same `.env` keys as Pterodactyl (`APP_URL`, `APP_KEY`,
 | --- | --- |
 | `crates/panel` | Ribbon Panel: axum + sqlx, embeds the web UI |
 | `crates/daemon` | Ribbon Wings: Docker (bollard), websocket console, SFTP (russh), backups, transfers |
+| `crates/updater` | Release checks and self-update shared by both binaries |
 | `web/` | Web UI: Preact + TypeScript, built into `web/dist` and embedded in the panel |
 | `installer/install.sh` | One-command installer and migration |
 | `tests/compat/` | Side-by-side checks against a real Pterodactyl (same requests, diffed JSON) |
@@ -130,8 +165,13 @@ Ribbon with a live Pterodactyl 1.15.3 on cloned databases: 226/226 Application
 API checks, 264/264 Client API checks, 94/94 node API checks, plus 59/59 client
 flows and a 76/76 full-stack run against real Docker containers.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as
+described in [SECURITY.md](SECURITY.md).
+
 ## License
 
 MIT. Ribbon is a separate implementation that is compatible with Pterodactyl;
 see [NOTICE](NOTICE) for the parts that come from Pterodactyl (default eggs and
-the database schema).
+the database schema, MIT, full text in [LICENSES/](LICENSES/)).

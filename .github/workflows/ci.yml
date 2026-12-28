@@ -1,8 +1,9 @@
 name: CI
 
+# Pushes to main run the same checks inside release.yml before publishing.
 on:
   push:
-    branches: [main]
+    branches-ignore: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:

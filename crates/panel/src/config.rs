@@ -14,12 +14,14 @@ pub struct Config {
     pub app_key: Vec<u8>,
     pub app_url: String,
     pub app_name: String,
-    #[allow(dead_code)]
     pub app_timezone: String,
     pub listen: String,
     pub db: DbConfig,
     pub mail: MailConfig,
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// RIBBON_REAL_IP_HEADER: a header (for example `CF-Connecting-IP`) that holds
+    /// the visitor's address, read only on requests from a trusted proxy.
+    pub real_ip_header: Option<String>,
     pub raw: HashMap<String, String>,
 }
 
@@ -131,9 +133,12 @@ pub fn update_env_file(path: &Path, values: &[(&str, String)]) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).ok();
     }
+    let existed = path.exists();
+    // Writing in place keeps the owner and mode of an existing file (the
+    // installer makes it root:ribbon 0640); a new file is private.
     std::fs::write(path, out)?;
     #[cfg(unix)]
-    {
+    if !existed {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).ok();
     }
@@ -200,18 +205,11 @@ impl Config {
                 .unwrap_or_else(|| d.to_string())
         };
         let app_key = decode_app_key(&get("APP_KEY", ""))?;
-        let trusted_proxies = get("TRUSTED_PROXIES", "")
-            .split(',')
-            .filter_map(|s| {
-                let s = s.trim();
-                if s.is_empty() || s == "*" {
-                    return None;
-                }
-                s.parse::<ipnet::IpNet>()
-                    .ok()
-                    .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
-            })
-            .collect();
+        let trusted_proxies = parse_trusted_proxies(&get("TRUSTED_PROXIES", ""));
+        let real_ip_header = raw
+            .get("RIBBON_REAL_IP_HEADER")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| !v.is_empty());
         Ok(Config {
             path: path.to_path_buf(),
             app_key,
@@ -240,21 +238,102 @@ impl Config {
                 from_name: get("MAIL_FROM_NAME", "Ribbon"),
             },
             trusted_proxies,
+            real_ip_header,
             raw,
         })
     }
 
+    /// `TRUSTED_PROXIES=*` (Laravel): trust whoever connects to the panel, but
+    /// not the addresses they list in X-Forwarded-For.
     pub fn trust_all_proxies(&self) -> bool {
         self.raw
             .get("TRUSTED_PROXIES")
-            .map(|v| v.trim() == "*")
+            .map(|v| v.trim() == "*" || v.trim() == "**")
             .unwrap_or(false)
     }
+}
+
+/// Cloudflare's published edge ranges, used for `TRUSTED_PROXIES=cloudflare`.
+pub const CLOUDFLARE_RANGES: &[&str] = &[
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+];
+
+/// Comma separated IPs and CIDRs; `cloudflare` adds Cloudflare's ranges and
+/// `private` adds loopback and the private networks (Docker, LAN).
+pub fn parse_trusted_proxies(value: &str) -> Vec<ipnet::IpNet> {
+    let mut out = Vec::new();
+    for s in value.split(',').map(str::trim) {
+        match s.to_ascii_lowercase().as_str() {
+            "" | "*" | "**" => {}
+            "cloudflare" => out.extend(
+                CLOUDFLARE_RANGES
+                    .iter()
+                    .filter_map(|r| r.parse::<ipnet::IpNet>().ok()),
+            ),
+            "private" => out.extend(
+                [
+                    "10.0.0.0/8",
+                    "172.16.0.0/12",
+                    "192.168.0.0/16",
+                    "127.0.0.0/8",
+                    "::1/128",
+                    "fc00::/7",
+                ]
+                .iter()
+                .filter_map(|r| r.parse::<ipnet::IpNet>().ok()),
+            ),
+            _ => {
+                if let Some(n) = s
+                    .parse::<ipnet::IpNet>()
+                    .ok()
+                    .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
+                {
+                    out.push(n);
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_proxy_keywords() {
+        let t = parse_trusted_proxies("10.1.2.3, cloudflare,private, junk");
+        let has = |ip: &str| {
+            t.iter()
+                .any(|n| n.contains(&ip.parse::<std::net::IpAddr>().unwrap()))
+        };
+        assert!(has("10.1.2.3"));
+        assert!(has("172.70.1.1"));
+        assert!(has("2606:4700::1"));
+        assert!(has("172.17.0.2"));
+        assert!(!has("8.8.8.8"));
+    }
 
     #[test]
     fn parses_laravel_env() {

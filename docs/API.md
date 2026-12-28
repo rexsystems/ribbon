@@ -54,6 +54,9 @@ can call them.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/application/overview` | `{ "version", "counts": { "users", "servers", "nodes", "locations", "nests", "eggs" } }` |
+| GET | `/api/application/update` | `{ "current", "commit", "arch", "repository", "check": { "current", "latest", "update_available", "release_url", "notes", "published_at", "checked_at", "error" }, "self_update": { "available", "reason" }, "commands": { "panel", "wings" }, "status": { "state", "message", "version", "updated_at" } }`. `check` is the last background check (every 6 hours) or null |
+| POST | `/api/application/update/check` | checks GitHub now, same body as above |
+| POST | `/api/application/update` | `{ "version": "v0.1.4" }` (optional, default newest). Queues a one-click update for `ribbon-update.service`; signed-in root admins only, not API keys. 409 when one-click updates aren't set up or an update is running |
 | GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
 | DELETE | `/api/application/api-keys/{identifier}` | |

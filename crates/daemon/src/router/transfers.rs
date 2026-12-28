@@ -264,10 +264,11 @@ async fn receive(
                     .map_err(ApiError::internal)?;
                 let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(16);
                 let fs = t.server.fs.clone();
+                let limit = t.server.app.config.get().system.transfers.download_limit;
                 let extractor = tokio::task::spawn_blocking(move || {
                     crate::filesystem::archive::extract_transfer(
                         &fs,
-                        transfer::ChannelReader::new(rx),
+                        transfer::ChannelReader::new(rx).with_limit_mib(limit),
                     )
                 });
                 let mut h = hasher.take().unwrap_or_default();

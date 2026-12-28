@@ -29,8 +29,9 @@ try:
 except ImportError:
     sys.exit("needs paramiko and websockets: python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install paramiko websockets")
 
-RIBBON = os.environ.get("RIBBON_BIN", "/home/user/target-remote/debug/ribbon")
-RIBBON_WINGS = os.environ.get("RIBBON_WINGS_BIN", "/home/user/target-daemon/release/ribbon-wings")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RIBBON = os.environ.get("RIBBON_BIN", os.path.join(ROOT, "target/debug/ribbon"))
+RIBBON_WINGS = os.environ.get("RIBBON_WINGS_BIN", os.path.join(ROOT, "target/release/ribbon-wings"))
 WORK = os.environ.get("E2E_DIR", "/tmp/rx-e2e")
 DB = os.environ.get("E2E_DB", "rx_e2e")
 DB_HOST = os.environ.get("E2E_DB_HOST", "127.0.0.1")

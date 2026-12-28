@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://docs.rexsystems.me/ribbon/
+    about: Install, configure, migrate and troubleshoot.
+  - name: Report a security problem
+    url: https://github.com/rexsystems/ribbon/security/advisories/new
+    about: Please report vulnerabilities privately.

@@ -1,18 +1,92 @@
 name: Release
 
+# Every push to main publishes a release; nothing else is needed.
+#
+# Versions: the major.minor comes from Cargo.toml's workspace version and the
+# patch number counts up from the last v<major>.<minor>.* tag, so pushes give
+# v0.1.0, v0.1.1, v0.1.2, ... To start 0.2.x, set the workspace version to 0.2.0.
+# Pushing a v* tag by hand releases exactly that version. A commit message with
+# [skip release] runs the checks but publishes nothing.
+#
+# Each release holds the files install.sh and the updaters download
+# (ribbon-linux-<arch>, ribbon-wings-linux-<arch>, install.sh, SHA256SUMS), the
+# macOS and Windows panel builds and .deb/.rpm packages. Docker images go to
+# ghcr.io/<owner>/ribbon and ghcr.io/<owner>/ribbon-wings.
+
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    name: Pick the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          else
+            base="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+            mm="${base%.*}"; patch="${base##*.}"
+            last="$(git tag -l "v$mm.*" | grep -E "^v$mm\.[0-9]+$" | sort -V | tail -1 || true)"
+            if [ -n "$last" ]; then
+              next=$(( ${last##*.} + 1 ))
+              [ "$next" -lt "$patch" ] && next="$patch"
+              tag="v$mm.$next"
+            else
+              tag="v$base"
+            fi
+          fi
+          publish=true
+          if [[ "${MESSAGE:-}" == *"[skip release]"* ]]; then publish=false; fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            echo "::error::tag $tag already exists"; exit 1
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "### Release $tag (publish: $publish)" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace -- -D warnings
+      - run: cargo test --workspace
+
   web:
-    name: Build web UI
+    name: Web UI
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,32 +104,28 @@ jobs:
           path: web/dist
           if-no-files-found: error
 
-  build:
-    name: Build ${{ matrix.arch }}
-    needs: web
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: [version, web]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
         include:
-          - arch: x86_64
-            target: x86_64-unknown-linux-musl
-          - arch: aarch64
-            target: aarch64-unknown-linux-musl
-          - arch: armv7
-            target: armv7-unknown-linux-musleabihf
-          - arch: armv6
-            target: arm-unknown-linux-musleabihf
-          - arch: i686
-            target: i686-unknown-linux-musl
-          - arch: riscv64
-            target: riscv64gc-unknown-linux-musl
-          - arch: ppc64le
-            target: powerpc64le-unknown-linux-musl
+          - { arch: x86_64,  target: x86_64-unknown-linux-musl }
+          - { arch: aarch64, target: aarch64-unknown-linux-musl }
+          - { arch: armv7,   target: armv7-unknown-linux-musleabihf }
+          - { arch: armv6,   target: arm-unknown-linux-musleabihf }
+          - { arch: i686,    target: i686-unknown-linux-musl }
+          - { arch: riscv64, target: riscv64gc-unknown-linux-musl }
+          - { arch: ppc64le, target: powerpc64le-unknown-linux-musl }
+    env:
+      RIBBON_VERSION: ${{ needs.version.outputs.version }}
+      RIBBON_COMMIT: ${{ github.sha }}
+      RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
-      # The panel embeds web/dist at compile time (rust-embed), so the UI
-      # has to be in place before cargo runs.
+      # The panel embeds web/dist at compile time, so the UI comes first.
       - uses: actions/download-artifact@v4
         with:
           name: web-dist
@@ -79,34 +149,203 @@ jobs:
           cp target/${{ matrix.target }}/release/ribbon dist/ribbon-linux-${{ matrix.arch }}
           cp target/${{ matrix.target }}/release/ribbon-wings dist/ribbon-wings-linux-${{ matrix.arch }}
           file dist/*
+      - name: Smoke test
+        if: matrix.arch == 'x86_64'
+        run: |
+          dist/ribbon-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
+          dist/ribbon-wings-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: bin-${{ matrix.arch }}
+          name: bin-linux-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
+  macos:
+    name: macOS ${{ matrix.arch }} (panel)
+    needs: [version, web]
+    runs-on: macos-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { arch: aarch64, target: aarch64-apple-darwin }
+          - { arch: x86_64,  target: x86_64-apple-darwin }
+    env:
+      RIBBON_VERSION: ${{ needs.version.outputs.version }}
+      RIBBON_COMMIT: ${{ github.sha }}
+      RIBBON_TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      # Ribbon Wings needs Linux (Docker, Linux file APIs); the panel runs anywhere.
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p ribbon
+      - run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/ribbon dist/ribbon-macos-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.arch }} (panel)
+    needs: [version, web]
+    runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { arch: x86_64,  target: x86_64-pc-windows-msvc }
+          - { arch: aarch64, target: aarch64-pc-windows-msvc }
+    env:
+      RIBBON_VERSION: ${{ needs.version.outputs.version }}
+      RIBBON_COMMIT: ${{ github.sha }}
+      RIBBON_TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p ribbon
+      - shell: bash
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/ribbon.exe dist/ribbon-windows-${{ matrix.arch }}.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  packages:
+    name: .deb and .rpm (${{ matrix.arch }})
+    needs: [version, linux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { arch: x86_64,  deb: amd64,  rpm: x86_64 }
+          - { arch: aarch64, deb: arm64,  rpm: aarch64 }
+          - { arch: armv7,   deb: armhf,  rpm: armv7hl }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-linux-${{ matrix.arch }}
+          path: bin
+      - name: Install nfpm
+        run: |
+          curl -fsSL -o nfpm.deb "https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_amd64.deb"
+          sudo dpkg -i nfpm.deb
+      - name: Build packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -e
+          mkdir -p dist out
+          cp bin/ribbon-linux-${{ matrix.arch }} dist/ribbon
+          cp bin/ribbon-wings-linux-${{ matrix.arch }} dist/ribbon-wings
+          chmod +x dist/*
+          for c in panel wings; do
+            NFPM_ARCH=${{ matrix.deb }} NFPM_VERSION="$VERSION" nfpm package -f packaging/nfpm-$c.yaml -p deb -t out/
+            NFPM_ARCH=${{ matrix.rpm }} NFPM_VERSION="$VERSION" nfpm package -f packaging/nfpm-$c.yaml -p rpm -t out/
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
   release:
-    name: Publish release
-    needs: build
+    name: Publish ${{ needs.version.outputs.tag }}
+    needs: [version, check, linux, macos, windows, packages]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: bin-*
+          pattern: "{bin,pkg}-*"
           path: dist
           merge-multiple: true
-      - name: Add installer and checksums
+      - name: Installer and checksums
         run: |
           cp installer/install.sh dist/install.sh
-          chmod +x dist/*
-          cd dist && sha256sum ribbon-linux-* ribbon-wings-linux-* install.sh > SHA256SUMS && cat SHA256SUMS
+          chmod +x dist/ribbon-* dist/install.sh
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
-          files: |
-            dist/ribbon-linux-*
-            dist/ribbon-wings-linux-*
-            dist/install.sh
-            dist/SHA256SUMS
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Ribbon ${{ needs.version.outputs.tag }}
+          files: dist/*
           generate_release_notes: true
+          make_latest: true
           fail_on_unmatched_files: true
+
+  docker:
+    name: Docker images
+    needs: [version, linux, release]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-linux-*
+          path: dist
+          merge-multiple: true
+      - id: names
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Panel image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/panel.Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: |
+            ghcr.io/${{ steps.names.outputs.owner }}/ribbon:${{ needs.version.outputs.version }}
+            ghcr.io/${{ steps.names.outputs.owner }}/ribbon:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+      - name: Wings image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/wings.Dockerfile
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: |
+            ghcr.io/${{ steps.names.outputs.owner }}/ribbon-wings:${{ needs.version.outputs.version }}
+            ghcr.io/${{ steps.names.outputs.owner }}/ribbon-wings:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}

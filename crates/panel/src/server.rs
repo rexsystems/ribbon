@@ -44,10 +44,11 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     let addr: SocketAddr = state.config.listen.parse()?;
     let app = router(state.clone());
     crate::api::client::start_background(state.clone());
+    crate::update::spawn_checker(state.clone());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(
         "Ribbon {} listening on http://{addr} (APP_URL {})",
-        env!("CARGO_PKG_VERSION"),
+        ribbon_updater::VERSION,
         state.config.app_url
     );
     // Laravel treats `/api/client/` and `/api/client` the same.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for Ribbon panel update requests
+
+[Path]
+PathExists=/var/lib/ribbon/update/request
+Unit=ribbon-update.service
+
+[Install]
+WantedBy=multi-user.target

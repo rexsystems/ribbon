@@ -313,9 +313,14 @@ fn tokio_stream_from(
 }
 
 /// Blocking reader fed from an async channel (used to extract incoming transfers).
+/// With a limit set (`system.transfers.download_limit`, MiB/s) it paces reads so
+/// the incoming archive is consumed no faster than that, like Wings' rate limiter.
 pub struct ChannelReader {
     rx: mpsc::Receiver<Bytes>,
     cur: Bytes,
+    limit: Option<u64>,
+    started: std::time::Instant,
+    total: u64,
 }
 
 impl ChannelReader {
@@ -323,6 +328,25 @@ impl ChannelReader {
         Self {
             rx,
             cur: Bytes::new(),
+            limit: None,
+            started: std::time::Instant::now(),
+            total: 0,
+        }
+    }
+
+    /// Limit in MiB per second; 0 or less means unlimited.
+    pub fn with_limit_mib(mut self, mib_per_sec: i64) -> Self {
+        self.limit = (mib_per_sec > 0).then(|| mib_per_sec as u64 * 1024 * 1024);
+        self
+    }
+
+    fn pace(&mut self, n: usize) {
+        let Some(limit) = self.limit else { return };
+        self.total += n as u64;
+        let due = std::time::Duration::from_secs_f64(self.total as f64 / limit as f64);
+        let elapsed = self.started.elapsed();
+        if due > elapsed {
+            std::thread::sleep(due - elapsed);
         }
     }
 }
@@ -335,9 +359,14 @@ impl Read for ChannelReader {
                 None => return Ok(0),
             }
         }
-        let n = buf.len().min(self.cur.len());
+        let mut n = buf.len().min(self.cur.len());
+        if let Some(limit) = self.limit {
+            // Hand out at most a tenth of a second's worth per read so pacing stays smooth.
+            n = n.min((limit / 10).max(1) as usize);
+        }
         buf[..n].copy_from_slice(&self.cur[..n]);
         self.cur = self.cur.slice(n..);
+        self.pace(n);
         Ok(n)
     }
 }
@@ -345,6 +374,20 @@ impl Read for ChannelReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_reader_respects_download_limit() {
+        let (tx, rx) = mpsc::channel::<Bytes>(4);
+        tx.try_send(Bytes::from(vec![0u8; 1536 * 1024])).unwrap();
+        drop(tx);
+        let mut r = ChannelReader::new(rx).with_limit_mib(1);
+        let start = std::time::Instant::now();
+        let mut out = Vec::new();
+        r.read_to_end(&mut out).unwrap();
+        assert_eq!(out.len(), 1536 * 1024);
+        // 1.5 MiB at 1 MiB/s takes about 1.5 s.
+        assert!(start.elapsed() >= std::time::Duration::from_millis(1300));
+    }
 
     #[test]
     fn progress_formatting_matches_wings() {

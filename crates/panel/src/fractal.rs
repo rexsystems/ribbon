@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 
 use crate::error::ApiError;
 
-/// ATOM timestamp in UTC (`2026-12-28T13:40:56+00:00`), or null.
+/// ATOM timestamp in the panel's timezone (`2026-12-28T13:40:56+00:00` with the
+/// default UTC), or null.
 pub fn ts(t: &Option<DateTime<Utc>>) -> Value {
     match t {
         Some(t) => Value::String(atom(t)),
@@ -18,7 +19,8 @@ pub fn ts(t: &Option<DateTime<Utc>>) -> Value {
 }
 
 pub fn atom(t: &DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, false)
+    t.with_timezone(&crate::tz::get())
+        .to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
 /// ISO-8601 with microseconds, like Laravel's default JSON date cast

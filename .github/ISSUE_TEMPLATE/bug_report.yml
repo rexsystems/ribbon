@@ -1,0 +1,46 @@
+name: Bug report
+description: Something in the panel, Ribbon Wings, the installer or the docs doesn't work.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `ribbon --version` and/or `ribbon-wings --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and architecture
+      placeholder: Ubuntu 24.04, x86_64
+  - type: dropdown
+    id: from
+    attributes:
+      label: Install type
+      options:
+        - Fresh install
+        - Migrated from Pterodactyl
+        - Ribbon Wings replacing Wings
+        - Docker
+        - .deb / .rpm package
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from `journalctl -u ribbon`, `journalctl -u ribbon-wings` or `ribbon-wings diagnostics`. Remove tokens and passwords first.
+      render: text

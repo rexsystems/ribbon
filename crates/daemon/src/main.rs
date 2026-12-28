@@ -1,5 +1,6 @@
 //! ribbon-wings — the Ribbon node daemon, a drop-in replacement for Pterodactyl Wings.
 
+mod acme;
 mod activity;
 mod backup;
 mod config;
@@ -34,7 +35,7 @@ use crate::server::manager::Manager;
 use crate::server::power::PowerAction;
 
 /// Version reported to the panel.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = ribbon_updater::VERSION;
 
 /// Daemon-wide services shared by every server.
 pub struct App {
@@ -47,7 +48,7 @@ pub struct App {
 #[derive(Parser)]
 #[command(
     name = "ribbon-wings",
-    version,
+    version = ribbon_updater::VERSION,
     about = "Ribbon node daemon (Pterodactyl Wings compatible)"
 )]
 struct Cli {
@@ -60,6 +61,12 @@ struct Cli {
     /// Ignore certificate verification errors when calling the panel.
     #[arg(long, global = true)]
     ignore_certificate_errors: bool,
+    /// Get a certificate from Let's Encrypt automatically (needs --tls-hostname and port 80).
+    #[arg(long)]
+    auto_tls: bool,
+    /// Public hostname of this node for --auto-tls.
+    #[arg(long, requires = "auto_tls")]
+    tls_hostname: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -87,10 +94,52 @@ enum Command {
         #[arg(long)]
         allow_insecure: bool,
     },
-    /// Print diagnostic information about this node.
-    Diagnostics,
+    /// Print diagnostic information about this node and optionally upload it
+    /// to a hastebin server to share it (like Wings' `diagnostics`).
+    Diagnostics {
+        /// Upload the report without asking.
+        #[arg(long)]
+        upload: bool,
+        /// Don't upload and don't ask.
+        #[arg(long, conflicts_with = "upload")]
+        no_upload: bool,
+        /// Hastebin server used for uploads.
+        #[arg(long, default_value = "https://ptero.co")]
+        hastebin_url: String,
+        /// Number of log lines to include.
+        #[arg(long, default_value_t = 200)]
+        log_lines: usize,
+        /// Keep the panel URL, API and SFTP addresses in the report (removed by default).
+        #[arg(long)]
+        include_endpoints: bool,
+    },
     /// Print the version and exit.
     Version,
+    /// Update ribbon-wings to the newest release (download, verify, swap, restart).
+    /// Servers keep running in Docker while the daemon restarts.
+    Update {
+        /// Only check, don't install.
+        #[arg(long)]
+        check: bool,
+        /// Install this release instead of the newest one (e.g. v0.1.4).
+        #[arg(long = "version", value_name = "TAG")]
+        target: Option<String>,
+        /// Don't ask for confirmation.
+        #[arg(short, long)]
+        yes: bool,
+        /// Reinstall the same version or allow a downgrade.
+        #[arg(long)]
+        force: bool,
+        /// Don't restart the ribbon-wings systemd service afterwards.
+        #[arg(long)]
+        no_restart: bool,
+        /// Repository to update from (default rexsystems/ribbon, or RIBBON_UPDATE_REPO).
+        #[arg(long, env = "RIBBON_UPDATE_REPO")]
+        repo: Option<String>,
+        /// GitHub token, only needed while the repository is private.
+        #[arg(long, env = "RIBBON_UPDATE_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+    },
 }
 
 fn main() {
@@ -108,6 +157,28 @@ fn main() {
                 println!("ribbon-wings v{VERSION}");
                 Ok(())
             }
+            Some(Command::Update {
+                check,
+                target,
+                yes,
+                force,
+                no_restart,
+                repo,
+                token,
+            }) => {
+                ribbon_updater::run_cli(ribbon_updater::CliOptions {
+                    program: "ribbon-wings",
+                    check_only: check,
+                    version: target,
+                    yes,
+                    force,
+                    restart: !no_restart,
+                    repo,
+                    token: token.or_else(|| std::env::var("GITHUB_TOKEN").ok()),
+                    status_dir: None,
+                })
+                .await
+            }
             Some(Command::Configure {
                 panel_url,
                 token,
@@ -119,8 +190,47 @@ fn main() {
                 let target = config_path.unwrap_or_else(|| cli.config.clone());
                 configure(panel_url, token, node, &target, overwrite, allow_insecure).await
             }
-            Some(Command::Diagnostics) => diagnostics(&cli.config).await,
-            None => run(cli.config, cli.debug, cli.ignore_certificate_errors).await,
+            Some(Command::Diagnostics {
+                upload,
+                no_upload,
+                hastebin_url,
+                log_lines,
+                include_endpoints,
+            }) => {
+                diagnostics(
+                    &cli.config,
+                    DiagnosticsOpts {
+                        upload: if upload {
+                            Some(true)
+                        } else if no_upload {
+                            Some(false)
+                        } else {
+                            None
+                        },
+                        hastebin_url,
+                        log_lines,
+                        include_endpoints,
+                    },
+                )
+                .await
+            }
+            None => {
+                let auto_tls = match (cli.auto_tls, cli.tls_hostname) {
+                    (true, Some(h)) if !h.trim().is_empty() => Some(h),
+                    (true, _) => {
+                        eprintln!("ribbon-wings: --auto-tls needs --tls-hostname");
+                        return 1;
+                    }
+                    _ => None,
+                };
+                run(
+                    cli.config,
+                    cli.debug,
+                    cli.ignore_certificate_errors,
+                    auto_tls,
+                )
+                .await
+            }
         };
         match res {
             Ok(()) => 0,
@@ -143,7 +253,12 @@ fn missing_config(path: &Path) -> anyhow::Error {
     anyhow::anyhow!("configuration file not found")
 }
 
-async fn run(config_path: PathBuf, debug_flag: bool, insecure: bool) -> anyhow::Result<()> {
+async fn run(
+    config_path: PathBuf,
+    debug_flag: bool,
+    insecure: bool,
+    auto_tls: Option<String>,
+) -> anyhow::Result<()> {
     // Tokens issued before this instant are rejected, so pin it as early as possible.
     let _ = *tokens::BOOT_TIME;
     let config_path = if config_path.is_absolute() {
@@ -173,6 +288,7 @@ async fn run(config_path: PathBuf, debug_flag: bool, insecure: bool) -> anyhow::
 
     configure_timezone(&shared);
     tracing::info!(timezone = %shared.get().system.timezone, "configured system timezone");
+    check_openat_mode(&shared.get().system.openat_mode)?;
     configure_directories(&shared).context("failed to configure system directories")?;
     ensure_system_user(&shared).context("failed to set up the system user")?;
     configure_passwd(&shared).context("failed to write container passwd files")?;
@@ -257,10 +373,26 @@ async fn run(config_path: PathBuf, debug_flag: bool, insecure: bool) -> anyhow::
     let api = shared.get().api.clone();
     let service = router::router(state).into_make_service_with_connect_info::<SocketAddr>();
     let addr = parse_listen(&api.host, api.port)?;
-    if api.ssl.enabled {
-        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&api.ssl.cert, &api.ssl.key)
+    let auto_tls = auto_tls.map(|h| acme::AutoTls::new(&h, &shared.get().system.root_directory));
+    if let Some(a) = &auto_tls {
+        a.spawn_challenge_server(api.port).await?;
+        if !a.is_fresh() {
+            a.obtain()
+                .await
+                .context("failed to get a certificate from Let's Encrypt")?;
+        }
+    }
+    if api.ssl.enabled || auto_tls.is_some() {
+        let (cert, key) = match &auto_tls {
+            Some(a) => (a.cert_path(), a.key_path()),
+            None => (PathBuf::from(&api.ssl.cert), PathBuf::from(&api.ssl.key)),
+        };
+        let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert, &key)
             .await
             .context("failed to load TLS certificate for the API")?;
+        if let Some(a) = auto_tls {
+            a.spawn_renewal(tls.clone());
+        }
         let handle = axum_server::Handle::new();
         {
             let handle = handle.clone();
@@ -295,6 +427,44 @@ async fn run(config_path: PathBuf, debug_flag: bool, insecure: bool) -> anyhow::
         s.env.detach();
     }
     Ok(())
+}
+
+/// `system.openat_mode`: `auto` (default) uses openat2 with RESOLVE_BENEATH when the
+/// kernel offers it and falls back to checked component-by-component opens when it
+/// doesn't (cap-std does this per call); `openat2` refuses to start without it;
+/// `openat` is accepted and relies on that same automatic fallback.
+fn check_openat_mode(mode: &str) -> anyhow::Result<()> {
+    match mode {
+        "" | "auto" => Ok(()),
+        "openat2" => {
+            let probe = rustix::fs::openat2(
+                rustix::fs::CWD,
+                "/",
+                rustix::fs::OFlags::RDONLY
+                    | rustix::fs::OFlags::DIRECTORY
+                    | rustix::fs::OFlags::CLOEXEC,
+                rustix::fs::Mode::empty(),
+                rustix::fs::ResolveFlags::BENEATH,
+            );
+            match probe {
+                Ok(_) => {
+                    tracing::info!("openat_mode is openat2: kernel support confirmed");
+                    Ok(())
+                }
+                Err(e) => anyhow::bail!(
+                    "system.openat_mode is set to openat2, but this kernel or sandbox doesn't allow openat2 ({e}); set it to auto or openat"
+                ),
+            }
+        }
+        "openat" => {
+            tracing::info!("openat_mode is openat: paths are resolved with openat2 when the kernel allows it and checked openat otherwise");
+            Ok(())
+        }
+        other => {
+            tracing::warn!(mode = other, "unknown system.openat_mode, using auto");
+            Ok(())
+        }
+    }
 }
 
 fn parse_listen(host: &str, port: u16) -> anyhow::Result<SocketAddr> {
@@ -667,6 +837,14 @@ async fn configure(
     merge_json(&mut merged, incoming.clone());
     let p: config::PanelConfiguration = serde_json::from_value(merged)?;
     cfg.apply_panel_configuration(p);
+    // Wings applies the panel's whole document, including the node's data directory.
+    if let Some(d) = incoming
+        .pointer("/system/data")
+        .and_then(|v| v.as_str())
+        .filter(|d| !d.is_empty())
+    {
+        cfg.system.data = d.to_string();
+    }
     if let Some(m) = incoming.get("allowed_mounts").and_then(|v| v.as_array()) {
         cfg.allowed_mounts = m
             .iter()
@@ -702,13 +880,30 @@ fn merge_json(dst: &mut serde_json::Value, src: serde_json::Value) {
     }
 }
 
-async fn diagnostics(config_path: &Path) -> anyhow::Result<()> {
-    println!("ribbon-wings v{VERSION}");
-    println!("  kernel:       {}", system_info::kernel_version());
-    println!("  architecture: {}", system_info::go_arch());
-    println!("  cpu threads:  {}", system_info::cpu_threads());
+struct DiagnosticsOpts {
+    upload: Option<bool>,
+    hastebin_url: String,
+    log_lines: usize,
+    include_endpoints: bool,
+}
+
+async fn diagnostics(config_path: &Path, opts: DiagnosticsOpts) -> anyhow::Result<()> {
+    use std::fmt::Write as _;
+    let mut r = String::new();
+    let redact = |v: &str| {
+        if opts.include_endpoints {
+            v.to_string()
+        } else {
+            "{redacted}".to_string()
+        }
+    };
+    let _ = writeln!(r, "ribbon-wings v{VERSION}");
+    let _ = writeln!(r, "  kernel:       {}", system_info::kernel_version());
+    let _ = writeln!(r, "  architecture: {}", system_info::go_arch());
+    let _ = writeln!(r, "  cpu threads:  {}", system_info::cpu_threads());
     let release = system_info::os_release();
-    println!(
+    let _ = writeln!(
+        r,
         "  os:           {}",
         release
             .get("PRETTY_NAME")
@@ -717,32 +912,107 @@ async fn diagnostics(config_path: &Path) -> anyhow::Result<()> {
     );
     match bollard::Docker::connect_with_defaults() {
         Ok(d) => match system_info::gather(&d).await {
-            Ok(v) => println!("  docker:       {}", v["docker"]),
-            Err(e) => println!("  docker:       unavailable ({e})"),
+            Ok(v) => {
+                let _ = writeln!(r, "  docker:       {}", v["docker"]);
+            }
+            Err(e) => {
+                let _ = writeln!(r, "  docker:       unavailable ({e})");
+            }
         },
-        Err(e) => println!("  docker:       unavailable ({e})"),
+        Err(e) => {
+            let _ = writeln!(r, "  docker:       unavailable ({e})");
+        }
     }
+    let mut log_dir = None;
     match Configuration::load(config_path) {
         Ok(c) => {
-            println!("  config:       {}", config_path.display());
-            println!("  panel:        {}", c.remote);
-            println!(
+            let _ = writeln!(r, "  config:       {}", config_path.display());
+            let _ = writeln!(r, "  panel:        {}", redact(&c.remote));
+            let _ = writeln!(
+                r,
                 "  api:          {}:{} (tls: {})",
-                c.api.host, c.api.port, c.api.ssl.enabled
+                redact(&c.api.host),
+                c.api.port,
+                c.api.ssl.enabled
             );
-            println!(
+            let _ = writeln!(
+                r,
                 "  sftp:         {}:{}",
-                c.system.sftp.bind_address, c.system.sftp.bind_port
+                redact(&c.system.sftp.bind_address),
+                c.system.sftp.bind_port
             );
-            println!("  data:         {}", c.system.data);
-            println!(
+            let _ = writeln!(r, "  data:         {}", c.system.data);
+            let _ = writeln!(
+                r,
                 "  network:      {} ({})",
                 c.docker.network.name, c.docker.network.interface
             );
+            log_dir = Some(c.system.log_directory.clone());
         }
-        Err(e) => println!("  config:       unreadable ({e:#})"),
+        Err(e) => {
+            let _ = writeln!(r, "  config:       unreadable ({e:#})");
+        }
+    }
+    if opts.log_lines > 0 {
+        let path = PathBuf::from(log_dir.unwrap_or_else(|| "/var/log/pterodactyl".into()))
+            .join("wings.log");
+        let _ = writeln!(r, "\nlast {} lines of {}:", opts.log_lines, path.display());
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().collect();
+                for l in &lines[lines.len().saturating_sub(opts.log_lines)..] {
+                    let _ = writeln!(r, "{l}");
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(r, "  (unreadable: {e})");
+            }
+        }
+    }
+    print!("{r}");
+
+    let upload = match opts.upload {
+        Some(u) => u,
+        None => {
+            use std::io::IsTerminal;
+            if !std::io::stdin().is_terminal() {
+                false
+            } else {
+                let a = prompt(&format!(
+                    "\nUpload this report to {} to share it? [y/N]: ",
+                    opts.hastebin_url
+                ))?;
+                matches!(a.to_ascii_lowercase().as_str(), "y" | "yes")
+            }
+        }
+    };
+    if upload {
+        let url = upload_report(&opts.hastebin_url, r).await?;
+        println!("\nUploaded: {url}");
     }
     Ok(())
+}
+
+/// Posts the report to a hastebin-compatible server and returns its link.
+async fn upload_report(base: &str, text: String) -> anyhow::Result<String> {
+    let base = base.trim_end_matches('/');
+    let res = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .post(format!("{base}/documents"))
+        .header("Content-Type", "text/plain")
+        .body(text)
+        .send()
+        .await
+        .context("failed to upload the report")?;
+    if !res.status().is_success() {
+        anyhow::bail!("upload failed: {}", res.status());
+    }
+    let v: serde_json::Value = res.json().await.context("unexpected upload response")?;
+    let key = v["key"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("upload response has no key"))?;
+    Ok(format!("{base}/{key}"))
 }
 
 #[cfg(test)]

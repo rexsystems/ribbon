@@ -119,7 +119,7 @@ async fn site_config(State(state): State<AppState>) -> ApiResult<Json<Value>> {
         .unwrap_or_else(|| "en".into());
     let (enabled, site_key) = recaptcha_settings(&state).await?;
     Ok(Json(
-        json!({ "name": name, "locale": locale, "version": env!("CARGO_PKG_VERSION"), "recaptcha": { "enabled": enabled, "site_key": site_key } }),
+        json!({ "name": name, "locale": locale, "version": ribbon_updater::VERSION, "recaptcha": { "enabled": enabled, "site_key": site_key } }),
     ))
 }
 
@@ -431,6 +431,13 @@ async fn forgot_password(
             "Too many attempts. Please try again in a minute.",
         ));
     }
+    // Pterodactyl's `recaptcha` middleware guards this route as well as sign-in.
+    verify_recaptcha(
+        &state,
+        body.get("g-recaptcha-response").and_then(|v| v.as_str()),
+        &ip.to_string(),
+    )
+    .await?;
     let mut v = crate::error::Validator::new();
     v.required(&body, "email");
     v.email(&body, "email");

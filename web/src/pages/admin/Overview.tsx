@@ -6,6 +6,7 @@ import { config } from '@/lib/store';
 import { ApiError } from '@/lib/http';
 import { mb } from '@/lib/format';
 import { Badge, Empty, ErrorBlock, Loading, Meter, PageHead, Panel } from '@/components/ui';
+import { UpdateBanner } from './Updates';
 
 export function useNodeHealth(list: Node[] | undefined) {
   const [health, setHealth] = useState<Record<number, NodeSystem | 'error' | 'unsupported' | undefined>>({});
@@ -55,6 +56,7 @@ export default function Overview() {
     <div>
       <PageHead title="Overview" sub={`${config.value.name}${ov.data?.version || config.value.version ? ` · version ${ov.data?.version || config.value.version}` : ''}`} />
       {ov.error && !notAvailable ? <ErrorBlock error={ov.error} retry={ov.reload} /> : null}
+      <UpdateBanner />
       <div class="stat-grid">
         {stats.map(([label, v, href]) => (
           <Link href={href} class="panel stat-card" key={label} style={{ color: 'inherit' }}>

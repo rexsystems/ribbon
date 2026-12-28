@@ -16,6 +16,7 @@ pub struct Inner {
     #[allow(dead_code)]
     pub started: std::time::Instant,
     pub limiter: crate::ratelimit::Limiter,
+    pub updates: crate::update::UpdateState,
 }
 
 impl std::ops::Deref for AppState {
@@ -29,7 +30,7 @@ impl AppState {
     pub fn new(config: Config, db: Db) -> anyhow::Result<Self> {
         let enc = Encrypter::new(&config.app_key);
         let http = reqwest::Client::builder()
-            .user_agent(concat!("Ribbon/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("Ribbon/{}", ribbon_updater::VERSION))
             .connect_timeout(std::time::Duration::from_secs(5))
             .timeout(std::time::Duration::from_secs(30))
             .pool_idle_timeout(std::time::Duration::from_secs(60))
@@ -41,6 +42,7 @@ impl AppState {
             http,
             started: std::time::Instant::now(),
             limiter: Default::default(),
+            updates: Default::default(),
         })))
     }
 

@@ -6,7 +6,7 @@ section: admin
 priority: optional
 maintainer: RexSystems
 description: "Ribbon Wings: node daemon for Ribbon, compatible with Pterodactyl Wings"
-homepage: https://github.com/rexsystems/rexactyl
+homepage: https://github.com/rexsystems/ribbon
 license: MIT
 contents:
   - src: ./dist/ribbon-wings

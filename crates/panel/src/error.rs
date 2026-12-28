@@ -122,10 +122,22 @@ impl IntoResponse for ApiError {
             ApiError::Internal(e) => {
                 let id = uuid::Uuid::new_v4();
                 tracing::error!(error = ?e, request_id = %id, "internal error");
-                (
+                // Pterodactyl's production body: the exception's class name, no
+                // details. The request id only goes to the log and a header.
+                let code = if e.chain().any(|c| c.is::<sqlx::Error>()) {
+                    "QueryException"
+                } else {
+                    "ErrorException"
+                };
+                let mut resp = (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({ "errors": [{ "code": "InternalServerError", "status": "500", "detail": "An unexpected error was encountered while processing this request, please try again.", "meta": { "request_id": id.to_string() } }] }),
+                    axum::Json(json!({ "errors": [{ "code": code, "status": "500", "detail": "An unexpected error was encountered while processing this request, please try again." }] })),
                 )
+                    .into_response();
+                if let Ok(v) = axum::http::HeaderValue::from_str(&id.to_string()) {
+                    resp.headers_mut().insert("x-request-id", v);
+                }
+                return resp;
             }
         };
         (status, axum::Json(body)).into_response()
