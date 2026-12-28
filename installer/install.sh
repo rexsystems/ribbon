@@ -1,0 +1,460 @@
+#!/usr/bin/env bash
+# Rexactyl installer: panel, node (rexwings), or both, on Debian, Ubuntu,
+# Fedora, Rocky/Alma/RHEL. Can also take over an existing Pterodactyl panel
+# or replace Wings on an existing node, keeping all data.
+#
+#   curl -sSL https://<your-host>/install.sh | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
+#   sudo bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
+#   sudo bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
+#   sudo bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml
+#
+# Run with --help for every option.
+set -euo pipefail
+
+VERSION="${REXACTYL_VERSION:-latest}"
+REPO="${REXACTYL_REPO:-rexsystems/rexactyl}"
+BIN_DIR="/usr/local/bin"
+ENV_FILE="/etc/rexactyl/.env"
+
+MODE_PANEL=0
+MODE_NODE=0
+MIGRATE_PANEL=0
+MIGRATE_NODE=0
+DOMAIN=""
+EMAIL=""
+SSL="auto"            # auto | yes | no
+WEBSERVER="nginx"     # nginx | none
+LISTEN="127.0.0.1:8100"
+ADMIN_USER="admin"
+ADMIN_EMAIL=""
+ADMIN_PASSWORD=""
+DB_NAME="panel"
+DB_USER="rexactyl"
+DB_PASSWORD=""
+PANEL_URL=""
+TOKEN=""
+NODE_ID=""
+FROM_SOURCE=0
+LOCAL_BIN=""          # directory that already holds rexactyl / rexwings binaries
+PTERO_DIR="/var/www/pterodactyl"
+ASSUME_YES=0
+SKIP_SYSTEMD=0
+
+log()  { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m ok\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;31m !!\033[0m %s\n' "$*" >&2; }
+die()  { warn "$*"; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Rexactyl installer
+
+What to install (pick one or more):
+  --panel                 Install the Rexactyl panel (MariaDB, nginx, TLS, systemd).
+  --node                  Install rexwings (Docker, systemd) on this machine.
+  --migrate-panel         Switch an existing Pterodactyl panel to Rexactyl. Uses the same
+                          database and APP_KEY, keeps all users, servers, keys and nodes.
+  --migrate-node          Replace Wings with rexwings, keeping /etc/pterodactyl/config.yml
+                          and every server's files.
+
+Panel options:
+  --domain NAME           Public domain of the panel (required for --panel).
+  --email ADDR            Email for Let's Encrypt and the first admin account.
+  --ssl auto|yes|no       Get a Let's Encrypt certificate (auto = yes when --email is set).
+  --webserver nginx|none  Reverse proxy to set up (default nginx).
+  --listen ADDR           Address the panel listens on (default 127.0.0.1:8100).
+  --admin-user NAME       First admin username (default admin).
+  --admin-email ADDR      First admin email (default: --email).
+  --admin-password PASS   First admin password (default: generated and printed).
+  --db-name / --db-user / --db-password   Database settings (password generated if empty).
+  --pterodactyl-dir DIR   Pterodactyl directory for --migrate-panel (default /var/www/pterodactyl).
+
+Node options:
+  --panel-url URL         Panel URL, to fetch this node's configuration automatically.
+  --token KEY             Application API key (ptla_...) with node read access.
+  --node-id ID            Node id on the panel.
+
+Other:
+  --version TAG           Release to install (default latest).
+  --from-source           Build from source with cargo instead of downloading binaries.
+  --binaries DIR          Use rexactyl / rexwings binaries already in DIR.
+  --no-systemd            Don't install systemd units (containers, custom init).
+  -y, --yes               Don't ask for confirmation.
+  -h, --help              Show this help.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --panel) MODE_PANEL=1 ;;
+    --node) MODE_NODE=1 ;;
+    --migrate-panel) MIGRATE_PANEL=1 ;;
+    --migrate-node) MIGRATE_NODE=1 ;;
+    --domain) DOMAIN="$2"; shift ;;
+    --email) EMAIL="$2"; shift ;;
+    --ssl) SSL="$2"; shift ;;
+    --webserver) WEBSERVER="$2"; shift ;;
+    --listen) LISTEN="$2"; shift ;;
+    --admin-user) ADMIN_USER="$2"; shift ;;
+    --admin-email) ADMIN_EMAIL="$2"; shift ;;
+    --admin-password) ADMIN_PASSWORD="$2"; shift ;;
+    --db-name) DB_NAME="$2"; shift ;;
+    --db-user) DB_USER="$2"; shift ;;
+    --db-password) DB_PASSWORD="$2"; shift ;;
+    --pterodactyl-dir) PTERO_DIR="$2"; shift ;;
+    --panel-url) PANEL_URL="$2"; shift ;;
+    --token) TOKEN="$2"; shift ;;
+    --node-id) NODE_ID="$2"; shift ;;
+    --version) VERSION="$2"; shift ;;
+    --from-source) FROM_SOURCE=1 ;;
+    --binaries) LOCAL_BIN="$2"; shift ;;
+    --no-systemd) SKIP_SYSTEMD=1 ;;
+    -y|--yes) ASSUME_YES=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "Unknown option: $1 (see --help)" ;;
+  esac
+  shift
+done
+
+[ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE" = "0000" ] && { usage; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "Run this as root (sudo)."
+[ "$MODE_PANEL" = 1 ] && [ -z "$DOMAIN" ] && die "--panel needs --domain"
+[ -z "$ADMIN_EMAIL" ] && ADMIN_EMAIL="${EMAIL:-admin@${DOMAIN:-localhost}}"
+if [ "$SSL" = "auto" ]; then
+  if [ -n "$EMAIL" ] && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
+fi
+command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || SKIP_SYSTEMD=1
+
+# ---------------------------------------------------------------- system info
+. /etc/os-release 2>/dev/null || die "Can't read /etc/os-release"
+case "${ID}:${ID_LIKE:-}" in
+  debian:*|ubuntu:*|*:*debian*) PM="apt" ;;
+  fedora:*|rocky:*|almalinux:*|rhel:*|centos:*|*:*rhel*|*:*fedora*) PM="dnf" ;;
+  *) die "Unsupported distribution: $PRETTY_NAME (Debian, Ubuntu, Fedora, Rocky, Alma and RHEL are supported)" ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) ARCH="x86_64" ;;
+  aarch64|arm64) ARCH="aarch64" ;;
+  *) die "Unsupported CPU architecture: $(uname -m)" ;;
+esac
+log "Detected $PRETTY_NAME ($ARCH)"
+
+pkg_install() {
+  if [ "$PM" = apt ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+  else
+    dnf install -y -q "$@" >/dev/null
+  fi
+}
+pkg_refresh_done=0
+pkg_refresh() {
+  [ "$pkg_refresh_done" = 1 ] && return
+  if [ "$PM" = apt ]; then apt-get update -qq >/dev/null; fi
+  pkg_refresh_done=1
+}
+
+rand() { local s; s=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c "${1:-32}" || true); printf '%s' "$s"; }
+
+svc_enable() { # name
+  if [ "$SKIP_SYSTEMD" = 1 ]; then warn "systemd not available: start $1 yourself"; return; fi
+  systemctl daemon-reload
+  systemctl enable --now "$1" >/dev/null 2>&1 || systemctl restart "$1"
+}
+
+# ---------------------------------------------------------------- binaries
+fetch_binary() { # name
+  local name="$1" dest="$BIN_DIR/$1"
+  if [ -n "$LOCAL_BIN" ]; then
+    install -m 0755 "$LOCAL_BIN/$name" "$dest"
+  elif [ "$FROM_SOURCE" = 1 ]; then
+    build_from_source
+    install -m 0755 "/opt/rexactyl-src/target/release/$name" "$dest"
+  else
+    local url
+    if [ "$VERSION" = latest ]; then
+      url="https://github.com/$REPO/releases/latest/download/$name-linux-$ARCH"
+    else
+      url="https://github.com/$REPO/releases/download/$VERSION/$name-linux-$ARCH"
+    fi
+    log "Downloading $name ($VERSION)"
+    curl -fsSL --retry 3 "$url" -o "$dest.tmp" || die "Download failed: $url (use --from-source if there is no release yet)"
+    chmod 0755 "$dest.tmp" && mv "$dest.tmp" "$dest"
+  fi
+  ok "$name installed: $("$dest" --version 2>/dev/null | head -1 || echo "$dest")"
+}
+
+built=0
+build_from_source() {
+  [ "$built" = 1 ] && return
+  log "Building from source (this takes a few minutes)"
+  pkg_refresh
+  pkg_install git curl gcc make pkg-config
+  if ! command -v npm >/dev/null 2>&1; then pkg_install nodejs npm; fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+    # shellcheck disable=SC1091
+    . "$HOME/.cargo/env"
+  fi
+  if [ -d /opt/rexactyl-src/.git ]; then
+    git -C /opt/rexactyl-src pull -q
+  else
+    git clone -q "https://github.com/$REPO.git" /opt/rexactyl-src
+  fi
+  (cd /opt/rexactyl-src/web && npm ci --silent && npm run build --silent)
+  (cd /opt/rexactyl-src && cargo build --release -q -p rexactyl -p rexwings)
+  built=1
+}
+
+# ---------------------------------------------------------------- panel
+install_mariadb() {
+  if command -v mariadb >/dev/null 2>&1 || command -v mysql >/dev/null 2>&1; then
+    ok "MySQL/MariaDB already installed"
+  else
+    log "Installing MariaDB"
+    pkg_refresh
+    pkg_install mariadb-server
+  fi
+  if [ "$SKIP_SYSTEMD" = 1 ]; then
+    if ! mariadb-admin ping >/dev/null 2>&1 && ! mysqladmin ping >/dev/null 2>&1; then
+      (mysqld_safe >/dev/null 2>&1 &) ; sleep 5
+    fi
+  else
+    systemctl enable --now mariadb >/dev/null 2>&1 || systemctl enable --now mysql >/dev/null 2>&1 || systemctl enable --now mysqld >/dev/null 2>&1 || true
+  fi
+  for _ in $(seq 1 30); do
+    mysql -uroot -e 'SELECT 1' >/dev/null 2>&1 && return
+    sleep 1
+  done
+  die "MariaDB isn't answering on the local socket"
+}
+
+create_database() {
+  [ -z "$DB_PASSWORD" ] && DB_PASSWORD="$(rand 32)"
+  log "Creating database '$DB_NAME' and user '$DB_USER'"
+  mysql -uroot <<SQL
+CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+ALTER USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
+GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'127.0.0.1' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+SQL
+}
+
+write_panel_unit() {
+  [ "$SKIP_SYSTEMD" = 1 ] && return
+  id rexactyl >/dev/null 2>&1 || useradd --system --home /var/lib/rexactyl --shell /usr/sbin/nologin rexactyl
+  mkdir -p /var/lib/rexactyl && chown rexactyl: /var/lib/rexactyl
+  chown root:rexactyl "$ENV_FILE" && chmod 0640 "$ENV_FILE"
+  cat >/etc/systemd/system/rexactyl.service <<EOF
+[Unit]
+Description=Rexactyl panel
+After=network-online.target mariadb.service mysql.service
+Wants=network-online.target
+
+[Service]
+User=rexactyl
+Group=rexactyl
+Environment=REXACTYL_ENV=$ENV_FILE
+ExecStart=$BIN_DIR/rexactyl serve
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/rexactyl
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+setup_nginx() {
+  [ "$WEBSERVER" = nginx ] || return 0
+  log "Setting up nginx for $DOMAIN"
+  pkg_refresh
+  command -v nginx >/dev/null 2>&1 || pkg_install nginx
+  local conf_dir="/etc/nginx/conf.d" conf
+  [ -d /etc/nginx/sites-available ] && conf_dir="/etc/nginx/sites-available"
+  conf="$conf_dir/rexactyl.conf"
+  local listen6="    listen [::]:80;"
+  [ -s /proc/net/if_inet6 ] || listen6="    # no IPv6 on this machine"
+  cat >"$conf" <<EOF
+# Rexactyl panel. Generated by the Rexactyl installer.
+server {
+    listen 80;
+$listen6
+    server_name $DOMAIN;
+    client_max_body_size 100m;
+
+    location / {
+        proxy_pass http://$LISTEN;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 300s;
+    }
+}
+EOF
+  if [ "$conf_dir" = "/etc/nginx/sites-available" ]; then
+    ln -sf "$conf" /etc/nginx/sites-enabled/rexactyl.conf
+    rm -f /etc/nginx/sites-enabled/default
+  fi
+  nginx -t >/dev/null 2>&1 || die "nginx rejected the configuration: $(nginx -t 2>&1 | tail -2)"
+  if [ "$SKIP_SYSTEMD" = 1 ]; then nginx -s reload 2>/dev/null || nginx; else systemctl enable --now nginx >/dev/null 2>&1; systemctl reload nginx; fi
+  if [ "$SSL" = yes ]; then
+    log "Requesting a Let's Encrypt certificate"
+    if [ "$PM" = apt ]; then pkg_install certbot python3-certbot-nginx; else pkg_install certbot python3-certbot-nginx || pkg_install certbot; fi
+    certbot --nginx --non-interactive --agree-tos --redirect -m "$EMAIL" -d "$DOMAIN" \
+      || warn "certbot failed (DNS not pointing here yet?). Run: certbot --nginx -d $DOMAIN"
+  fi
+}
+
+install_panel() {
+  local scheme="http"
+  [ "$SSL" = yes ] && scheme="https"
+  install_mariadb
+  create_database
+  fetch_binary rexactyl
+  mkdir -p /etc/rexactyl
+  "$BIN_DIR/rexactyl" setup --path "$ENV_FILE" --url "$scheme://$DOMAIN" --listen "$LISTEN" \
+    --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" --db-password "$DB_PASSWORD" >/dev/null
+  # Trust the local reverse proxy for the client IP.
+  grep -q '^TRUSTED_PROXIES=' "$ENV_FILE" || echo 'TRUSTED_PROXIES=127.0.0.1' >>"$ENV_FILE"
+  "$BIN_DIR/rexactyl" --env "$ENV_FILE" migrate
+  [ -z "$ADMIN_PASSWORD" ] && ADMIN_PASSWORD="$(rand 20)"
+  "$BIN_DIR/rexactyl" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
+    --password "$ADMIN_PASSWORD" --admin >/dev/null 2>&1 || warn "Admin user not created (it may already exist)"
+  write_panel_unit
+  svc_enable rexactyl
+  setup_nginx
+  ok "Panel ready at $scheme://$DOMAIN"
+  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
+}
+
+# ---------------------------------------------------------------- migration
+migrate_panel() {
+  [ -f "$PTERO_DIR/.env" ] || die "No Pterodactyl install at $PTERO_DIR (use --pterodactyl-dir)"
+  log "Taking over the Pterodactyl panel in $PTERO_DIR"
+  if [ "$ASSUME_YES" != 1 ] && [ -t 0 ]; then
+    read -r -p "Rexactyl will use the same database and stop Pterodactyl's queue worker and cron job. Continue? [y/N] " a
+    [[ "$a" =~ ^[Yy] ]] || die "Cancelled"
+  fi
+  fetch_binary rexactyl
+  mkdir -p /etc/rexactyl
+  "$BIN_DIR/rexactyl" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
+  # Check the schema and connection before touching anything else.
+  "$BIN_DIR/rexactyl" --env "$ENV_FILE" migrate --no-seed
+  # Rexactyl runs schedules itself: stop Pterodactyl's worker and cron so nothing runs twice.
+  if [ "$SKIP_SYSTEMD" = 0 ]; then
+    systemctl disable --now pteroq >/dev/null 2>&1 && ok "Stopped pteroq.service" || true
+  fi
+  if crontab -l 2>/dev/null | grep -q 'artisan schedule:run'; then
+    crontab -l | sed 's|^\([^#].*artisan schedule:run.*\)$|# disabled by rexactyl: \1|' | crontab -
+    ok "Commented out Pterodactyl's schedule:run cron job"
+  fi
+  write_panel_unit
+  svc_enable rexactyl
+  # Point the existing nginx site at Rexactyl, keeping a backup.
+  local site=""
+  for f in /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/conf.d/pterodactyl.conf; do [ -f "$f" ] && site="$f"; done
+  if [ -n "$site" ]; then
+    cp "$site" "$site.pterodactyl-backup"
+    python3 - "$site" "$LISTEN" <<'PY' || warn "Couldn't rewrite $site; point it at http://$LISTEN yourself"
+import re, sys
+path, listen = sys.argv[1], sys.argv[2]
+s = open(path).read()
+block = ("location / {\n        proxy_pass http://%s;\n        proxy_http_version 1.1;\n"
+         "        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n"
+         "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+         "        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 300s;\n    }") % listen
+# Drop PHP handling and replace the main location block.
+s = re.sub(r"location ~ \\\.php\$ \{.*?\n    \}", "", s, flags=re.S)
+s = re.sub(r"location / \{.*?\n    \}", block, s, count=1, flags=re.S)
+s = re.sub(r"\n\s*root /var/www/pterodactyl/public;", "", s)
+s = re.sub(r"\n\s*index index\.html index\.htm index\.php;", "", s)
+open(path, "w").write(s)
+PY
+    nginx -t >/dev/null 2>&1 && { [ "$SKIP_SYSTEMD" = 1 ] && nginx -s reload || systemctl reload nginx; ok "nginx now sends $site to Rexactyl (backup: $site.pterodactyl-backup)"; } \
+      || { cp "$site.pterodactyl-backup" "$site"; warn "nginx rejected the new config, restored the original. Point it at http://$LISTEN yourself."; }
+  else
+    warn "No Pterodactyl nginx site found. Point your web server at http://$LISTEN"
+  fi
+  ok "Done. Your users, servers, API keys and nodes keep working. Pterodactyl's files are untouched in $PTERO_DIR."
+}
+
+# ---------------------------------------------------------------- node
+install_docker() {
+  if command -v docker >/dev/null 2>&1; then ok "Docker already installed"; return; fi
+  log "Installing Docker"
+  pkg_refresh
+  if [ "$PM" = apt ]; then pkg_install docker.io || curl -fsSL https://get.docker.com | sh >/dev/null
+  else pkg_install moby-engine 2>/dev/null || curl -fsSL https://get.docker.com | sh >/dev/null; fi
+  [ "$SKIP_SYSTEMD" = 1 ] || systemctl enable --now docker >/dev/null 2>&1
+}
+
+write_node_unit() {
+  [ "$SKIP_SYSTEMD" = 1 ] && return
+  cat >/etc/systemd/system/rexwings.service <<EOF
+[Unit]
+Description=Rexwings node daemon (Rexactyl)
+After=docker.service network-online.target
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+User=root
+WorkingDirectory=/etc/pterodactyl
+LimitNOFILE=4096
+PIDFile=/var/run/wings/daemon.pid
+ExecStart=$BIN_DIR/rexwings
+Restart=on-failure
+StartLimitInterval=180
+StartLimitBurst=30
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+install_node() {
+  install_docker
+  fetch_binary rexwings
+  mkdir -p /etc/pterodactyl /var/run/wings
+  if [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
+    "$BIN_DIR/rexwings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override
+    ok "Fetched this node's configuration from $PANEL_URL"
+  elif [ ! -f /etc/pterodactyl/config.yml ]; then
+    warn "No /etc/pterodactyl/config.yml yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
+  fi
+  write_node_unit
+  [ -f /etc/pterodactyl/config.yml ] && svc_enable rexwings
+  ok "Node installed"
+}
+
+migrate_node() {
+  [ -f /etc/pterodactyl/config.yml ] || die "No /etc/pterodactyl/config.yml: this machine doesn't look like a Wings node"
+  log "Replacing Wings with rexwings (same config and server files)"
+  fetch_binary rexwings
+  if [ "$SKIP_SYSTEMD" = 0 ]; then
+    systemctl disable --now wings >/dev/null 2>&1 && ok "Stopped wings.service" || true
+  fi
+  [ -f "$BIN_DIR/wings" ] && mv "$BIN_DIR/wings" "$BIN_DIR/wings.backup" && ok "Kept the old binary as $BIN_DIR/wings.backup"
+  write_node_unit
+  svc_enable rexwings
+  ok "rexwings is running with your existing config. Servers keep running in Docker during the swap."
+}
+
+# ---------------------------------------------------------------- main
+command -v curl >/dev/null 2>&1 || { pkg_refresh; pkg_install curl; }
+[ "$MIGRATE_PANEL" = 1 ] && migrate_panel
+[ "$MODE_PANEL" = 1 ] && install_panel
+[ "$MIGRATE_NODE" = 1 ] && migrate_node
+[ "$MODE_NODE" = 1 ] && install_node
+exit 0
