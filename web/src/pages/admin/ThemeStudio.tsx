@@ -1,9 +1,10 @@
 import { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useLocation } from 'wouter-preact';
-import { Bell, Code2, Compass, Download, ImagePlus, LogIn, Palette, RotateCcw, Shapes, Sparkles, Tag, Terminal, Trash2, Upload, Wallpaper } from 'lucide-preact';
+import { Bell, Code2, Compass, Download, ImagePlus, LogIn, Palette, RotateCcw, Shapes, Sparkles, Square, Tag, Terminal, Trash2, Upload, Wallpaper } from 'lucide-preact';
 import { themeApi } from '@/api/admin';
 import { applyLook, DEFAULT_LOOK, hueColor, isDefault, Look, look, normalizeLook, publishLook, safeImage, savedLook } from '@/lib/look';
+import { ICON_PACKS, IconPack, loadIcons } from '@/lib/icons';
 import { config, forceMode, theme, toggleTheme } from '@/lib/store';
 import { useAction, useTitle } from '@/lib/hooks';
 import { cls } from '@/lib/format';
@@ -152,6 +153,46 @@ function Cards<T extends string>({ label, value, onValue, options, kind }: { lab
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+const PACK_NAMES: Record<IconPack, string> = { lucide: 'Lucide', hugeicons: 'Hugeicons', pixel: 'Pixel', duotone: 'Duotone', solid: 'Solid', thin: 'Thin' };
+const SAMPLES = ['server', 'folder', 'settings', 'users', 'database', 'rocket', 'shield', 'bell'];
+// Lucide's own drawings of the samples, since its icons become whatever set is active.
+const LUCIDE_SAMPLES: Record<string, string> = {
+  server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  settings: '<path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/>',
+  database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+  rocket: '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09zM12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+};
+
+function IconPacks({ value, onValue }: { value: IconPack; onValue: (v: IconPack) => void }) {
+  const [sets, setSets] = useState<Partial<Record<IconPack, Record<string, [string, string]>>>>({});
+  useEffect(() => {
+    ICON_PACKS.forEach((p) => loadIcons(p).then((icons) => icons && setSets((s) => ({ ...s, [p]: icons })), () => {}));
+  }, []);
+  return (
+    <div class="field">
+      <span class="label">Icon set</span>
+      <div class="pick-cards icon-packs" role="radiogroup" aria-label="Icon set">
+        {ICON_PACKS.map((p) => (
+          <button type="button" role="radio" aria-checked={p === value} key={p} onClick={() => onValue(p)}>
+            <span class={cls('icon-samples', (p === 'lucide' || p === 'hugeicons') && 'lines')} aria-hidden="true">
+              {SAMPLES.map((n) => {
+                const [box, svg] = p === 'lucide' ? ['0 0 24 24', LUCIDE_SAMPLES[n]] : sets[p]?.[n] ?? ['0 0 24 24', ''];
+                return <svg key={n} viewBox={box} stroke-width={p === 'lucide' ? 2 : 1.5} dangerouslySetInnerHTML={{ __html: svg }} />;
+              })}
+            </span>
+            {PACK_NAMES[p]}
+          </button>
+        ))}
+      </div>
+      <div class="help">Used everywhere in the panel. A set is only downloaded when it is picked.</div>
     </div>
   );
 }
@@ -340,7 +381,7 @@ const SECTIONS: Section[] = [
   {
     id: 'shape',
     label: 'Shape and text',
-    icon: Shapes,
+    icon: Square,
     body: (l, set) => (
       <>
         <Slider label="Corner radius" value={l.radius} min={0} max={20} unit="px" onValue={(radius) => set({ radius })} />
@@ -350,6 +391,17 @@ const SECTIONS: Section[] = [
         <Segments label="Spacing" value={l.density} onValue={(density) => set({ density })} options={[['compact', 'Compact'], ['normal', 'Normal'], ['roomy', 'Roomy']]} />
         <Select label="Font" value={l.font} onValue={(font) => set({ font: font as Look['font'] })} options={[{ value: 'system', label: 'System' }, { value: 'rounded', label: 'Rounded' }, { value: 'humanist', label: 'Humanist' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }]} help="Uses fonts already on each device, so nothing is downloaded." />
         <Slider label="Text size" value={l.fontSize} min={13} max={18} step={0.5} unit="px" onValue={(fontSize) => set({ fontSize })} />
+      </>
+    ),
+  },
+  {
+    id: 'icons',
+    label: 'Icons',
+    icon: Shapes,
+    body: (l, set) => (
+      <>
+        <IconPacks value={l.icons} onValue={(icons) => set({ icons, iconWidth: icons === 'hugeicons' ? 1.5 : 2 })} />
+        {l.icons === 'lucide' || l.icons === 'hugeicons' ? <Slider label="Line width" value={l.iconWidth} min={1} max={2.75} step={0.25} unit="px" onValue={(iconWidth) => set({ iconWidth })} /> : null}
       </>
     ),
   },

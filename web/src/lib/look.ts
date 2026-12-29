@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { ICON_PACKS, IconPack, useIconPack } from './icons';
 
 // The panel's look, made in Admin > Theme studio. It arrives with the public
 // config as one JSON document; `normalizeLook` checks every value (it ends up
@@ -58,6 +59,9 @@ export interface Look {
   button: Of<typeof BUTTONS>;
   font: Of<typeof FONTS>;
   fontSize: number;
+  icons: IconPack;
+  /** Line width of the icon sets drawn with lines. */
+  iconWidth: number;
   term: Of<typeof TERMS>;
   termSize: number;
   logo: string;
@@ -108,6 +112,8 @@ export const DEFAULT_LOOK: Look = {
   button: 'solid',
   font: 'system',
   fontSize: 15,
+  icons: 'lucide',
+  iconWidth: 2,
   term: 'theme',
   termSize: 13.5,
   logo: '',
@@ -159,6 +165,7 @@ const RANGES: Partial<Record<keyof Look, [number, number]>> = {
   panels: [40, 100],
   radius: [0, 20],
   fontSize: [13, 18],
+  iconWidth: [1, 2.75],
   termSize: [10, 20],
   logoSize: [18, 56],
 };
@@ -174,6 +181,7 @@ const CHOICES: Partial<Record<keyof Look, readonly string[]>> = {
   density: DENSITIES,
   button: BUTTONS,
   font: FONTS,
+  icons: ICON_PACKS,
   term: TERMS,
   login: LOGINS,
   noticeKind: NOTICES,
@@ -302,6 +310,9 @@ const block = (sel: string, vars: Record<string, string>) => {
   return body.length ? `${sel}{${body.join(';')}}\n` : '';
 };
 
+/** Hugeicons are thinner than Lucide by default, so their width is always written out. */
+const ownIconWidth = (l: Look) => l.icons === 'hugeicons' || l.iconWidth !== DEFAULT_LOOK.iconWidth;
+
 export function lookCss(look: Look): string {
   const root: Record<string, string> = {};
   const both: Record<Mode, Record<string, string>> = { dark: {}, light: {} };
@@ -322,6 +333,7 @@ export function lookCss(look: Look): string {
     const d = look.fontSize - DEFAULT_LOOK.fontSize;
     Object.assign(root, { 'fs-xs': `${12.5 + d}px`, 'fs-sm': `${14 + d}px`, fs: `${15 + d}px`, 'fs-md': `${16.5 + d}px`, 'fs-lg': `${20 + d}px`, 'fs-xl': `${26 + d}px` });
   }
+  if (ownIconWidth(look)) root['icon-width'] = String(look.iconWidth);
   if (look.termSize !== DEFAULT_LOOK.termSize) root['term-size'] = `${look.termSize}px`;
   if (look.panels < 100) root.glass = `${look.panels}%`;
   if (look.fill !== 'none') {
@@ -369,6 +381,8 @@ export function lookData(look: Look): Record<string, string> {
   put('bgwhere', (hasFill || look.pattern !== 'none') && (look.fillLoginOnly ? 'login' : 'all'));
   put('animate', look.animate && (look.fill === 'gradient' || look.fill === 'glow'), '1');
   put('glass', look.panels < 100, '1');
+  put('icons', look.icons !== 'lucide' && look.icons);
+  put('iconwidth', ownIconWidth(look), '1');
   put('density', look.density !== 'normal' && look.density);
   put('button', look.button !== 'solid' && look.button);
   put('login', look.login !== 'center' && look.login);
@@ -381,10 +395,10 @@ export const look = signal<Look>(DEFAULT_LOOK);
 /** The published one. */
 export const savedLook = signal<Look>(DEFAULT_LOOK);
 
-const ATTRS = ['nav', 'navglass', 'side', 'sideright', 'active', 'fill', 'pattern', 'bgwhere', 'animate', 'glass', 'density', 'button', 'login'];
+const ATTRS = ['nav', 'navglass', 'side', 'sideright', 'active', 'fill', 'pattern', 'bgwhere', 'animate', 'glass', 'density', 'button', 'login', 'icons', 'iconwidth'];
 const CACHE = 'rx-look';
 
-export function applyLook(l: Look) {
+export function applyLook(l: Look): Promise<void> {
   look.value = l;
   const css = lookCss(l);
   let el = document.getElementById(CACHE) as HTMLStyleElement | null;
@@ -402,6 +416,7 @@ export function applyLook(l: Look) {
     else delete root.dataset[a];
   }
   setIcon(l.icon);
+  return useIconPack(l.icons);
 }
 
 function setIcon(url: string) {
@@ -413,14 +428,15 @@ function setIcon(url: string) {
 }
 
 /** Use the look the panel published and remember it, so theme.js can paint the next load with it. */
-export function publishLook(raw: unknown) {
+export function publishLook(raw: unknown): Promise<void> {
   const l = normalizeLook(raw);
   savedLook.value = l;
-  applyLook(l);
+  const icons = applyLook(l);
   try {
     if (isDefault(l)) localStorage.removeItem(CACHE);
     else localStorage.setItem(CACHE, JSON.stringify({ css: lookCss(l), data: lookData(l), mode: l.mode }));
   } catch {
     /* private mode */
   }
+  return icons;
 }

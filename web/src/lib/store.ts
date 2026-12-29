@@ -71,8 +71,10 @@ export async function loadConfig() {
     const c = await http.get<Partial<SiteConfig>>('/api/ribbon/config');
     if (c && typeof c === 'object') {
       config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
-      publishLook(c.look);
+      // The icon set too, but not at any price: a slow download shows Lucide first.
+      const icons = publishLook(c.look);
       forceMode(savedLook.peek().mode);
+      await Promise.race([icons, new Promise((r) => setTimeout(r, 1200))]);
     }
   } catch {
     /* backend without the Ribbon config route (e.g. stock Pterodactyl): keep defaults */

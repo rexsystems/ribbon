@@ -75,6 +75,11 @@
 .thumb-term.is-dracula { background: #282a36; } .thumb-term.is-dracula::after { color: #f8f8f2; }
 .thumb-term.is-nord { background: #2e3440; } .thumb-term.is-nord::after { color: #e5e9f0; }
 
+.icon-packs { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+.icon-samples { display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px 8px; justify-items: center; min-height: 74px; padding: 13px 10px; border-radius: var(--r-sm); background: var(--bg); color: var(--text); }
+.icon-samples svg { width: 19px; height: 19px; fill: currentColor; }
+.icon-samples.lines svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+
 .segments { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: calc(var(--r) + 2px); background: var(--input-bg); }
 .segments button { flex: 1; min-height: 31px; padding: 4px 8px; border: 0; border-radius: var(--r); background: none; color: var(--text-2); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .segments button:hover { color: var(--text); }

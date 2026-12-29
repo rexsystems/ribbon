@@ -37,7 +37,7 @@ On top of that: a library of about 200 eggs (Minecraft, languages, Discord bots,
 databases, self-hosted apps, Steam and other games) that a new panel starts with
 and an existing one can pick from in Admin > Nests > Egg library; a full file
 editor; and a theme studio with presets, colors, five navigation styles,
-backgrounds, branding, the sign-in page, announcements and custom CSS.
+backgrounds, icon sets, branding, the sign-in page, announcements and custom CSS.
 
 ## Install
 
