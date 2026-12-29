@@ -3,27 +3,23 @@
 // No library: one strip of triangles, moved here and lit in a small shader.
 
 const VERT = `
-attribute vec3 pos; attribute vec3 nor; attribute vec3 tan; attribute vec2 uv;
+attribute vec3 pos; attribute vec3 nor; attribute vec3 tan; attribute float side;
 uniform float aspect;
-varying vec3 vN; varying vec3 vT; varying vec2 vUv; varying float vZ;
+varying vec3 vN; varying vec3 vT; varying float vSide; varying float vZ;
 void main() {
   float w = 6.0 - pos.z;
   gl_Position = vec4(pos.x * 6.0 / aspect, pos.y * 6.0, (-pos.z / 3.0) * w, w);
-  vN = nor; vT = tan; vUv = uv; vZ = pos.z;
+  vN = nor; vT = tan; vSide = side; vZ = pos.z;
 }`;
 
 const FRAG = `
 precision highp float;
-varying vec3 vN; varying vec3 vT; varying vec2 vUv; varying float vZ;
-uniform float len; uniform float width;
+varying vec3 vN; varying vec3 vT; varying float vSide; varying float vZ;
 void main() {
-  // Both ends are cut like the ribbon in the logo.
-  float across = abs(vUv.y * 2.0 - 1.0);
-  float notch = width * 0.62 * (1.0 - across);
-  if (len - vUv.x < notch) discard;
+  float across = abs(vSide);
   vec3 N = normalize(vN), T = normalize(vT), V = vec3(0.0, 0.0, 1.0);
-  bool front = dot(N, V) > 0.0;
-  if (!front) N = -N;
+  bool front = !gl_FrontFacing;
+  if (N.z < 0.0) N = -N;
   vec3 L = normalize(vec3(-0.45, 0.75, 0.62)), H = normalize(L + V);
   float d = 0.5 + 0.5 * dot(N, L);
   float th = dot(T, H);
@@ -33,13 +29,13 @@ void main() {
   vec3 shine = front ? vec3(1.0, 0.84, 0.64) : vec3(1.0);
   vec3 c = mix(dark, base, smoothstep(0.12, 0.86, d));
   c = mix(c, shine, satin * 0.55);
-  c *= mix(0.62, 1.0, smoothstep(-0.7, 0.35, vZ));
+  c *= mix(0.62, 1.0, smoothstep(-1.0, 0.3, vZ));
   c *= 1.0 - 0.16 * smoothstep(0.86, 0.885, across) * (1.0 - smoothstep(0.915, 0.94, across));
   gl_FragColor = vec4(c, 1.0);
 }`;
 
 const N = 420; // steps along the ribbon
-const ACROSS = 2;
+const SIDES = [-1, 0, 1]; // both edges and the middle, which ends earlier: the cut
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -48,21 +44,36 @@ const unit = (a) => {
   return [a[0] / l, a[1] / l, a[2] / l];
 };
 
+const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
 /** Evenly spaced points on a smooth curve through `pts`. */
 function lay(pts) {
-  const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
+  // Points can be close together in a bend and far apart after it: the slopes
+  // take the distances into account, or the curve would overshoot there.
+  const gap = pts.slice(1).map((p, i) => Math.sqrt(Math.hypot(...sub(p, pts[i]))) || 1e-3);
+  const slope = pts.map((p, i) => {
+    if (!i) return sub(pts[1], p).map((v) => v / gap[0]);
+    if (i === pts.length - 1) return sub(p, pts[i - 1]).map((v) => v / gap[i - 1]);
+    const [g, h] = [gap[i - 1], gap[i]];
+    return [0, 1, 2].map((c) => (((p[c] - pts[i - 1][c]) / g) * h + ((pts[i + 1][c] - p[c]) / h) * g) / (g + h));
+  });
   const raw = [];
   for (let i = 0; i < pts.length - 1; i++)
     for (let k = 0; k < 60; k++) {
       const t = k / 60;
+      const [t2, t3] = [t * t, t * t * t];
       raw.push(
-        [0, 1, 2].map((c) => {
-          const [a, b, d, e] = [at(i - 1)[c], at(i)[c], at(i + 1)[c], at(i + 2)[c]];
-          return 0.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t * t * t);
-        })
+        [0, 1, 2].map(
+          (c) =>
+            (2 * t3 - 3 * t2 + 1) * pts[i][c] +
+            (t3 - 2 * t2 + t) * gap[i] * slope[i][c] +
+            (3 * t2 - 2 * t3) * pts[i + 1][c] +
+            (t3 - t2) * gap[i] * slope[i + 1][c]
+        )
       );
     }
-  raw.push(at(pts.length - 1));
+  raw.push(pts[pts.length - 1]);
   const run = [0];
   for (let i = 1; i < raw.length; i++) run.push(run[i - 1] + Math.hypot(...sub(raw[i], raw[i - 1])));
   const len = run[run.length - 1];
@@ -77,7 +88,9 @@ function lay(pts) {
 }
 
 /**
- * opts.path(aspect): points in units of half the canvas height, x in half widths
+ * opts.path(aspect): points in units of half the canvas height, 0,0 in the middle.
+ *   Bends need a radius of more than half the width, or the cloth folds over
+ *   itself, and strands that cross need depth between them.
  * opts.width, opts.turn(s): how the cloth is turned along its length
  */
 function ribbon(canvas, opts) {
@@ -97,18 +110,25 @@ function ribbon(canvas, opts) {
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
   const u = (n) => gl.getUniformLocation(prog, n);
-  const uni = { aspect: u('aspect'), len: u('len'), width: u('width') };
+  const uni = { aspect: u('aspect') };
 
-  const data = new Float32Array((N + 1) * ACROSS * 11);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const data = new Float32Array((N + 1) * 3 * 10);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
-  [['pos', 3], ['nor', 3], ['tan', 3], ['uv', 2]].reduce((off, [name, size]) => {
+  [['pos', 3], ['nor', 3], ['tan', 3], ['side', 1]].reduce((off, [name, size]) => {
     const l = gl.getAttribLocation(prog, name);
     gl.enableVertexAttribArray(l);
-    gl.vertexAttribPointer(l, size, gl.FLOAT, false, 44, off);
+    gl.vertexAttribPointer(l, size, gl.FLOAT, false, 40, off);
     return off + size * 4;
   }, 0);
+  const faces = [];
+  for (let i = 0; i < N; i++)
+    for (const c of [0, 1]) {
+      const a = i * 3 + c;
+      faces.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+    }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(faces), gl.STATIC_DRAW);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0, 0, 0, 0);
 
@@ -122,7 +142,7 @@ function ribbon(canvas, opts) {
     canvas.height = Math.max(1, Math.round(r.height * dpr));
     aspect = canvas.width / canvas.height;
     W = opts.width * (aspect < 0.8 ? 0.72 : 1);
-    base = lay(opts.path(aspect).map(([x, y, z]) => [x * aspect, y, z]));
+    base = lay(opts.path(aspect));
     gl.viewport(0, 0, canvas.width, canvas.height);
   };
 
@@ -132,8 +152,10 @@ function ribbon(canvas, opts) {
   let born = -1; // when it was thrown, in seconds
   let last = 0;
   const FLY = opts.fly || 2.5;
-  const ease = (x) => 1 - Math.pow(1 - x, 2.6);
-  const passed = (s) => FLY * (1 - Math.pow(1 - s, 1 / 2.6)); // when the roll went by here
+  // It slows down but still moves when it runs out: coming to a full stop would
+  // make the time below change without limit at the very end, and the tip jerk.
+  const ease = (x) => x * (1.4 - 0.4 * x);
+  const passed = (s) => (FLY * (1.4 - Math.sqrt(1.96 - 1.6 * s))) / 0.8; // when the roll went by here
 
   function shape(now) {
     const { out, len } = base;
@@ -141,7 +163,7 @@ function ribbon(canvas, opts) {
     const head = t >= FLY ? 1 : ease(Math.max(0, t / FLY));
     const drift = calm.matches ? 0 : now;
     const lift = opts.scroll ? opts.scroll() : 0;
-    const dt = Math.min(0.04, now - last || 0.016);
+    const dt = Math.min(0.033, Math.max(0, now - last));
     last = now;
     const P = [];
     const turnAt = [];
@@ -151,77 +173,84 @@ function ribbon(canvas, opts) {
       const age = Math.max(0, t - passed(s));
       const fresh = Math.exp(-1.5 * age);
       const loose = 0.35 + 0.65 * s;
-      let y = 0.03 * loose * Math.sin(s * 11 - drift * 0.9) + 0.11 * fresh * Math.sin(age * 9 - s * 16);
-      let z = 0.09 * loose * Math.sin(s * 8 - drift * 0.7 + 1) + 0.16 * fresh * Math.sin(age * 7 - s * 13);
+      let y = 0.03 * loose * Math.sin(s * 11 - drift * 0.9) + 0.07 * fresh * Math.sin(age * 6.5 - s * 9);
+      const z = 0.07 * loose * Math.sin(s * 8 - drift * 0.7 + 1) + 0.08 * fresh * Math.sin(age * 5 - s * 8);
       let x = 0.016 * loose * Math.sin(s * 7 + drift * 0.6);
       const p = out[i];
       // A hand moving through it drags the cloth along; springs bring it back.
       const dx = p[0] + push[i * 2] - hand.x;
       const dy = p[1] + push[i * 2 + 1] - hand.y;
-      const near = Math.exp(-(dx * dx + dy * dy) / 0.07) * loose;
+      const near = Math.exp(-(dx * dx + dy * dy) / 0.12) * loose;
       for (const [k, v, d] of [[0, hand.vx, dx], [1, hand.vy, dy]]) {
         const j = i * 2 + k;
-        speed[j] += (near * (v * 5 + d * 3.2) - push[j] * 26 - speed[j] * 4.2) * dt;
+        speed[j] += (near * (v * 4 + d * 2.4) - push[j] * 26 - speed[j] * 5) * dt;
         push[j] += speed[j] * dt;
       }
       x += push[i * 2];
       y += push[i * 2 + 1];
       P.push([p[0] + x, p[1] + y, p[2] + z]);
-      turnAt.push(opts.turn(s) + 0.22 * loose * Math.sin(s * 6 - drift * 0.55) + 0.5 * fresh * Math.sin(age * 6 - s * 9) + lift * (0.4 + s));
+      turnAt.push(opts.turn(s) + 0.2 * loose * Math.sin(s * 6 - drift * 0.55) + 0.3 * fresh * Math.sin(age * 5 - s * 7) + lift * (0.4 + s));
     }
-    hand.vx *= 0.86;
-    hand.vy *= 0.86;
+    const slow = Math.exp(-9 * dt);
+    hand.vx *= slow;
+    hand.vy *= slow;
 
-    const frame = (i) => {
-      const T = unit(sub(P[Math.min(N, i + 1)], P[Math.max(0, i - 1)]));
-      const A = unit(cross(T, [0.05, 0.1, 1]));
-      const B = cross(T, A);
-      // Next to the roll the cloth lies the way the roll does.
-      const free = Math.min(1, Math.max(0, (head - i / N) / 0.16));
-      const soft = head >= 1 ? 1 : free * free * (3 - 2 * free);
-      const a = 0.95 + (turnAt[i] - 0.95) * soft;
-      const w = [0, 1, 2].map((c) => A[c] * Math.sin(a) + B[c] * Math.cos(a));
-      return { T, w, n: cross(w, T) };
-    };
-    const hi = Math.min(N, Math.floor(head * N));
-    const h = frame(hi);
-    const rest = len * (1 - hi / N);
+    // Carried along the curve without any twist of its own, so it can't flip
+    // where the curve points at the viewer.
+    const T = P.map((_, i) => unit(sub(P[Math.min(N, i + 1)], P[Math.max(0, i - 1)])));
+    const A = [unit(cross(T[0], [0, 0, 1]))];
+    for (let i = 1; i <= N; i++) A.push(unit(add(A[i - 1], T[i], -dot(A[i - 1], T[i]))));
+    const W3 = P.map((_, i) => {
+      const B = cross(T[i], A[i]);
+      return [0, 1, 2].map((c) => A[i][c] * Math.sin(turnAt[i]) + B[c] * Math.cos(turnAt[i]));
+    });
+
+    const at = head * N;
+    const k = Math.min(N - 1, Math.floor(at));
+    const f = at - k;
+    const hT = unit(mix(T[k], T[k + 1], f));
+    const hW = unit(mix(W3[k], W3[k + 1], f));
+    const hN = cross(hW, hT);
+    const hP = mix(P[k], P[k + 1], f);
     const thick = 0.0085;
     const inner = 0.035;
-    const R = Math.sqrt(inner * inner + rest * thick);
-    const mid = add(P[hi], h.n, R);
-    let o = 0;
+    const R = Math.sqrt(inner * inner + len * (1 - head) * thick);
+    const mid = add(hP, hN, R);
+    const rows = [];
     for (let i = 0; i <= N; i++) {
-      let p = P[i];
-      let f;
-      if (i <= hi) f = frame(i);
+      if (i <= at) rows.push([P[i], W3[i], T[i]]);
       else {
         // Still on the roll: a spiral that touches the path where it ends.
-        const q = (len * (i - hi)) / N;
-        const r = Math.sqrt(Math.max(inner * inner, R * R - q * thick));
+        const r = Math.sqrt(Math.max(inner * inner, R * R - len * (i / N - head) * thick));
         const a = (2 / thick) * (R - r);
         const [c, s] = [Math.cos(a), Math.sin(a)];
-        p = [0, 1, 2].map((k) => mid[k] - r * (h.n[k] * c - h.T[k] * s));
-        const T = [0, 1, 2].map((k) => h.n[k] * s + h.T[k] * c);
-        f = { T, w: h.w, n: cross(h.w, T) };
-      }
-      for (const v of [0, 1]) {
-        const e = add(p, f.w, (v - 0.5) * W);
-        data.set([...e, ...f.n, ...f.T, (len * i) / N, v], o);
-        o += 11;
+        rows.push([[0, 1, 2].map((q) => mid[q] - r * (hN[q] * c - hT[q] * s)), hW, [0, 1, 2].map((q) => hN[q] * s + hT[q] * c)]);
       }
     }
-    return len;
+    // The middle stops short of the edges: a cut end, like the logo's.
+    const cut = N - Math.round((W * 0.62 * N) / len);
+    let o = 0;
+    for (let i = 0; i <= N; i++)
+      for (const side of SIDES) {
+        const [p, w, tan] = rows[side ? i : Math.min(i, cut)];
+        data.set(add(p, w, (side * W) / 2), o);
+        data.set(cross(w, tan), o + 3);
+        data.set(tan, o + 6);
+        data[o + 9] = side;
+        o += 10;
+      }
   }
 
+  let stale = false;
   function draw(ms) {
-    const len = shape(ms / 1000);
+    // Resizing empties the canvas, so it happens right before drawing.
+    if (stale) size();
+    stale = false;
+    shape(ms / 1000);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform1f(uni.aspect, aspect);
-    gl.uniform1f(uni.len, len);
-    gl.uniform1f(uni.width, W);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, (N + 1) * ACROSS);
+    gl.drawElements(gl.TRIANGLES, N * 12, gl.UNSIGNED_SHORT, 0);
   }
 
   let raf = 0;
@@ -243,7 +272,7 @@ function ribbon(canvas, opts) {
 
   size();
   new ResizeObserver(() => {
-    size();
+    stale = true;
     wake();
   }).observe(canvas);
   new IntersectionObserver(([e]) => {
