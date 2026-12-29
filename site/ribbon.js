@@ -80,7 +80,7 @@ function lay(pts) {
  * opts.path(aspect): points in units of half the canvas height, x in half widths
  * opts.width, opts.turn(s): how the cloth is turned along its length
  */
-export function ribbon(canvas, opts) {
+function ribbon(canvas, opts) {
   const gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true });
   if (!gl) return null;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
