@@ -77,6 +77,9 @@ class RemoteProxy(http.server.BaseHTTPRequestHandler):
             status, rb, headers = e.code, e.read(), e.headers
         self.send_response(status)
         self.send_header("Content-Type", headers.get("Content-Type", "application/json"))
+        if headers.get("Content-Encoding"):
+            # Ribbon compresses responses; pass the encoding on so the daemon can decode them.
+            self.send_header("Content-Encoding", headers["Content-Encoding"])
         self.send_header("Content-Length", str(len(rb)))
         self.end_headers()
         self.wfile.write(rb)

@@ -101,7 +101,7 @@ async fn csrf_cookie(State(state): State<AppState>, headers: HeaderMap) -> Respo
 }
 
 /// The installer, served by the panel so nodes can run
-/// `curl -sSL https://panel/install.sh | sudo bash -s -- --node ...`.
+/// `curl -sSL https://panel/install.sh | bash -s -- --node ...`.
 async fn install_script() -> Response {
     Response::builder()
         .header(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")

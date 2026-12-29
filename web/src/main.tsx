@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import './lib/style-px';
 import './styles/base.css';
 import './styles/ui.css';
 import './styles/layout.css';

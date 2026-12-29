@@ -86,7 +86,7 @@ pub fn spawn_checker(state: AppState) {
                 (None, true) => tracing::info!(
                     current = %c.current,
                     latest = ?c.latest,
-                    "a new Ribbon release is available: run `sudo ribbon update` or use Admin > Updates"
+                    "a new Ribbon release is available: run `ribbon update` as root or use Admin > Updates"
                 ),
                 _ => {}
             }

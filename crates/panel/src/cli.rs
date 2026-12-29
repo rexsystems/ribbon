@@ -319,7 +319,7 @@ fn listen(
         url.map(|u| format!(" and APP_URL is {u}"))
             .unwrap_or_default()
     );
-    println!("Restart it to apply: sudo systemctl restart ribbon");
+    println!("Restart it to apply: systemctl restart ribbon (as root)");
     Ok(())
 }
 
@@ -463,6 +463,28 @@ fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
         "MAIL_FROM_ADDRESS",
         "MAIL_FROM_NAME",
         "TRUSTED_PROXIES",
+        // Client API ids (servers' databases, backups...) are hashids: a
+        // different salt would change every id API clients have stored.
+        "HASHIDS_SALT",
+        "HASHIDS_LENGTH",
+        "HASHIDS_ALPHABET",
+        "APP_API_CLIENT_RATELIMIT",
+        "APP_API_APPLICATION_RATELIMIT",
+        "APP_BACKUP_DRIVER",
+        "BACKUP_THROTTLE_LIMIT",
+        "BACKUP_THROTTLE_PERIOD",
+        "BACKUP_MAX_PART_SIZE",
+        "BACKUP_PRESIGNED_URL_LIFESPAN",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_DEFAULT_REGION",
+        "AWS_BACKUPS_BUCKET",
+        "AWS_ENDPOINT",
+        "AWS_USE_PATH_STYLE_ENDPOINT",
+        "AWS_BACKUPS_STORAGE_CLASS",
+        "RECAPTCHA_ENABLED",
+        "RECAPTCHA_WEBSITE_KEY",
+        "RECAPTCHA_SECRET_KEY",
     ];
     let mut values: Vec<(&str, String)> = keys
         .iter()
@@ -519,4 +541,36 @@ async fn user_make(db: &crate::db::Db, u: UserMake) -> Result<()> {
         if u.admin { " as a root admin" } else { "" }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_copies_hashids_and_backup_settings() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join(".env"),
+            "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAPP_URL=https://p.example.com\nHASHIDS_SALT=pepper\nHASHIDS_LENGTH=10\nAPP_BACKUP_DRIVER=s3\nAWS_BACKUPS_BUCKET=b\nUNRELATED=x\n",
+        )
+        .unwrap();
+        let to = d.path().join("ribbon.env");
+        import_pterodactyl(d.path(), &to, "127.0.0.1:8100").unwrap();
+        let env = config::parse_env(&std::fs::read_to_string(&to).unwrap());
+        assert_eq!(env["HASHIDS_SALT"], "pepper");
+        assert_eq!(env["HASHIDS_LENGTH"], "10");
+        assert_eq!(env["APP_BACKUP_DRIVER"], "s3");
+        assert_eq!(env["AWS_BACKUPS_BUCKET"], "b");
+        assert_eq!(env["RIBBON_LISTEN"], "127.0.0.1:8100");
+        assert!(!env.contains_key("UNRELATED"));
+    }
+
+    #[test]
+    fn listen_specs() {
+        assert_eq!(resolve_listen("0.0.0.0:9000").unwrap(), "0.0.0.0:9000");
+        let a = resolve_listen("auto").unwrap();
+        assert!(a.starts_with("127.0.0.1:"));
+        assert!(resolve_listen("nonsense").is_err());
+    }
 }

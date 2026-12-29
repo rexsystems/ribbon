@@ -171,7 +171,7 @@ export default function Updates() {
             </details>
           ) : null}
           <p class="faint small">
-            Updates download the release for this machine ({d.arch}), check it against the release's SHA256SUMS and keep the old binary as <span class="mono">ribbon.old</span>. From a terminal: <span class="mono">sudo ribbon update</span> (or <span class="mono">ribbon update --check</span> to only look).
+            Updates download the release for this machine ({d.arch}), check it against the release's SHA256SUMS and keep the old binary as <span class="mono">ribbon.old</span>. From a terminal, as root: <span class="mono">ribbon update</span> (or <span class="mono">ribbon update --check</span> to only look).
           </p>
         </div>
       </Panel>

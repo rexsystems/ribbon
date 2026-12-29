@@ -456,7 +456,7 @@ async fn run_cli_inner(o: &CliOptions, status: &dyn Fn(&str, &str, Option<&str>)
     if o.check_only {
         if target > current {
             println!(
-                "An update is available. Run `sudo {} update` to install it.",
+                "An update is available. Run `{} update` as root to install it.",
                 o.program
             );
         } else {

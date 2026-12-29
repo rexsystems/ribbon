@@ -43,7 +43,7 @@ async fn update_body(st: &AppState, check: Option<ribbon_updater::Check>) -> Val
         "repository": crate::update::repo(st),
         "check": check,
         "self_update": { "available": self_update, "reason": reason },
-        "commands": { "panel": "sudo ribbon update", "wings": "sudo ribbon-wings update" },
+        "commands": { "panel": "ribbon update", "wings": "ribbon-wings update" },
         "status": crate::update::status(st),
     })
 }
@@ -76,7 +76,7 @@ pub async fn update_start(
         return Err(ApiError::new(
             axum::http::StatusCode::CONFLICT,
             "DisplayException",
-            format!("{reason} Run `sudo ribbon update` on the panel's machine."),
+            format!("{reason} Run `ribbon update` as root on the panel's machine."),
         ));
     }
     if let Some(s) = crate::update::status(&st) {

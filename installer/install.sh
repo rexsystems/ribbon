@@ -3,12 +3,13 @@
 # Fedora, Rocky/Alma/RHEL. Can also take over an existing Pterodactyl panel
 # or replace Wings on an existing node, keeping all data.
 #
-#   curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
-#   sudo bash install.sh --panel --local-only --domain panel.example.com   # behind Cloudflare Tunnel: 127.0.0.1 + free port, no nginx
-#   sudo bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
-#   sudo bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
-#   sudo bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml
-#   sudo bash install.sh --update                   # update ribbon / ribbon-wings to the newest release
+#   Run as root. Not root? Use `sudo bash` in place of `bash`.
+#   curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --panel --domain panel.example.com --email you@example.com
+#   bash install.sh --panel --local-only --domain panel.example.com   # behind Cloudflare Tunnel: 127.0.0.1 + free port, no nginx
+#   bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
+#   bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
+#   bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml
+#   bash install.sh --update                   # update ribbon / ribbon-wings to the newest release
 #
 # Run with --help for every option.
 set -euo pipefail
@@ -129,7 +130,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE$MODE_UPDATE" = "00000" ] && { usage; exit 1; }
-[ "$(id -u)" -eq 0 ] || die "Run this as root (sudo)."
+[ "$(id -u)" -eq 0 ] || die "Run this as root (or put sudo in front of bash if you have it)."
 if [ "$LOCAL_ONLY" = 1 ]; then
   WEBSERVER="none"
   SSL="no"
@@ -265,13 +266,17 @@ install_mariadb() {
   fi
   if [ "$SKIP_SYSTEMD" = 1 ]; then
     if ! mariadb-admin ping >/dev/null 2>&1 && ! mysqladmin ping >/dev/null 2>&1; then
-      (mysqld_safe >/dev/null 2>&1 &) ; sleep 5
+      if command -v mariadbd-safe >/dev/null 2>&1; then (mariadbd-safe >/dev/null 2>&1 &); else (mysqld_safe >/dev/null 2>&1 &); fi
+      sleep 5
     fi
   else
     systemctl enable --now mariadb >/dev/null 2>&1 || systemctl enable --now mysql >/dev/null 2>&1 || systemctl enable --now mysqld >/dev/null 2>&1 || true
   fi
+  # MariaDB 11 (Debian 13 and newer) ships only `mariadb`, without the old
+  # `mysql` name.
+  if command -v mariadb >/dev/null 2>&1; then MYSQL_CLI="mariadb"; else MYSQL_CLI="mysql"; fi
   for _ in $(seq 1 30); do
-    mysql -uroot -e 'SELECT 1' >/dev/null 2>&1 && return
+    "$MYSQL_CLI" -uroot -e 'SELECT 1' >/dev/null 2>&1 && return
     sleep 1
   done
   die "MariaDB isn't answering on the local socket"
@@ -280,7 +285,7 @@ install_mariadb() {
 create_database() {
   [ -z "$DB_PASSWORD" ] && DB_PASSWORD="$(rand 32)"
   log "Creating database '$DB_NAME' and user '$DB_USER'"
-  mysql -uroot <<SQL
+  "$MYSQL_CLI" -uroot <<SQL
 CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
 ALTER USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASSWORD';
@@ -429,7 +434,7 @@ install_panel() {
   else
     ok "Panel ready at $url"
   fi
-  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n  Updates:      sudo ribbon update (or Admin > Updates)\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
+  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n  Updates:      ribbon update, as root (or Admin > Updates)\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
 }
 
 # ---------------------------------------------------------------- migration

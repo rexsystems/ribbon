@@ -36,18 +36,19 @@ reset mail, reCAPTCHA and the admin area.
 ## Install
 
 Fresh panel (Debian, Ubuntu, Fedora, Rocky, Alma; MariaDB, nginx and a Let's
-Encrypt certificate are set up for you):
+Encrypt certificate are set up for you). Run it as root; if you're a normal
+user with sudo, write `sudo bash` in place of `bash`:
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
-  | sudo bash -s -- --panel --domain panel.example.com --email you@example.com
+  | bash -s -- --panel --domain panel.example.com --email you@example.com
 ```
 
 A node (installs Docker and Ribbon Wings, then pulls its config from the panel):
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
-  | sudo bash -s -- --node --panel-url https://panel.example.com --token ptla_... --node-id 1
+  | bash -s -- --node --panel-url https://panel.example.com --token ptla_... --node-id 1
 ```
 
 Behind Cloudflare Tunnel (or any proxy on the same machine): no nginx, no
@@ -56,7 +57,7 @@ installer prints the address to point the tunnel at:
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
-  | sudo bash -s -- --panel --local-only --domain panel.example.com
+  | bash -s -- --panel --local-only --domain panel.example.com
 ```
 
 `install.sh --help` lists every option. Downloads are checked against the
@@ -75,7 +76,7 @@ Updating:
 
 - **Admin > Updates** shows the installed and newest version (checked every 6
   hours), every node's version, and updates the panel in one click.
-- `sudo ribbon update` / `sudo ribbon-wings update` from a terminal
+- `ribbon update` / `ribbon-wings update` from a terminal, as root
   (`--check` only looks). The download is verified against `SHA256SUMS`,
   started once to check its version, then swapped in; the old binary stays as
   `ribbon.old`.
@@ -85,7 +86,7 @@ Updating:
 On the panel machine:
 
 ```sh
-sudo bash install.sh --migrate-panel        # Pterodactyl in /var/www/pterodactyl
+bash install.sh --migrate-panel        # Pterodactyl in /var/www/pterodactyl
 ```
 
 This copies `APP_KEY`, `APP_URL`, the database and mail settings from
@@ -99,7 +100,7 @@ the nginx file and starting `pteroq` again.
 On each node, replacing Wings:
 
 ```sh
-sudo bash install.sh --migrate-node
+bash install.sh --migrate-node
 ```
 
 Servers keep running in Docker during the swap.
