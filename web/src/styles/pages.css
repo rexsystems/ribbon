@@ -46,10 +46,11 @@
 /* ---------- console ---------- */
 .console-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; align-items: stretch; }
 .term-panel { display: flex; flex-direction: column; overflow: hidden; background: var(--term-bg); }
-.term-host { height: min(62vh, 600px); min-height: 300px; overflow: hidden; }
+/* Rows rarely fill the height exactly: what is left over goes above them. */
+.term-host { display: flex; flex-direction: column; justify-content: flex-end; height: min(62vh, 600px); min-height: 300px; overflow: hidden; }
 /* The padding belongs on the terminal itself: xterm's fit ignores the host's and
    would add a row that runs over the command line below. */
-.term-host .xterm { height: 100%; padding: 14px 6px 8px 16px; }
+.term-host .xterm { flex: none; padding: 14px 6px 8px 16px; }
 .term-host .xterm, .term-host .xterm-viewport { background: transparent !important; }
 .term-host .xterm .slider { border-radius: 6px; }
 .cmd { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding: 0 14px; background: var(--term-bg); transition: box-shadow var(--t) var(--ease); }

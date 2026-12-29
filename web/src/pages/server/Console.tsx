@@ -18,6 +18,8 @@ import { AreaChart } from '@/components/Chart';
 import { Tween } from '@/lib/motion';
 
 const POINTS = 60;
+/** The console is output only: commands are typed in the field below it. */
+const HIDE_CURSOR = '\x1b[?25l';
 
 function termTheme(host: Element) {
   const css = getComputedStyle(host);
@@ -58,6 +60,7 @@ export default function Console() {
   useTitle(`${s.name} · Console`);
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const printRef = useRef<((line: string) => void) | null>(null);
   const [cpu, setCpu] = useState<number[]>([]);
   const [mem, setMem] = useState<number[]>([]);
   const [rx, setRx] = useState<number[]>([]);
@@ -84,7 +87,7 @@ export default function Console() {
     term.loadAddon(fit);
     term.open(host.current!);
     termRef.current = term;
-    term.write('\x1b[?25l'); // output only: commands are typed in the field below
+    term.write(HIDE_CURSOR);
     const doFit = () => {
       try {
         fit.fit();
@@ -96,17 +99,30 @@ export default function Console() {
     const ro = new ResizeObserver(doFit);
     ro.observe(host.current!);
 
-    for (const l of socket.lines) term.writeln(l);
+    // The line break goes in front of each line, not after it: an empty last row
+    // would hold the text away from the command field.
+    let empty = true;
+    const print = (l: string) => {
+      term.write(empty ? l : `\r\n${l}`);
+      empty = false;
+    };
+    const clear = () => {
+      term.reset();
+      term.write(HIDE_CURSOR);
+      empty = true;
+    };
+    printRef.current = print;
+    for (const l of socket.lines) print(l);
     const offs = [
-      socket.on('reset', () => term.clear()),
-      socket.on('console output', (...ls) => ls.forEach((l) => term.writeln(l))),
-      socket.on('install output', (...ls) => ls.forEach((l) => term.writeln(`\x1b[2m${l}\x1b[0m`))),
-      socket.on('transfer logs', (...ls) => ls.forEach((l) => term.writeln(`\x1b[2m${l}\x1b[0m`))),
-      socket.on('daemon message', (...ls) => ls.forEach((l) => term.writeln(`\x1b[1;33m[daemon]\x1b[0m ${l}`))),
-      socket.on('daemon error', (...ls) => ls.forEach((l) => term.writeln(`\x1b[1;31m[daemon]\x1b[0m ${l}`))),
-      socket.on('install started', () => term.writeln('\x1b[1;34m[install]\x1b[0m Installation started')),
-      socket.on('install completed', () => term.writeln('\x1b[1;34m[install]\x1b[0m Installation completed')),
-      socket.on('status', (st) => term.writeln(`\x1b[2m[status] Server marked as ${st}\x1b[0m`)),
+      socket.on('reset', clear),
+      socket.on('console output', (...ls) => ls.forEach((l) => print(l))),
+      socket.on('install output', (...ls) => ls.forEach((l) => print(`\x1b[2m${l}\x1b[0m`))),
+      socket.on('transfer logs', (...ls) => ls.forEach((l) => print(`\x1b[2m${l}\x1b[0m`))),
+      socket.on('daemon message', (...ls) => ls.forEach((l) => print(`\x1b[1;33m[daemon]\x1b[0m ${l}`))),
+      socket.on('daemon error', (...ls) => ls.forEach((l) => print(`\x1b[1;31m[daemon]\x1b[0m ${l}`))),
+      socket.on('install started', () => print('\x1b[1;34m[install]\x1b[0m Installation started')),
+      socket.on('install completed', () => print('\x1b[1;34m[install]\x1b[0m Installation completed')),
+      socket.on('status', (st) => print(`\x1b[2m[status] Server marked as ${st}\x1b[0m`)),
     ];
     const stopTheme = effect(() => {
       theme.value;
@@ -163,7 +179,7 @@ export default function Console() {
   const blocked = s.is_suspended || s.status === 'installing' || s.is_transferring;
 
   const power = (sig: 'start' | 'stop' | 'restart' | 'kill') => {
-    if (!socket.power(sig)) termRef.current?.writeln('\x1b[1;31m[ribbon]\x1b[0m Not connected to the node.');
+    if (!socket.power(sig)) printRef.current?.('\x1b[1;31m[ribbon]\x1b[0m Not connected to the node.');
   };
 
   return (
