@@ -5,7 +5,8 @@ real terminal, then checks that what it set up works.
     python3 tests/installer/wizard.py SCENARIO --binaries DIR
 
 Scenarios: lan, domain, tunnel-dashboard, tunnel-login, repeat (lan twice), and
-split: the panel alone, then a node that connects to it.
+split: the panel alone, then a node that connects to it, and migrate: a machine
+that looks like Pterodactyl with Wings, first with a panel that can't start.
 Needs root, systemd and Docker's kernel features. It installs packages and
 changes the system: only for CI and disposable containers or VMs.
 
@@ -245,9 +246,66 @@ COMMON = [("Admin username", "boss"), ("Admin password", PASSWORD), ("Ports for 
 END = [("Let users create MySQL", "1"), ("Start\\?", "1")]
 
 
+PTERODACTYL_NGINX = """
+    server {
+        listen 80;
+        server_name _;
+        root /var/www/pterodactyl/public;
+        index index.html index.htm index.php;
+        charset utf-8;
+
+        location / {
+            try_files $uri $uri/ /index.php?$query_string;
+        }
+
+        location ~ \\.php$ {
+            fastcgi_split_path_info ^(.+\\.php)(/.+)$;
+            fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+        }
+
+        location ~ /\\.ht {
+            deny all;
+        }
+    }
+"""
+CRON = "* * * * * php /var/www/pterodactyl/artisan schedule:run >> /dev/null 2>&1"
+
+
+def become_pterodactyl():
+    """Turns a fresh Ribbon machine into what Pterodactyl's guide leaves behind:
+    the same database and node, with its own .env, nginx site, worker and cron."""
+    env = open("/etc/ribbon/.env").read()
+    keep = [l for l in env.splitlines() if re.match(r"(APP_KEY|APP_URL|APP_NAME|DB_\w+)=", l)]
+    sh("systemctl disable --now ribbon ribbon-wings ribbon-update.path; rm -rf /etc/ribbon /etc/systemd/system/ribbon*; systemctl daemon-reload", check=False)
+    write("/var/www/pterodactyl/.env", "\n".join(keep) + "\n", 0o600)
+    cfg = next(p for p in ("/etc/ribbon-wings/config.yml", "/etc/pterodactyl/config.yml") if os.path.exists(p))
+    text = open(cfg).read()
+    os.makedirs("/etc/pterodactyl", exist_ok=True)
+    os.rename(cfg, "/etc/pterodactyl/config.yml")
+    # A certificate from Let's Encrypt, about to end.
+    live = f"/etc/letsencrypt/live/{NODE}"
+    os.makedirs(live, exist_ok=True)
+    sh(f"openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj /CN={NODE} -keyout {live}/privkey.pem -out {live}/fullchain.pem")
+    text, n = re.subn(r"(?m)^(  ssl:\n)(?:    .*\n)+", rf"\1    enabled: true\n    cert: {live}/fullchain.pem\n    key: {live}/privkey.pem\n", text)
+    check("the node's config has an ssl section", n == 1, text)
+    # Pterodactyl is reached through nginx, not on Ribbon's own port.
+    text, n = re.subn(r"(?m)^(remote: .*):8100", r"\1", text)
+    check("the node's config has the panel's address", n == 1, text)
+    write("/etc/pterodactyl/config.yml", text, 0o600)
+    for name in ("wings", "pteroq"):
+        write(f"/etc/systemd/system/{name}.service", "[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=multi-user.target\n", 0o644)
+    write("/usr/local/bin/wings", "#!/bin/sh\n")
+    sh("systemctl daemon-reload && systemctl enable --now wings pteroq")
+    sh("apt-get install -y -qq nginx cron >/dev/null 2>&1 || dnf install -y -q nginx cronie")
+    write("/etc/nginx/conf.d/pterodactyl.conf", PTERODACTYL_NGINX, 0o644)
+    sh("rm -f /etc/nginx/sites-enabled/default; systemctl restart nginx")
+    write("/etc/cron.d/pterodactyl", CRON.replace("* php", "* root php") + "\n", 0o644)
+    sh(f"echo '{CRON}' | crontab -u root -")
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("scenario", choices=["lan", "domain", "tunnel-dashboard", "tunnel-login", "repeat", "split"])
+    a.add_argument("scenario", choices=["lan", "domain", "tunnel-dashboard", "tunnel-login", "repeat", "split", "migrate"])
     a.add_argument("--binaries", required=True)
     o = a.parse_args()
     os.makedirs(WORK, exist_ok=True)
@@ -266,6 +324,41 @@ def main():
             # "Update" comes first now that Ribbon is here.
             run_wizard(args, [(both[0], "2"), *answers[1:]])
             verify(f"http://{ip}:8100", node)
+    elif o.scenario == "migrate":
+        run_wizard(args, [both, ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON, *END])
+        become_pterodactyl()
+        site = "/etc/nginx/conf.d/pterodactyl.conf"
+        original = open(site).read()
+
+        step("Something else has the panel's port: Pterodactyl must stay as it was")
+        squatter = subprocess.Popen([sys.executable, "-m", "http.server", "8100", "--bind", "127.0.0.1", "--directory", "/var/empty" if os.path.isdir("/var/empty") else "/mnt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        r = subprocess.run(["bash", INSTALLER, "--migrate-panel", "--yes", "--listen", "127.0.0.1:8100", "--binaries", o.binaries], text=True, capture_output=True)
+        out = r.stdout + r.stderr
+        check("it says the panel didn't start", r.returncode != 0 and "Pterodactyl stays in charge" in out and "Done." not in out, out)
+        check("nginx still serves Pterodactyl", open(site).read() == original)
+        check("the queue worker runs", sh("systemctl is-active pteroq", check=False) == "active")
+        check("both cron jobs are on", sh("crontab -l") == CRON and open("/etc/cron.d/pterodactyl").read().startswith("* * * * * root php"), sh("crontab -l; cat /etc/cron.d/pterodactyl"))
+        check("Ribbon isn't left running", sh("systemctl is-active ribbon", check=False) != "active")
+        squatter.kill()
+        squatter.wait()
+
+        step("Now for real")
+        r = subprocess.run(["bash", INSTALLER, "--migrate-panel", "--migrate-node", "--yes", "--listen", "127.0.0.1:8100", "--binaries", o.binaries], text=True, capture_output=True)
+        out = r.stdout + r.stderr
+        print(out)
+        check("it finishes", r.returncode == 0 and "Done." in out)
+        check("nginx sends visitors to Ribbon", "proxy_pass http://127.0.0.1:8100" in open(site).read() and "/api/ribbon" not in original)
+        p = Panel("http://127.0.0.1")
+        code, body = p.call("GET", "/api/ribbon/config")
+        check("the panel answers through nginx", code == 200, f"{code} {body}")
+        p.call("GET", "/sanctum/csrf-cookie")
+        code, body = p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})
+        check("the same users", code == 200, f"{code} {body}")
+        check("no cron job runs twice", "\n*" not in "\n" + sh("crontab -l") and "\n*" not in "\n" + open("/etc/cron.d/pterodactyl").read(), sh("crontab -l; cat /etc/cron.d/pterodactyl"))
+        check("the old services are off", sh("systemctl is-active pteroq wings", check=False).split() == ["inactive", "inactive"])
+        check("it says the node runs, once it does", "ribbon-wings is running" in out and sh("systemctl is-active ribbon-wings", check=False) == "active")
+        check("it warns about the certificate", "The node's certificate ends on" in out)
+        check("the node loads renewed certificates", os.access("/etc/letsencrypt/renewal-hooks/deploy/ribbon-wings.sh", os.X_OK))
     elif o.scenario == "split":
         run_wizard(args, [("What do you want to install", "2"), ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON[:2], END[1]])
         ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")

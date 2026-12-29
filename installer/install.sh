@@ -461,15 +461,18 @@ EOF
   systemctl enable --now ribbon-update.path >/dev/null 2>&1 || warn "Couldn't enable ribbon-update.path (one-click updates stay off)"
 }
 
+# SELinux (Fedora, Rocky, Alma, RHEL) stops nginx from connecting to the panel otherwise.
+allow_nginx_proxy() {
+  command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" != Disabled ] || return 0
+  setsebool -P httpd_can_network_connect 1 || warn "Couldn't let nginx connect to the panel in SELinux: run setsebool -P httpd_can_network_connect 1"
+}
+
 setup_nginx() {
   [ "$WEBSERVER" = nginx ] || return 0
   log "Setting up nginx for $DOMAIN"
   pkg_refresh
   command -v nginx >/dev/null 2>&1 || pkg_install nginx
-  # SELinux (Fedora, Rocky, Alma, RHEL) stops nginx from connecting to the panel otherwise.
-  if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" != Disabled ]; then
-    setsebool -P httpd_can_network_connect 1 || warn "Couldn't let nginx connect to the panel in SELinux: run setsebool -P httpd_can_network_connect 1"
-  fi
+  allow_nginx_proxy
   local conf_dir="/etc/nginx/conf.d" conf
   [ -d /etc/nginx/sites-available ] && conf_dir="/etc/nginx/sites-available"
   conf="$conf_dir/ribbon.conf"
@@ -559,6 +562,7 @@ wait_for_panel() {
   done
   warn "The panel isn't answering. Its last messages:"
   journalctl -u ribbon -n 8 --no-pager -o cat 2>/dev/null | cut -c1-300 | sed 's/^/      /' >&2 || true
+  return 1
 }
 
 install_panel() {
@@ -600,7 +604,7 @@ install_panel() {
   fi
   write_panel_unit
   svc_enable ribbon
-  wait_for_panel
+  wait_for_panel || true
   note "Panel" "$url"
   if [ "$made" = 1 ]; then note "Admin login" "$ADMIN_USER / $ADMIN_PASSWORD"; else note "Admin login" "unchanged"; fi
   if [ "$LOCAL_ONLY" = 1 ]; then
@@ -612,6 +616,28 @@ install_panel() {
 }
 
 # ---------------------------------------------------------------- migration
+# Pterodactyl's schedule:run line, wherever its guide or an install script put it.
+pterodactyl_cron() { # off|on
+  local u f edit tmp
+  if [ "$1" = off ]; then edit='s|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|'
+  else edit='s|^# disabled by ribbon: \(.*artisan schedule:run.*\)$|\1|'; fi
+  tmp="$(mktemp)"
+  for u in root www-data nginx apache pterodactyl; do
+    id "$u" >/dev/null 2>&1 || continue
+    crontab -u "$u" -l >"$tmp" 2>/dev/null || continue
+    has 'artisan schedule:run' <"$tmp" || continue
+    sed "$edit" "$tmp" | crontab -u "$u" -
+    ok "Turned $1 Pterodactyl's schedule:run cron job ($u's crontab)"
+  done
+  for f in /etc/crontab /etc/cron.d/*; do
+    [ -f "$f" ] && has 'artisan schedule:run' <"$f" || continue
+    # Written in place: cron ignores files whose owner or mode changed.
+    sed "$edit" "$f" >"$tmp" && cat "$tmp" >"$f"
+    ok "Turned $1 Pterodactyl's schedule:run cron job ($f)"
+  done
+  rm -f "$tmp"
+}
+
 migrate_panel() {
   [ -f "$PTERO_DIR/.env" ] || die "No Pterodactyl install at $PTERO_DIR (use --pterodactyl-dir)"
   log "Taking over the Pterodactyl panel in $PTERO_DIR"
@@ -626,15 +652,22 @@ migrate_panel() {
   # Check the schema and connection before touching anything else.
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate --no-seed
   # Ribbon runs schedules itself: stop Pterodactyl's worker and cron so nothing runs twice.
+  local had_queue=0
+  if [ "$SKIP_SYSTEMD" = 0 ] && systemctl is-active --quiet pteroq; then had_queue=1; fi
   if [ "$SKIP_SYSTEMD" = 0 ]; then
     systemctl disable --now pteroq >/dev/null 2>&1 && ok "Stopped pteroq.service" || true
   fi
-  if crontab -l 2>/dev/null | has 'artisan schedule:run'; then
-    crontab -l | sed 's|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|' | crontab -
-    ok "Commented out Pterodactyl's schedule:run cron job"
-  fi
+  pterodactyl_cron off
   write_panel_unit
   svc_enable ribbon
+  # Visitors still reach Pterodactyl here, so a panel that doesn't start costs nothing.
+  if ! wait_for_panel; then
+    systemctl disable --now ribbon >/dev/null 2>&1 || true
+    pterodactyl_cron on
+    if [ "$had_queue" = 1 ]; then systemctl enable --now pteroq >/dev/null 2>&1 && ok "Started pteroq.service again" || true; fi
+    die "Ribbon didn't start, so Pterodactyl stays in charge: your website, queue worker and cron job are as before. Fix the problem above (journalctl -u ribbon -n 50) and run this again."
+  fi
+  allow_nginx_proxy
   # Point the existing nginx site at Ribbon, keeping a backup.
   local site=""
   for f in /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/conf.d/pterodactyl.conf; do [ -f "$f" ] && site="$f"; done
@@ -1263,7 +1296,25 @@ migrate_node() {
   [ -f "$BIN_DIR/wings" ] && mv "$BIN_DIR/wings" "$BIN_DIR/wings.backup" && ok "Kept the old binary as $BIN_DIR/wings.backup"
   write_node_unit
   svc_enable ribbon-wings
-  ok "ribbon-wings is running with your existing config. Servers keep running in Docker during the swap."
+  # Its own settings say where it answers and which certificate it uses.
+  local cfg=/etc/pterodactyl/config.yml host port cert scheme=http
+  host="$(sed -n '/^api:/,/^[a-z]/ s/^ *host: *//p' "$cfg" | tr -d "'\"" | head -1)"
+  case "$host" in ""|0.0.0.0|::) host=127.0.0.1 ;; *:*) host="[$host]" ;; esac
+  port="$(sed -n '/^api:/,/^[a-z]/ s/^ *port: *//p' "$cfg" | tr -d "'\"" | head -1)"
+  if sed -n '/^api:/,/^[a-z]/p' "$cfg" | grep -A3 '^ *ssl:' | has 'enabled: true'; then
+    scheme=https
+    cert="$(sed -n '/^api:/,/^[a-z]/ s/^ *cert: *//p' "$cfg" | tr -d "'\"" | head -1)"
+    case "$cert" in /etc/letsencrypt/*) restart_node_on_renewal; ok "ribbon-wings will load renewed certificates" ;; esac
+    if [ -f "$cert" ] && command -v openssl >/dev/null 2>&1 && ! openssl x509 -checkend 1209600 -noout -in "$cert" >/dev/null 2>&1; then
+      warn "The node's certificate ends on $(openssl x509 -enddate -noout -in "$cert" | cut -d= -f2). Renew it before then, or the panel and browsers lose the node: certbot renew"
+    fi
+  fi
+  NODE_LISTEN="$scheme://$host:${port:-8080}"
+  wait_for_node
+  if [ "$NODE_UP" = 1 ] || [ "$SKIP_SYSTEMD" = 1 ]; then ok "The node uses your existing config. Game servers kept running in Docker during the swap."
+  elif [ -f "$BIN_DIR/wings.backup" ]; then
+    warn "To go back to Wings: systemctl disable --now ribbon-wings; mv $BIN_DIR/wings.backup $BIN_DIR/wings; systemctl enable --now wings"
+  fi
 }
 
 update_installed() {

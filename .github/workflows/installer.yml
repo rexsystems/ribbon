@@ -67,6 +67,7 @@ jobs:
           - { scenario: tunnel-login, image: "fedora:43" }
           - { scenario: domain, image: "rockylinux/rockylinux:9" }
           - { scenario: lan, image: "almalinux:9" }
+          - { scenario: migrate, image: "debian:12" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v8
