@@ -196,7 +196,7 @@ Configuration uses the same `.env` keys as Pterodactyl (`APP_URL`, `APP_KEY`,
 plus `RIBBON_LISTEN` (default `127.0.0.1:8100`) and the `RIBBON_UPDATE_*`
 settings. `TRUSTED_PROXIES` also accepts `cloudflare` and `private`.
 
-Full documentation: https://docs.rexsystems.me/ribbon/
+Website: https://ribbon.rexsystems.me, full documentation: https://docs.rexsystems.me/ribbon/
 
 ## Layout
 
@@ -206,6 +206,7 @@ Full documentation: https://docs.rexsystems.me/ribbon/
 | `crates/daemon` | Ribbon Wings: Docker (bollard), websocket console, SFTP (russh), backups, transfers |
 | `crates/updater` | Release checks and self-update shared by both binaries |
 | `web/` | Web UI: Preact + TypeScript, built into `web/dist` and embedded in the panel |
+| `site/` | The website, ribbon.rexsystems.me: plain HTML, published by Cloudflare Pages on every push |
 | `installer/install.sh` | Install wizard, one-command installer and migration |
 | `tests/compat/` | Side-by-side checks against a real Pterodactyl (same requests, diffed JSON) |
 | `tests/e2e/` | Full stack run with only Ribbon: panel, two nodes, install, console, SFTP, backups, transfer |

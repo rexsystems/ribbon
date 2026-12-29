@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ribbon, a game server panel written in Rust</title>
+<meta name="description" content="Ribbon is a free, open-source game server panel in Rust. It keeps your Pterodactyl database, API and eggs, runs as one process and installs with one command.">
+<link rel="canonical" href="https://ribbon.rexsystems.me/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ribbon.rexsystems.me/">
+<meta property="og:title" content="Ribbon, a game server panel written in Rust">
+<meta property="og:description" content="Free and open source. Keeps your Pterodactyl database, API and eggs. One command to install.">
+<meta property="og:image" content="https://ribbon.rexsystems.me/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#12100d">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-256.png">
+<link rel="preload" href="/fonts/funnel-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <a class="brand" href="/" aria-label="Ribbon, home">
+    <svg viewBox="70 60 372 380" aria-hidden="true"><g transform="translate(256 256) scale(1.06) translate(-268 -260)"><path fill="#f4ecdd" d="M150 150V410L182 386L214 410V150Z"/><path fill="#a99f8e" d="M150 150L214 96V150Z"/><path fill="#f4ecdd" d="M214 96H292A88 88 0 0 1 292 272H214V208H290A24 24 0 0 0 290 160H214Z"/><path fill="#a99f8e" d="M214 208V272H246Z"/><path fill="#f08a3e" d="M238 268H310L401 384L356 381L343 424Z"/></g></svg>
+    <span>Ribbon</span>
+  </a>
+  <nav aria-label="Main">
+    <a class="wide" href="#switch">From Pterodactyl</a>
+    <a class="wide" href="#speed">Speed</a>
+    <a class="wide" href="#assistant">Assistant</a>
+    <a href="#install">Install</a>
+    <a href="https://docs.rexsystems.me/ribbon/">Docs</a>
+    <a href="https://github.com/rexsystems/ribbon">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <canvas id="ribbon" aria-hidden="true"></canvas>
+    <div class="hero-text">
+      <h1>Game servers, tied together.</h1>
+      <p>Ribbon is a free, open-source panel for running Minecraft and other game servers. It's written in Rust, it installs with one command, and it keeps what you have on Pterodactyl.</p>
+      <div class="hero-do">
+        <button class="copy" type="button" data-copy="curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash">
+          <code>curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash</code>
+          <span class="copy-label">Copy</span>
+        </button>
+        <p class="small">Run it as root on Debian, Ubuntu, Fedora, Rocky, Alma or RHEL. It asks a few questions, then sets everything up.</p>
+      </div>
+    </div>
+    <button id="again" class="again" type="button">Throw it again</button>
+  </section>
+
+  <section class="shot" aria-label="The panel">
+    <figure>
+      <picture>
+        <source media="(max-width: 700px)" srcset="/img/console-small.webp" width="1000" height="625">
+        <img src="/img/console.webp" width="2000" height="1250" alt="A Minecraft server's console in Ribbon, with its status, address, CPU, memory, disk and network use beside it." fetchpriority="low">
+      </picture>
+      <figcaption>A Paper server on a Ribbon panel. Console, files, databases, schedules, backups and the people you share a server with are one click away.</figcaption>
+    </figure>
+  </section>
+
+  <section id="switch" class="switch">
+    <div class="switch-head">
+      <h2>Four moving parts become one</h2>
+      <p>A Pterodactyl panel is PHP-FPM, a queue worker, a cron job and, in production, Redis. Ribbon does their work inside one process.</p>
+    </div>
+    <div class="weave" data-draw>
+      <svg class="weave-wide" viewBox="0 0 1100 320" role="img" aria-label="PHP-FPM, the queue worker, cron and Redis join into one process called ribbon.">
+        <g fill="none" stroke-width="22">
+          <path pathLength="1" stroke="#a99f8e" d="M190 41C430 41 470 127 700 127H912"/>
+          <path pathLength="1" stroke="#d9cfbd" d="M190 121C410 121 480 149 700 149H912"/>
+          <path pathLength="1" stroke="#f4ecdd" d="M190 201C410 201 480 171 700 171H912"/>
+          <path pathLength="1" stroke="#f08a3e" d="M190 281C430 281 470 193 700 193H912"/>
+        </g>
+        <g class="weave-in"><text x="0" y="50">PHP-FPM</text><text x="0" y="130">Queue worker</text><text x="0" y="210">Cron</text><text x="0" y="290">Redis</text></g>
+        <g class="weave-out"><path fill="#f08a3e" d="M911 116H1100L1066 160L1100 204H911Z"/><text x="930" y="172">ribbon</text></g>
+      </svg>
+      <svg class="weave-tall" viewBox="0 0 340 430" role="img" aria-label="PHP-FPM, the queue worker, cron and Redis join into one process called ribbon.">
+        <g fill="none" stroke-width="18">
+          <path pathLength="1" stroke="#a99f8e" d="M42 44C42 170 143 160 143 262V312"/>
+          <path pathLength="1" stroke="#d9cfbd" d="M128 78C128 170 161 180 161 262V312"/>
+          <path pathLength="1" stroke="#f4ecdd" d="M214 44C214 170 179 180 179 262V312"/>
+          <path pathLength="1" stroke="#f08a3e" d="M298 78C298 170 197 160 197 262V312"/>
+        </g>
+        <g class="weave-in" text-anchor="middle"><text x="42" y="30">PHP-FPM</text><text x="128" y="64">Queue worker</text><text x="214" y="30">Cron</text><text x="298" y="64">Redis</text></g>
+        <g class="weave-out"><path fill="#f08a3e" d="M134 311H206V430L170 404L134 430Z"/><text x="170" y="360" text-anchor="middle">ribbon</text></g>
+      </svg>
+    </div>
+    <div class="keep">
+      <div>
+        <h3>Your data stays where it is</h3>
+        <p>Ribbon reads Pterodactyl's database and its <code>APP_KEY</code> as they are. Users, passwords, two-factor codes, API keys, servers, schedules and backups carry over, and nothing is converted, so you can go back.</p>
+      </div>
+      <div>
+        <h3>Your bots and billing keep working</h3>
+        <p>The Application, Client and node APIs answer like Pterodactyl 1.x. We send the same requests to both and compare: <a href="https://docs.rexsystems.me/ribbon/reference/compatibility/">584 of 584 checks match</a>.</p>
+      </div>
+      <div class="keep-do">
+        <p>On the machine that runs Pterodactyl:</p>
+        <button class="copy" type="button" data-copy="curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --migrate-panel">
+          <code>install.sh --migrate-panel</code>
+          <span class="copy-label">Copy</span>
+        </button>
+        <a href="https://docs.rexsystems.me/ribbon/guides/migrating-from-pterodactyl/">What the move does, step by step</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="speed" class="speed">
+    <div class="speed-in">
+      <h2>8 to 16 times the requests, a twentieth of the memory</h2>
+      <p class="speed-lead">Requests a second with 32 at once, both panels on the same machine and the same database. Pterodactyl 1.15.3 was tuned for production.</p>
+      <div class="bars" data-draw>
+        <div class="bar"><h3>Your account</h3><p class="them" style="--w:.0615"><i></i><b>401</b></p><p class="us" style="--w:1"><i></i><b>6,522</b></p></div>
+        <div class="bar"><h3>Every server on the panel</h3><p class="them" style="--w:.0549"><i></i><b>358</b></p><p class="us" style="--w:.5661"><i></i><b>3,692</b></p></div>
+        <div class="bar"><h3>All users</h3><p class="them" style="--w:.0481"><i></i><b>314</b></p><p class="us" style="--w:.5255"><i></i><b>3,427</b></p></div>
+        <div class="bar"><h3>Nodes with their ports</h3><p class="them" style="--w:.0337"><i></i><b>220</b></p><p class="us" style="--w:.284"><i></i><b>1,852</b></p></div>
+      </div>
+      <p class="key"><span class="k-them">Pterodactyl</span><span class="k-us">Ribbon</span></p>
+      <p class="memory"><span><strong>370 MB</strong> for the PHP-FPM pool</span><span><strong>18.6 MB</strong> for Ribbon, after the same run</span></p>
+      <p><a href="https://github.com/rexsystems/ribbon/blob/main/docs/BENCHMARKS.md">How we measured, with every endpoint</a></p>
+    </div>
+  </section>
+
+  <section class="eggs" aria-labelledby="eggs-h">
+    <h2 id="eggs-h">197 eggs in the box</h2>
+    <p>Games, voice servers, bots, languages and databases. Your own <code>PTDL_v1</code> and <code>PTDL_v2</code> eggs import unchanged.</p>
+    <div class="band" aria-hidden="true"><div class="band-run">
+      <span>Paper</span><span>Valheim</span><span>Rust</span><span>Palworld</span><span>Velocity</span><span>Satisfactory</span><span>Terraria</span><span>Counter-Strike 2</span><span>Fabric</span><span>Factorio</span><span>Project Zomboid</span><span>FiveM</span><span>Purpur</span><span>Garry's Mod</span>
+    </div></div>
+    <div class="band back" aria-hidden="true"><div class="band-run">
+      <span>Node.js</span><span>TeamSpeak</span><span>Python</span><span>NeoForge</span><span>MongoDB</span><span>V Rising</span><span>Postgres</span><span>Enshrouded</span><span>Mumble</span><span>ARK</span><span>Uptime Kuma</span><span>Vanilla Bedrock</span><span>Lavalink</span><span>DayZ</span>
+    </div></div>
+  </section>
+
+  <section id="install" class="install">
+    <div class="install-head">
+      <h2>Tell it what you want</h2>
+      <p>The installer asks these questions in your terminal. Answer them here instead and you get one command that asks nothing.</p>
+    </div>
+    <form id="builder" autocomplete="off">
+      <fieldset>
+        <legend>What goes on this machine?</legend>
+        <label><input type="radio" name="what" value="both" checked><span>Panel and node</span></label>
+        <label><input type="radio" name="what" value="panel"><span>Only the panel</span></label>
+        <label><input type="radio" name="what" value="node"><span>Only a node</span></label>
+      </fieldset>
+      <fieldset data-for="panel">
+        <legend>How do people reach it?</legend>
+        <label><input type="radio" name="way" value="domain" checked><span>My domain, with HTTPS</span></label>
+        <label><input type="radio" name="way" value="cloudflare"><span>Cloudflare Tunnel</span></label>
+        <label><input type="radio" name="way" value="lan"><span>Only my network</span></label>
+      </fieldset>
+      <fieldset data-for="node">
+        <legend>MySQL databases for game servers?</legend>
+        <label><input type="radio" name="db" value="yes" checked><span>Yes, set up MariaDB</span></label>
+        <label><input type="radio" name="db" value="no"><span>No</span></label>
+      </fieldset>
+      <div class="fields">
+        <label data-field="domain">Panel address <input name="domain" placeholder="panel.example.com" spellcheck="false" inputmode="url"></label>
+        <label data-field="nodeDomain">Node address <input name="nodeDomain" placeholder="node.example.com" spellcheck="false" inputmode="url"></label>
+        <label data-field="email">Your email <input name="email" placeholder="you@example.com" spellcheck="false" inputmode="email"></label>
+        <label data-field="nodeId">Node number <input name="nodeId" placeholder="1" inputmode="numeric"></label>
+        <label data-field="token">Token from the panel <input name="token" placeholder="ptla_..." spellcheck="false"></label>
+        <label data-field="panelIp">The panel's IP address <input name="panelIp" placeholder="203.0.113.10" spellcheck="false"></label>
+      </div>
+    </form>
+    <div class="result">
+      <pre id="command" tabindex="0" aria-label="Your install command"></pre>
+      <div class="result-do">
+        <button class="copy plain" type="button" id="copy-command"><span class="copy-label">Copy the command</span></button>
+        <p id="hint" class="small" aria-live="polite"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="assistant" class="assistant">
+    <figure>
+      <img src="/img/assistant.webp" width="920" height="990" loading="lazy" alt="The assistant finds a view distance of 16 in server.properties and asks to change it to 8, showing both lines with Allow and Don't buttons.">
+      <figcaption>The real interface, with an example conversation.</figcaption>
+    </figure>
+    <div class="assistant-text">
+      <h2>It lags. Ask why.</h2>
+      <p>The assistant reads the console, the logs and the config, says what's wrong and fixes it. It works through the panel as you, so it can never do more than you can. It's off until an admin turns it on.</p>
+      <div class="levels">
+        <h3 id="levels-h">You set how far it goes</h3>
+        <div class="level-pick" role="radiogroup" aria-labelledby="levels-h">
+          <label><input type="radio" name="level" value="look"><span>Look only</span></label>
+          <label><input type="radio" name="level" value="ask" checked><span>Ask first</span></label>
+          <label><input type="radio" name="level" value="edit"><span>Ask if risky</span></label>
+          <label><input type="radio" name="level" value="full"><span>Full access</span></label>
+        </div>
+        <dl id="verdicts" aria-live="polite">
+          <div data-risk="0"><dt>Read the console</dt><dd></dd></div>
+          <div data-risk="1"><dt>Edit server.properties</dt><dd></dd></div>
+          <div data-risk="1"><dt>Restart the server</dt><dd></dd></div>
+          <div data-risk="2"><dt>Delete a folder</dt><dd></dd></div>
+        </dl>
+      </div>
+      <p class="small">Bring an API key for Claude, OpenAI, Gemini, OpenRouter or your own Ollama, or sign in with a ChatGPT plan. Claude Code and other apps connect over MCP. <a href="https://docs.rexsystems.me/ribbon/guides/assistant/">How to set it up</a></p>
+    </div>
+  </section>
+
+  <section class="end">
+    <canvas id="ribbon-end" aria-hidden="true"></canvas>
+    <div class="end-text">
+      <h2>Take it for a spin</h2>
+      <p>Ribbon is young and every change ships as a release, so back up a panel you care about before you switch it. It's MIT licensed and yours to change.</p>
+      <p class="end-do"><a class="btn" href="#install">Build my install command</a><a href="https://github.com/rexsystems/ribbon">Read the source</a></p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Ribbon is made by <a href="https://rexsystems.me">RexSystems</a>. It isn't affiliated with Pterodactyl.</p>
+  <p><a href="https://docs.rexsystems.me/ribbon/">Docs</a><a href="https://github.com/rexsystems/ribbon/releases">Releases</a><a href="https://github.com/rexsystems/ribbon/issues">Report a bug</a><a href="https://discord.gg/Z56wtqUQFW">Discord</a></p>
+</footer>
+</body>
+</html>
