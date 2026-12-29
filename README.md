@@ -5,7 +5,7 @@ the node daemon **Ribbon Wings** (`ribbon-wings`). It does everything
 Pterodactyl does, speaks the same APIs, uses the same database and runs the
 same eggs, so an existing Pterodactyl install switches over in place.
 
-- **Fast and small.** One 13 MB binary per role, no PHP, no Redis, no queue
+- **Fast and small.** One binary per role (18 MB for the panel, 14 MB for the node), no PHP, no Redis, no queue
   worker. The panel serves 8 to 16 times more API requests per second than a
   tuned Pterodactyl and uses about 18 MB of memory (see
   [docs/BENCHMARKS.md](docs/BENCHMARKS.md)).

@@ -387,6 +387,10 @@ install_mariadb() {
     "$MYSQL_CLI" -uroot -e 'SELECT 1' >/dev/null 2>&1 && return
     sleep 1
   done
+  if "$MYSQL_CLI" -uroot -e 'SELECT 1' 2>&1 | has -i 'access denied'; then
+    warn "MySQL/MariaDB is running, but its root user has a password that the installer doesn't know."
+    die "Put it in /root/.my.cnf (chmod 600), as two lines: [client] and password=YOUR_PASSWORD. Then run this again."
+  fi
   die "MariaDB isn't answering on the local socket"
 }
 

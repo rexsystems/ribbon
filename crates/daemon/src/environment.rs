@@ -1211,8 +1211,25 @@ fn network_request(
     }
 }
 
+const DEFAULT_SUBNET: &str = "172.18.0.0/16";
+
+async fn create_network(
+    docker: &Docker,
+    nw: &crate::config::DockerNetworkConfiguration,
+) -> Result<(), DockerError> {
+    if let Err(e) = docker.create_network(network_request(nw, true)).await {
+        // Hosts with IPv6 disabled in the kernel cannot create a dual-stack bridge.
+        if !e.to_string().to_ascii_lowercase().contains("ipv6") {
+            return Err(e);
+        }
+        tracing::warn!(error = %e, "could not create an IPv6 enabled network, falling back to IPv4 only");
+        docker.create_network(network_request(nw, false)).await?;
+    }
+    Ok(())
+}
+
 pub async fn configure_docker(docker: &Docker, config: &SharedConfig) -> anyhow::Result<()> {
-    let nw = config.get().docker.network.clone();
+    let mut nw = config.get().docker.network.clone();
     let driver = match docker.inspect_network(&nw.name, None).await {
         Ok(n) => n.driver.unwrap_or_else(|| nw.driver.clone()),
         Err(e) if is_not_found(&e) => {
@@ -1220,13 +1237,23 @@ pub async fn configure_docker(docker: &Docker, config: &SharedConfig) -> anyhow:
                 "creating missing {} interface, this could take a few seconds...",
                 crate::config::bridge_name(&nw.name)
             );
-            if let Err(e) = docker.create_network(network_request(&nw, true)).await {
-                // Hosts with IPv6 disabled in the kernel cannot create a dual-stack bridge.
-                if !e.to_string().to_ascii_lowercase().contains("ipv6") {
-                    return Err(e.into());
+            let mut result = create_network(docker, &nw).await;
+            // Docker Compose hands out 172.18.0.0/16 first, so it's often taken.
+            // Move over, unless someone chose the subnet themselves.
+            if nw.interfaces.v4.subnet == DEFAULT_SUBNET {
+                for n in 19..=31 {
+                    if !matches!(&result, Err(e) if e.to_string().contains("overlaps")) {
+                        break;
+                    }
+                    nw.interfaces.v4.subnet = format!("172.{n}.0.0/16");
+                    nw.interfaces.v4.gateway = format!("172.{n}.0.1");
+                    result = create_network(docker, &nw).await;
                 }
-                tracing::warn!(error = %e, "could not create an IPv6 enabled network, falling back to IPv4 only");
-                docker.create_network(network_request(&nw, false)).await?;
+            }
+            result?;
+            if nw.interfaces.v4.subnet != config.get().docker.network.interfaces.v4.subnet {
+                tracing::warn!(subnet = %nw.interfaces.v4.subnet, "{DEFAULT_SUBNET} is in use by another network on this machine, using the next free one");
+                config.update(|c| c.docker.network.interfaces.v4 = nw.interfaces.v4.clone());
             }
             if nw.driver != "host" && nw.driver != "overlay" && nw.driver != "weavemesh" {
                 config.update(|c| {

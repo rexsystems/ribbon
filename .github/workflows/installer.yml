@@ -76,7 +76,10 @@ jobs:
       - run: chmod +x bin/*
       - name: On the runner
         if: ${{ !matrix.image }}
-        run: sudo python3 tests/installer/wizard.py ${{ matrix.scenario }} --binaries bin
+        # It comes with MySQL 8, whose root user has a password.
+        run: |
+          printf '[client]\npassword=root\n' | sudo tee /root/.my.cnf >/dev/null && sudo chmod 600 /root/.my.cnf
+          sudo python3 tests/installer/wizard.py ${{ matrix.scenario }} --binaries bin
       - name: In a container with systemd
         if: ${{ matrix.image }}
         run: |
