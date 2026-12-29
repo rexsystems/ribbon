@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
+import { Activity, Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
 import { useServer } from './context';
 import { EulaPrompt } from './EulaPrompt';
 import { AppPanel } from './AppPanel';
@@ -190,7 +190,6 @@ export default function Console() {
         sub={s.description || undefined}
         actions={
           <>
-            <ServerStatus status={s.status} state={socket.connected.value ? state : null} suspended={s.is_suspended} transferring={s.is_transferring} />
             <div class="btn-group">
               {can('control.start') ? (
                 <Button size="sm" disabled={blocked || state !== 'offline'} onClick={() => power('start')}>
@@ -228,6 +227,7 @@ export default function Console() {
           <CommandInput serverId={id} disabled={!can('control.console') || !socket.connected.value || state === 'offline'} onSend={(c) => socket.command(c)} offline={state === 'offline'} />
         </div>
         <div class="panel stat-side">
+          <StatRow icon={Activity} label="Status" value={<ServerStatus status={s.status} state={socket.connected.value ? state : null} suspended={s.is_suspended} transferring={s.is_transferring} />} />
           <StatRow icon={Globe} label="Address" value={alloc ? <span class="mono">{ipPort(alloc.ip, alloc.port, alloc.ip_alias)}</span> : '—'} />
           <StatRow icon={Clock} label="Uptime" value={running && stats?.uptime ? uptime(stats.uptime) : state === 'offline' ? 'Offline' : '—'} />
           <StatRow icon={Cpu} label="CPU" value={running && stats ? <Tween value={stats.cpu_absolute} format={(n) => pct(n)} /> : '—'} limit={s.limits.cpu ? `${s.limits.cpu}%` : 'Unlimited'} meter={running && stats ? [stats.cpu_absolute, s.limits.cpu || 100] : undefined} />
