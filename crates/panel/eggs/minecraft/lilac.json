@@ -1,0 +1,52 @@
+{
+    "_comment": "From github.com/rexsystems/lilac-rust, which has the same egg for Pterodactyl",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-20T00:00:00+00:00",
+    "name": "Lilac",
+    "author": "145327583+alexutzerion5@users.noreply.github.com",
+    "description": "Lilac: a Minecraft proxy written in Rust, like BungeeCord or Velocity, for 1.7.2 to 26.4.1, with antibot, AntiVPN, firewall and plugins built in.",
+    "features": null,
+    "docker_images": {
+        "Debian": "ghcr.io/pterodactyl/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./lilac --config lilac.yml --data data --bind 0.0.0.0:{{SERVER_PORT}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"listening on\"\n}",
+        "logs": "{}",
+        "stop": "stop"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# Lilac installer for Pterodactyl. Runs in the install container with the\n# server's files at /mnt/server.\n#\n# LILAC_VERSION  \"latest\" (newest release), a release tag like \"v0.1.0\",\n#                or a branch name like \"main\" to build from source.\nset -euo pipefail\n\nREPO=\"rexsystems/lilac-rust\"\nVERSION=\"${LILAC_VERSION:-latest}\"\nDIR=/mnt/server\nmkdir -p \"$DIR\"\ncd \"$DIR\"\n\n# Install whichever of the named tools the install image lacks.\nensure() {\n  local need=()\n  for tool in \"$@\"; do\n    command -v \"$tool\" >/dev/null || need+=(\"$tool\")\n  done\n  if [ ${#need[@]} -gt 0 ]; then\n    apt-get update -qq >/dev/null\n    apt-get install -y -qq --no-install-recommends ca-certificates \"${need[@]}\" >/dev/null\n  fi\n}\nURL=\"${LILAC_URL:-https://github.com/$REPO}\"\n\ncase \"$(uname -m)\" in\n  x86_64|amd64) ASSET=lilac-linux-x86_64 ;;\n  aarch64|arm64) ASSET=lilac-linux-arm64 ;;\n  *) ASSET=\"\" ;;\nesac\n\ndownload_release() {\n  local from=\"$URL/releases/download/$VERSION\"\n  [ \"$VERSION\" = \"latest\" ] && from=\"$URL/releases/latest/download\"\n  echo \"Downloading $ASSET ($VERSION)\"\n  curl -fsSL --retry 3 -o lilac.new \"$from/$ASSET\" || return 1\n}\n\n# Memory this container may use, in MB. Panels give installers 1 GB unless told otherwise.\nmemory_mb() {\n  local bytes=max file\n  for file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do\n    if [ -r \"$file\" ]; then\n      bytes=$(cat \"$file\")\n      break\n    fi\n  done\n  local total\n  total=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)\n  if [[ \"$bytes\" =~ ^[0-9]+$ ]] && [ $((bytes / 1048576)) -lt \"$total\" ]; then\n    echo $((bytes / 1048576))\n  else\n    echo \"$total\"\n  fi\n}\n\nbuild_from_source() {\n  local ref=\"$VERSION\"\n  [ \"$ref\" = \"latest\" ] && ref=main\n  echo \"Building Lilac from source ($REPO @ $ref). This takes a few minutes.\"\n  ensure git\n  if ! command -v cargo >/dev/null; then\n    echo \"cargo is missing: use a Rust install image (rust:1-bookworm).\" >&2\n    return 1\n  fi\n  local src\n  src=$(mktemp -d)\n  git clone -q --depth 1 --branch \"$ref\" \"$URL.git\" \"$src\"\n  # Lighter than the full release profile, so it fits the install container's memory.\n  local memory options=()\n  memory=$(memory_mb)\n  if [ \"$memory\" -ge 2500 ]; then\n    export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16\n    # The biggest steps take about 1.7 GB each.\n    export CARGO_BUILD_JOBS=$((memory / 2500))\n  else\n    echo \"Only $memory MB of memory: building without support for .wasm plugins (such as LilacAuth).\"\n    echo \"Lua plugins work. For .wasm plugins install a release, or give installers 2.5 GB:\"\n    echo \"docker.installer_limits.memory in /etc/pterodactyl/config.yml on the node.\"\n    export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_BUILD_JOBS=1\n    options=(--no-default-features --config \"profile.release.package.lilac.codegen-units=1\")\n  fi\n  (cd \"$src\" && cargo build --release --locked -p lilac \"${options[@]}\")\n  cp \"$src/target/release/lilac\" lilac.new\n  rm -rf \"$src\"\n}\n\nensure curl\nif [ \"$(curl -sL -o /dev/null -w '%{http_code}' \"$URL\" || true)\" = 404 ]; then\n  echo \"Lilac can't be installed yet: github.com/$REPO isn't public.\" >&2\n  exit 1\nfi\n\nif [ \"$VERSION\" = \"latest\" ] || [[ \"$VERSION\" == v* ]]; then\n  if [ -z \"$ASSET\" ] || ! download_release; then\n    echo \"No ready-made binary for this machine in the release, so building it instead.\"\n    build_from_source\n  fi\nelse\n  build_from_source\nfi\n\nchmod +x lilac.new\nmv -f lilac.new lilac\n./lilac --version\n\n# lilac.yml and the plugins folder are created on the first start and are\n# kept on reinstall, so updating never touches your settings.\necho \"Lilac installed. Start the server to create lilac.yml and the plugins folder.\"\n",
+            "container": "rust:1-bookworm",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Lilac version",
+            "description": "\"latest\" for the newest release, a release tag such as v0.1.0, or a branch such as main to build from source. Reinstall the server to update; lilac.yml and plugins are kept.",
+            "env_variable": "LILAC_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Log level",
+            "description": "How much Lilac writes to the console: error, warn, info or debug.",
+            "env_variable": "RUST_LOG",
+            "default_value": "info",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:error,warn,info,debug,trace",
+            "field_type": "text"
+        }
+    ]
+}
