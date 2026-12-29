@@ -19,6 +19,21 @@ export default function Startup() {
   useEffect(() => setImage(data.server.docker_image), [data.server.docker_image]);
   const editable = can('startup.update');
 
+  const saveImage = async (next: string) => {
+    setImage(next);
+    setSavingImage(true);
+    try {
+      await api.setImage(id, next);
+      mutateServer((p) => ({ ...p, server: { ...p.server, docker_image: next } }));
+      toast('Docker image updated. Restart the server to use it.');
+    } catch (e) {
+      setImage(data.server.docker_image);
+      toast.error(e);
+    } finally {
+      setSavingImage(false);
+    }
+  };
+
   if (loading && !info) return <Loading />;
   const images = Object.entries(info?.docker_images || {});
   const customImage = !images.some(([, v]) => v === data.server.docker_image);
@@ -46,30 +61,8 @@ export default function Startup() {
             <Panel title="Docker image">
               {images.length && !customImage && can('startup.docker-image') ? (
                 <div class="stack-sm">
-                  <Select value={image} onValue={setImage} options={images.map(([label, value]) => ({ value, label }))} aria-label="Docker image" />
-                  <div class="row">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      class="right"
-                      disabled={image === data.server.docker_image}
-                      loading={savingImage}
-                      onClick={async () => {
-                        setSavingImage(true);
-                        try {
-                          await api.setImage(id, image);
-                          mutateServer((p) => ({ ...p, server: { ...p.server, docker_image: image } }));
-                          toast('Docker image updated. Restart the server to use it.');
-                        } catch (e) {
-                          toast.error(e);
-                        } finally {
-                          setSavingImage(false);
-                        }
-                      }}
-                    >
-                      Apply
-                    </Button>
-                  </div>
+                  <Select value={image} onValue={saveImage} disabled={savingImage} options={images.map(([label, value]) => ({ value, label }))} aria-label="Docker image" />
+                  <p class="faint xs">{savingImage ? 'Saving' : 'Saved as you pick. Used from the next start.'}</p>
                 </div>
               ) : (
                 <div class="stack-sm">
