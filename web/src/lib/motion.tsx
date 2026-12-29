@@ -7,16 +7,64 @@ export const reducedMotion = () => !!mq?.matches;
 
 export const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
-/** Soft fade-and-rise on an element (route changes, panels). */
+/** Soft fade (and optional rise) on an element. */
 export function enter(el: Element | null | undefined, opts: { y?: number; duration?: number } = {}) {
   if (!el || reducedMotion() || typeof (el as HTMLElement).animate !== 'function') return;
+  const y = opts.y ?? 0;
   (el as HTMLElement).animate(
-    [
-      { opacity: 0, transform: `translateY(${opts.y ?? 6}px)` },
-      { opacity: 1, transform: 'none' },
-    ],
-    { duration: opts.duration ?? 220, easing: EASE_OUT }
+    y ? [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }] : [{ opacity: 0.001 }, { opacity: 1 }],
+    { duration: opts.duration ?? 160, easing: EASE_OUT }
   );
+}
+
+// Back/forward keeps the browser's scroll position; any other navigation
+// starts the new page at the top instead of wherever the old one was.
+let popped = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => {
+    popped = true;
+    setTimeout(() => (popped = false), 0);
+  });
+}
+
+/**
+ * Page transitions for a content area: a short fade when the path changes, and
+ * the same fade when a page that was still loading gets its data, so content
+ * never pops in. Cached pages render at once with no spinner.
+ */
+export function usePageMotion<T extends HTMLElement>(key: unknown) {
+  const ref = useRef<T>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (!popped) window.scrollTo({ top: 0 });
+    enter(ref.current);
+  }, [key]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof MutationObserver === 'undefined') return;
+    let last = 0;
+    const isPlaceholder = (n: Node) => n instanceof HTMLElement && (n.matches('.loading-block, .skeleton-rows') || !!n.querySelector('.loading-block, .skeleton-rows'));
+    const obs = new MutationObserver((records) => {
+      for (const r of records) {
+        if ([...r.removedNodes].some(isPlaceholder)) {
+          const now = performance.now();
+          if (now - last > 250) {
+            last = now;
+            const target = r.target as HTMLElement;
+            enter(target === el ? el : target);
+          }
+          return;
+        }
+      }
+    });
+    obs.observe(el, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, []);
+  return ref;
 }
 
 /** Replays `enter` on the returned ref whenever `key` changes (not on first mount unless `initial`). */

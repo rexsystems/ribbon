@@ -120,7 +120,16 @@ export function UserPicker({ value, onChange, label = 'Owner', error, initial }:
   );
 }
 
+/** A number field that may be left empty: '' becomes null. */
+export function optNum(v: string | number | null | undefined): number | null {
+  if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) return null;
+  const n = Number(v);
+  return isFinite(n) ? n : null;
+}
+
 export function num(v: string | number | null | undefined, fallback = 0): number {
+  // Number('') is 0, which would turn an empty optional field into a real value.
+  if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) return fallback;
   const n = Number(v);
   return isFinite(n) ? n : fallback;
 }

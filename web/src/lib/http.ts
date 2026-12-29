@@ -1,3 +1,4 @@
+import { notifyChanged } from './hooks';
 // Minimal fetch wrapper that behaves like the axios setup Pterodactyl clients expect:
 // session cookies, XHR header, JSON accept and the XSRF token header on writes.
 
@@ -111,6 +112,7 @@ export async function request<T = any>(method: string, url: string, opts: Reques
   }
   clearTimeout(timer);
 
+  if (res.ok && method !== 'GET' && method !== 'HEAD' && !url.includes('/auth/')) notifyChanged();
   if (res.status === 204) return undefined as T;
   const ctype = res.headers.get('content-type') || '';
   const raw = await res.text();

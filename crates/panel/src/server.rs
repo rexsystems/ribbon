@@ -45,6 +45,11 @@ pub async fn serve(state: AppState) -> anyhow::Result<()> {
     let app = router(state.clone());
     crate::api::client::start_background(state.clone());
     crate::update::spawn_checker(state.clone());
+    match crate::services::locations::ensure_default(&state.db).await {
+        Ok(true) => tracing::info!("created the \"Default\" location"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("couldn't create the default location: {e:#}"),
+    }
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(
         "Ribbon {} listening on http://{addr} (APP_URL {})",

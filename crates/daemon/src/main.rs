@@ -93,6 +93,12 @@ enum Command {
         /// Skip TLS certificate verification when talking to the panel.
         #[arg(long)]
         allow_insecure: bool,
+        /// Listen on this address instead of the panel's daemon port, e.g.
+        /// 127.0.0.1:8080 behind Cloudflare Tunnel or a reverse proxy on the
+        /// same machine. Also sets ignore_panel_config_updates, so saving the
+        /// node in the panel doesn't move it back.
+        #[arg(long, value_name = "HOST:PORT")]
+        listen: Option<String>,
     },
     /// Print diagnostic information about this node and optionally upload it
     /// to a hastebin server to share it (like Wings' `diagnostics`).
@@ -186,9 +192,24 @@ fn main() {
                 config_path,
                 overwrite,
                 allow_insecure,
+                listen,
             }) => {
                 let target = config_path.unwrap_or_else(|| cli.config.clone());
-                configure(panel_url, token, node, &target, overwrite, allow_insecure).await
+                match listen.as_deref().map(parse_listen_flag).transpose() {
+                    Ok(listen) => {
+                        configure(
+                            panel_url,
+                            token,
+                            node,
+                            &target,
+                            overwrite,
+                            allow_insecure,
+                            listen,
+                        )
+                        .await
+                    }
+                    Err(e) => Err(e),
+                }
             }
             Some(Command::Diagnostics {
                 upload,
@@ -770,6 +791,7 @@ async fn configure(
     target: &Path,
     overwrite: bool,
     allow_insecure: bool,
+    listen: Option<(String, u16)>,
 ) -> anyhow::Result<()> {
     if target.exists() && !overwrite {
         let a = prompt("Override existing configuration file? [y/N]: ")?;
@@ -815,7 +837,16 @@ async fn configure(
         .await
         .context("failed to fetch configuration from the panel")?;
     let status = res.status();
+    let challenged = remote::is_cloudflare_challenge(res.headers());
     let body = res.bytes().await?;
+    if challenged || remote::looks_like_cloudflare_challenge(&String::from_utf8_lossy(&body)) {
+        anyhow::bail!(
+            "Cloudflare answered with a bot check instead of the panel (HTTP {status}). \
+             Turn off Bot Fight Mode for the panel's domain, or add an IP Access rule that \
+             allows this machine's IP, then run this again. See the Cloudflare Tunnel guide \
+             in the Ribbon docs."
+        );
+    }
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         anyhow::bail!("the panel rejected the API token");
     }
@@ -833,10 +864,18 @@ async fn configure(
     } else {
         Configuration::default()
     };
+    // A node set to a local address earlier keeps it unless asked otherwise.
+    let kept = (cfg.ignore_panel_config_updates && listen.is_none())
+        .then(|| (cfg.api.host.clone(), cfg.api.port));
     let mut merged = serde_json::to_value(cfg.panel_configuration())?;
     merge_json(&mut merged, incoming.clone());
     let p: config::PanelConfiguration = serde_json::from_value(merged)?;
     cfg.apply_panel_configuration(p);
+    if let Some((host, port)) = listen.or(kept) {
+        cfg.api.host = host;
+        cfg.api.port = port;
+        cfg.ignore_panel_config_updates = true;
+    }
     // Wings applies the panel's whole document, including the node's data directory.
     if let Some(d) = incoming
         .pointer("/system/data")
@@ -861,6 +900,24 @@ async fn configure(
         target.display()
     );
     Ok(())
+}
+
+/// `127.0.0.1:8080`, `[::1]:8080` or a bare port (meaning 127.0.0.1).
+fn parse_listen_flag(s: &str) -> anyhow::Result<(String, u16)> {
+    let s = s.trim();
+    if let Ok(port) = s.parse::<u16>() {
+        return Ok(("127.0.0.1".into(), port));
+    }
+    let (host, port) = s
+        .rsplit_once(':')
+        .ok_or_else(|| anyhow::anyhow!("--listen must look like 127.0.0.1:8080"))?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| anyhow::anyhow!("--listen has an invalid port: {port}"))?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.parse::<std::net::IpAddr>()
+        .map_err(|_| anyhow::anyhow!("--listen needs an IP address, not {host}"))?;
+    Ok((host.to_string(), port))
 }
 
 fn merge_json(dst: &mut serde_json::Value, src: serde_json::Value) {
@@ -1018,6 +1075,35 @@ async fn upload_report(base: &str, text: String) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listen_addresses() {
+        assert_eq!(
+            parse_listen_flag("8080").unwrap(),
+            ("127.0.0.1".into(), 8080)
+        );
+        assert_eq!(
+            parse_listen_flag("127.0.0.1:9000").unwrap(),
+            ("127.0.0.1".into(), 9000)
+        );
+        assert_eq!(
+            parse_listen_flag("[::1]:8080").unwrap(),
+            ("::1".into(), 8080)
+        );
+        assert!(parse_listen_flag("node.example.com:8080").is_err());
+        assert!(parse_listen_flag("127.0.0.1:99999").is_err());
+    }
+
+    #[test]
+    fn cloudflare_challenge_detection() {
+        let mut h = reqwest::header::HeaderMap::new();
+        assert!(!remote::is_cloudflare_challenge(&h));
+        h.insert("cf-mitigated", "challenge".parse().unwrap());
+        assert!(remote::is_cloudflare_challenge(&h));
+        let page = "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body><script src=\"/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1\"></script></body></html>";
+        assert!(remote::looks_like_cloudflare_challenge(page));
+        assert!(!remote::looks_like_cloudflare_challenge("{\"errors\":[]}"));
+    }
 
     #[test]
     fn merge_overrides_nested() {

@@ -26,6 +26,7 @@ MIGRATE_NODE=0
 MODE_UPDATE=0
 LOCAL_ONLY=0
 PORT=""
+NODE_PORT=""
 DOMAIN=""
 EMAIL=""
 SSL="auto"            # auto | yes | no
@@ -69,6 +70,9 @@ Panel options:
   --local-only            Only listen on 127.0.0.1 (a free port, or --port) and set up no web
                           server or certificate. For Cloudflare Tunnel or your own proxy.
   --port PORT             Port for --local-only (default: 8100, or a free one if it's taken).
+                          With --node --local-only, ribbon-wings listens on 127.0.0.1:8080
+                          (or --node-port) for a tunnel or proxy on the same machine.
+  --node-port PORT        ribbon-wings' local port with --local-only (default: 8080).
   --email ADDR            Email for Let's Encrypt and the first admin account.
   --ssl auto|yes|no       Get a Let's Encrypt certificate (auto = yes when --email is set).
   --webserver nginx|none  Reverse proxy to set up (default nginx).
@@ -103,6 +107,7 @@ while [ $# -gt 0 ]; do
     --update) MODE_UPDATE=1 ;;
     --local-only|--tunnel) LOCAL_ONLY=1 ;;
     --port) PORT="$2"; shift ;;
+    --node-port) NODE_PORT="$2"; shift ;;
     --domain) DOMAIN="$2"; shift ;;
     --email) EMAIL="$2"; shift ;;
     --ssl) SSL="$2"; shift ;;
@@ -529,8 +534,22 @@ install_node() {
   fetch_binary ribbon-wings
   mkdir -p /etc/pterodactyl /var/run/wings
   if [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
-    "$BIN_DIR/ribbon-wings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override
+    local listen_args=()
+    if [ "$LOCAL_ONLY" = 1 ]; then
+      local np="${NODE_PORT:-}"
+      [ -z "$np" ] && [ "$MODE_PANEL" = 0 ] && np="$PORT"
+      [ -z "$np" ] && np=8080
+      case "$np" in *[!0-9]*) die "--node-port must be a number" ;; esac
+      listen_args=(--listen "127.0.0.1:$np")
+    fi
+    "$BIN_DIR/ribbon-wings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override "${listen_args[@]}"
     ok "Fetched this node's configuration from $PANEL_URL"
+    if [ "$LOCAL_ONLY" = 1 ]; then
+      ok "ribbon-wings listens on http://127.0.0.1:$np (only reachable from this machine)"
+      printf '\n  Point a second tunnel hostname (e.g. node.example.com) at:  http://127.0.0.1:%s\n' "$np"
+      printf '  In the panel, set the node to that FQDN, SSL on, Behind a proxy on, daemon port 443.\n'
+      printf '  Keep the SFTP port (2022) and your game ports open: they do not go through the tunnel.\n\n'
+    fi
   elif [ ! -f /etc/pterodactyl/config.yml ]; then
     warn "No /etc/pterodactyl/config.yml yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
   fi

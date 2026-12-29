@@ -232,13 +232,29 @@ function NodeForm({ node, onSaved, submitLabel }: { node?: Node; onSaved: (n: No
   );
 }
 
+// A deploy key made right after a node is created, shown once on its
+// Configuration tab. Kept in memory only, like the Generate token result.
+const freshDeployKeys = new Map<number, string>();
+
+function createDeployKey(node: Node) {
+  return apiKeys.create({ memo: `Auto-deploy for node ${node.name}`, description: `Auto-deploy for node ${node.name}`, allowed_ips: [], r_nodes: 3 });
+}
+
 export function NodeCreate() {
   useTitle('New node');
   const [, navigate] = useLocation();
+  const onSaved = async (n: Node) => {
+    try {
+      freshDeployKeys.set(n.id, (await createDeployKey(n)).secret);
+    } catch {
+      /* the Configuration tab still has Generate token */
+    }
+    navigate(`/admin/nodes/${n.id}/configuration`);
+  };
   return (
     <div>
       <PageHead back={{ href: '/admin/nodes', label: 'Nodes' }} title="New node" />
-      <NodeForm submitLabel="Create node" onSaved={(n) => navigate(`/admin/nodes/${n.id}/configuration`)} />
+      <NodeForm submitLabel="Create node" onSaved={onSaved} />
     </div>
   );
 }
@@ -416,21 +432,27 @@ function NodeAbout({ node }: { node: Node }) {
 function NodeConfiguration({ node }: { node: Node }) {
   const { data, error, loading, reload, mutate } = useApi(`admin:node-config:${node.id}`, () => api.configuration(node.id));
   const yaml = useMemo(() => (data ? toYaml(data) : ''), [data]);
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => {
+    const k = freshDeployKeys.get(node.id) ?? null;
+    freshDeployKeys.delete(node.id);
+    return k;
+  });
   const [tokenErr, setTokenErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const origin = location.origin;
-  const key = token || '<APPLICATION_API_KEY>';
-  const configure = `ribbon-wings configure --panel-url ${origin} --token ${key} --node ${node.id}`;
-  const install = `curl -sSL ${origin}/install.sh | bash -s -- --node --node-id ${node.id} --panel-url ${origin} --token ${key}`;
+  // Behind a proxy (Cloudflare Tunnel, nginx on the node), the daemon listens on 127.0.0.1:8080.
+  const local = node.behind_proxy;
+  const configure = token ? `ribbon-wings configure --panel-url ${origin} --token ${token} --node ${node.id}${local ? ' --listen 127.0.0.1:8080' : ''}` : '';
+  // The script comes from the GitHub release, not this panel: a CDN bot check in
+  // front of the panel would otherwise hand bash an HTML page.
+  const install = token ? `curl -fsSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --node --node-id ${node.id} --panel-url ${origin} --token ${token}${local ? ' --local-only' : ''}` : '';
 
   const generate = async () => {
     setBusy(true);
     setTokenErr(null);
     try {
-      const r = await apiKeys.create({ memo: `Auto-deploy for node ${node.name}`, description: `Auto-deploy for node ${node.name}`, allowed_ips: [], r_nodes: 1 });
-      setToken(r.secret);
+      setToken((await createDeployKey(node)).secret);
     } catch (e) {
       setTokenErr(e);
     } finally {
@@ -448,13 +470,22 @@ function NodeConfiguration({ node }: { node: Node }) {
         <div class="stack">
           <Panel title="Auto-deploy" sub="Configure the daemon with one command.">
             <div class="stack-sm">
-              <p class="small muted">Generate a token, then run this on the node. It writes the configuration file for you.</p>
-              <CodeBox text={configure} />
-              <div class="field">
-                <span class="label">Fresh machine</span>
-                <CodeBox text={install} />
-                <span class="help">Run as root (or with sudo in front of bash). Installs the daemon and its dependencies, then configures it.</span>
-              </div>
+              {token ? (
+                <>
+                  <p class="small muted">Run this on the node, as root. It writes the configuration file for you.</p>
+                  <CodeBox text={configure} />
+                  <div class="field">
+                    <span class="label">Fresh machine</span>
+                    <CodeBox text={install} />
+                    <span class="help">
+                      Run as root (or put sudo in front of bash). Installs Docker and the daemon, then configures it.
+                      {local ? ' Behind a proxy, the daemon listens on 127.0.0.1:8080: point your tunnel or proxy there.' : ''}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <p class="small muted">Generate a token to get the commands that install and configure this node. The token is an application API key that can read and write nodes, which the node configuration endpoint needs.</p>
+              )}
               {tokenErr ? <ErrorBlock error={tokenErr} /> : null}
               {token ? (
                 <Alert kind="ok">Token created. It is only shown in these commands, so copy them now.</Alert>

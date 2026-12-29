@@ -4,6 +4,7 @@ import { useApi, useTitle } from '@/lib/hooks';
 import { loadConfig } from '@/lib/store';
 import { toast } from '@/lib/toast';
 import { Button, ErrorBlock, Input, Loading, PageHead, Panel, Select, Switch, useForm } from '@/components/ui';
+import { optNum } from './common';
 
 const empty: Settings = {
   app_name: '',
@@ -30,7 +31,19 @@ export default function PanelSettings() {
   const v = f.values;
 
   const onSubmit = f.submit(async (vals) => {
-    const body: Partial<Settings> = { ...vals, require_2fa: Number(vals.require_2fa), allocation_auto_start: Number(vals.allocation_auto_start), allocation_auto_end: Number(vals.allocation_auto_end) };
+    const start = optNum(vals.allocation_auto_start as any);
+    const end = optNum(vals.allocation_auto_end as any);
+    // The port range only matters while automatic allocations are on.
+    if (vals.allocation_auto_enabled) {
+      const errs: Record<string, string> = {};
+      if (start === null) errs.allocation_auto_start = 'Set the first port of the range.';
+      if (end === null) errs.allocation_auto_end = 'Set the last port of the range.';
+      if (Object.keys(errs).length) {
+        f.setErrors(errs);
+        throw new Error('Set the port range for automatic allocations.');
+      }
+    }
+    const body: Partial<Settings> = { ...vals, require_2fa: Number(vals.require_2fa), allocation_auto_start: start as any, allocation_auto_end: end as any };
     if (!body.recaptcha_secret_key) delete body.recaptcha_secret_key;
     await api.update(body);
     await loadConfig();
@@ -95,8 +108,8 @@ export default function PanelSettings() {
             <div class="stack-sm">
               <Switch checked={!!v.allocation_auto_enabled} onChange={f.set('allocation_auto_enabled')} label="Create allocations automatically when a user adds one" />
               <div class="form-grid">
-                <Input label="Port range start" type="number" min={1024} max={65535} value={v.allocation_auto_start} onValue={(x) => f.set('allocation_auto_start')(Number(x))} error={f.errors.allocation_auto_start} />
-                <Input label="Port range end" type="number" min={1024} max={65535} value={v.allocation_auto_end} onValue={(x) => f.set('allocation_auto_end')(Number(x))} error={f.errors.allocation_auto_end} />
+                <Input label="Port range start" type="number" min={1024} max={65535} value={v.allocation_auto_start ?? ''} onValue={(x) => f.set('allocation_auto_start')(optNum(x) as any)} error={f.errors.allocation_auto_start} placeholder="25565" help={v.allocation_auto_enabled ? undefined : 'Only needed when automatic allocations are on.'} />
+                <Input label="Port range end" type="number" min={1024} max={65535} value={v.allocation_auto_end ?? ''} onValue={(x) => f.set('allocation_auto_end')(optNum(x) as any)} error={f.errors.allocation_auto_end} placeholder="25665" />
               </div>
             </div>
           </Panel>

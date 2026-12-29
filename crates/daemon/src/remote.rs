@@ -18,8 +18,26 @@ pub enum RemoteError {
     },
     #[error("remote: {0}")]
     Transport(String),
+    #[error("remote: Cloudflare answered with a bot check instead of the panel (HTTP/{0}). Turn off Bot Fight Mode for the panel's domain, or add an IP Access rule that allows this node's IP. See the Cloudflare Tunnel guide in the Ribbon docs.")]
+    CloudflareChallenge(u16),
     #[error("remote: could not unmarshal response: {0}")]
     Decode(String),
+}
+
+/// Cloudflare marks the answers of its bot checks (Bot Fight Mode, managed
+/// challenges) with `cf-mitigated: challenge`.
+pub fn is_cloudflare_challenge(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get("cf-mitigated")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("challenge"))
+}
+
+/// The challenge page itself, for proxies that drop the header.
+pub fn looks_like_cloudflare_challenge(body: &str) -> bool {
+    let head = &body[..body.len().min(16 * 1024)];
+    head.contains("challenge-platform")
+        || (head.contains("<title>Just a moment...</title>") && head.contains("cloudflare"))
 }
 
 impl RemoteError {
@@ -168,7 +186,11 @@ impl Client {
                         return Ok(res);
                     }
                     let code = status.as_u16();
+                    let challenged = is_cloudflare_challenge(res.headers());
                     let text = res.text().await.unwrap_or_default();
+                    if challenged || looks_like_cloudflare_challenge(&text) {
+                        return Err(RemoteError::CloudflareChallenge(code));
+                    }
                     let e = parse_error(code, &text);
                     if (400..500).contains(&code) {
                         return Err(e);

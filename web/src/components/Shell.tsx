@@ -6,7 +6,7 @@ import { config, theme, toggleTheme, user } from '@/lib/store';
 import { toasts, dismiss } from '@/lib/toast';
 import { ago, cls, initials } from '@/lib/format';
 import { md5 } from '@/lib/md5';
-import { useEnterOn } from '@/lib/motion';
+import { useEnterOn, usePageMotion } from '@/lib/motion';
 import { serverIndex, loadServerIndex, powerStates, refreshPowerStates, nodeHealth, refreshNodeHealth, currentServer } from '@/lib/servers';
 import { Menu, Button } from './ui';
 import { Mark, Wordmark } from './Logo';
@@ -462,7 +462,7 @@ export function Sidebar({ head, groups }: { head?: ComponentChildren; groups: { 
 /** `<main>` of a shell: its content fades in softly whenever the path changes. */
 export function ShellMain({ children, class: c }: { children: ComponentChildren; class?: string }) {
   const [loc] = useLocation();
-  const ref = useEnterOn<HTMLElement>(loc);
+  const ref = usePageMotion<HTMLElement>(loc);
   return (
     <main class={cls('content', c)} ref={ref}>
       {children}
@@ -486,6 +486,6 @@ export function SectionFade({ children }: { children: ComponentChildren }) {
 /** Plain wrapper that fades in on every path change (tab panels outside a shell). */
 export function PathFade({ children }: { children: ComponentChildren }) {
   const [loc] = useLocation();
-  const ref = useEnterOn<HTMLDivElement>(loc);
+  const ref = usePageMotion<HTMLDivElement>(loc);
   return <div ref={ref}>{children}</div>;
 }

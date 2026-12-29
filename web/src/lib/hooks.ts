@@ -10,6 +10,38 @@ export function invalidate(prefix: string) {
   for (const [key, set] of listeners) if (key.startsWith(prefix)) set.forEach((fn) => fn());
 }
 
+// Lists made in one place (a location in another tab, an egg in another page)
+// show up everywhere else: every mounted useApi refetches when the tab comes
+// back into view, and right away when another tab of the panel changed
+// something. Data is swapped in place, so forms keep what was typed and
+// selected, and nothing flashes because the cached copy stays on screen.
+let lastRefresh = 0;
+export function refreshAll(force = false) {
+  const now = Date.now();
+  if (!force && now - lastRefresh < 2000) return;
+  lastRefresh = now;
+  for (const set of listeners.values()) set.forEach((fn) => fn());
+}
+
+const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ribbon-data') : null;
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+/** Called after a successful change: tell the panel's other tabs to refetch. */
+export function notifyChanged() {
+  if (!channel || notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    channel.postMessage('changed');
+  }, 150);
+}
+
+if (typeof window !== 'undefined') {
+  channel?.addEventListener('message', () => refreshAll(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshAll();
+  });
+  window.addEventListener('focus', () => refreshAll());
+}
+
 export function setCache<T>(key: string, value: T) {
   cache.set(key, value);
 }
