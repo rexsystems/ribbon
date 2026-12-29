@@ -148,8 +148,13 @@ fi
 command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || SKIP_SYSTEMD=1
 
 # ---------------------------------------------------------------- system info
-. /etc/os-release 2>/dev/null || die "Can't read /etc/os-release"
-case "${ID}:${ID_LIKE:-}" in
+# Read os-release in a subshell: it defines VERSION, which would replace the
+# release this script is asked to install.
+[ -r /etc/os-release ] || die "Can't read /etc/os-release"
+OS_ID="$(. /etc/os-release; printf '%s' "${ID:-}")"
+OS_LIKE="$(. /etc/os-release; printf '%s' "${ID_LIKE:-}")"
+PRETTY_NAME="$(. /etc/os-release; printf '%s' "${PRETTY_NAME:-$OS_ID}")"
+case "${OS_ID}:${OS_LIKE}" in
   debian:*|ubuntu:*|*:*debian*) PM="apt" ;;
   fedora:*|rocky:*|almalinux:*|rhel:*|centos:*|*:*rhel*|*:*fedora*) PM="dnf" ;;
   *) die "Unsupported distribution: $PRETTY_NAME (Debian, Ubuntu, Fedora, Rocky, Alma and RHEL are supported)" ;;
