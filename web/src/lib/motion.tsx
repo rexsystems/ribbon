@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
 // Tiny motion helpers. Everything here animates transform/opacity only, never blocks
 // input and turns itself off when the user asks for reduced motion.
@@ -13,7 +13,7 @@ export function enter(el: Element | null | undefined, opts: { y?: number; durati
   const y = opts.y ?? 0;
   (el as HTMLElement).animate(
     y ? [{ opacity: 0, transform: `translateY(${y}px)` }, { opacity: 1, transform: 'none' }] : [{ opacity: 0.001 }, { opacity: 1 }],
-    { duration: opts.duration ?? 160, easing: EASE_OUT }
+    { duration: opts.duration ?? 130, easing: EASE_OUT }
   );
 }
 
@@ -27,33 +27,41 @@ if (typeof window !== 'undefined') {
   });
 }
 
+const PLACEHOLDER = '.loading-block, .skeleton-rows';
+
 /**
- * Page transitions for a content area: a short fade when the path changes, and
- * the same fade when a page that was still loading gets its data, so content
- * never pops in. Cached pages render at once with no spinner.
+ * Page transitions for a content area: one short fade per page. A page that is
+ * ready fades in when the path changes; one that still loads does so when its
+ * data arrives. The fade has to start before the browser paints the new page,
+ * or it shows for a frame, vanishes and fades in again.
  */
 export function usePageMotion<T extends HTMLElement>(key: unknown) {
   const ref = useRef<T>(null);
   const first = useRef(true);
-  useEffect(() => {
+  const last = useRef(0);
+  useLayoutEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
     if (!popped) window.scrollTo({ top: 0 });
-    enter(ref.current);
+    // The routes inside render right after this, still before the paint.
+    queueMicrotask(() => {
+      if (!ref.current || ref.current.querySelector(PLACEHOLDER)) return;
+      last.current = performance.now();
+      enter(ref.current);
+    });
   }, [key]);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof MutationObserver === 'undefined') return;
-    let last = 0;
-    const isPlaceholder = (n: Node) => n instanceof HTMLElement && (n.matches('.loading-block, .skeleton-rows') || !!n.querySelector('.loading-block, .skeleton-rows'));
+    const isPlaceholder = (n: Node) => n instanceof HTMLElement && (n.matches(PLACEHOLDER) || !!n.querySelector(PLACEHOLDER));
     const obs = new MutationObserver((records) => {
       for (const r of records) {
         if ([...r.removedNodes].some(isPlaceholder)) {
           const now = performance.now();
-          if (now - last > 250) {
-            last = now;
+          if (now - last.current > 250) {
+            last.current = now;
             const target = r.target as HTMLElement;
             enter(target === el ? el : target);
           }
@@ -71,7 +79,7 @@ export function usePageMotion<T extends HTMLElement>(key: unknown) {
 export function useEnterOn<T extends HTMLElement>(key: unknown, initial = false) {
   const ref = useRef<T>(null);
   const first = useRef(true);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (first.current) {
       first.current = false;
       if (!initial) return;

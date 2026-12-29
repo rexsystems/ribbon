@@ -481,15 +481,18 @@ export function Empty({ title, children, icon }: { title: ComponentChildren; chi
   );
 }
 
-export function Alert({ kind = 'info', children, title }: { kind?: 'info' | 'danger' | 'warn' | 'ok'; children: ComponentChildren; title?: ComponentChildren }) {
+export function Alert({ kind = 'info', children, title, action }: { kind?: 'info' | 'danger' | 'warn' | 'ok'; children: ComponentChildren; title?: ComponentChildren; action?: ComponentChildren }) {
   const Icon = kind === 'danger' ? CircleAlert : kind === 'warn' ? AlertTriangle : kind === 'ok' ? CheckCircle2 : Info;
   return (
     <div class={`alert ${kind}`} role={kind === 'danger' ? 'alert' : undefined}>
-      <Icon aria-hidden="true" />
-      <div class="grow">
-        {title ? <div style={{ fontWeight: 600, marginBottom: 2 }}>{title}</div> : null}
+      <span class="alert-icon" aria-hidden="true">
+        <Icon />
+      </span>
+      <div class="alert-text">
+        {title ? <div class="alert-title">{title}</div> : null}
         {children}
       </div>
+      {action ? <div class="alert-action">{action}</div> : null}
     </div>
   );
 }
@@ -671,7 +674,7 @@ export function FormModal({ open, onClose, title, submitLabel = 'Save', onSubmit
       <form onSubmit={submit} class="stack">
         {error ? <ErrorBlock error={error} /> : null}
         {toChildArray(children)}
-        <div class="modal-foot" style={{ margin: '0 -20px -16px' }}>
+        <div class="modal-foot" style={{ margin: '20px -20px -16px' }}>
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { Loading, ErrorBlock } from '@/components/ui';
 
 /** Code-split a component without pulling in preact/compat. */
-export function lazy<P extends object>(loader: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> {
+export function lazy<P extends object>(loader: () => Promise<{ default: ComponentType<P> }>): ComponentType<P> & { preload: () => void } {
   let Comp: ComponentType<P> | null = null;
   let promise: Promise<void> | null = null;
   let failure: unknown = null;
@@ -19,7 +19,7 @@ export function lazy<P extends object>(loader: () => Promise<{ default: Componen
         });
     return promise;
   };
-  return function Lazy(props: P) {
+  function Lazy(props: P) {
     const [, force] = useState(0);
     useEffect(() => {
       if (Comp) return;
@@ -32,5 +32,8 @@ export function lazy<P extends object>(loader: () => Promise<{ default: Componen
     if (Comp) return <Comp {...props} />;
     if (failure) return <div class="container"><ErrorBlock error={new Error('Failed to load this page. Reload to try again.')} retry={() => location.reload()} /></div>;
     return <Loading />;
-  };
+  }
+  /** Fetch the code ahead of time, so opening the page doesn't wait for it. */
+  Lazy.preload = () => void load();
+  return Lazy;
 }

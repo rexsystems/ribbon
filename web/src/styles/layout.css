@@ -224,7 +224,7 @@
 }
 @media (max-width: 900px) {
   .shell { flex-direction: column; }
-  .sidebar { position: static; width: auto; height: auto; padding: 10px 14px 0; border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
+  .sidebar { position: static; align-self: stretch; max-width: 100vw; width: auto; height: auto; padding: 10px 14px 0; border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
   .sidebar-title { padding: 6px 4px 8px; margin-bottom: 4px; border-bottom: 0; }
   .side-group { margin: 0; }
   .side-label { display: none; }

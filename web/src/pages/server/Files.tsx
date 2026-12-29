@@ -246,16 +246,16 @@ export default function Files() {
 
       <div class={cls('panel files-panel', dragging && 'dragging')}>
         {sel.length ? (
-          <div class="panel-head selection-bar">
-            <span class="small">{plural(sel.length, 'item')} selected</span>
+          <div class="panel-head selection-bar" ref={watchStuck} role="toolbar" aria-label="Selected files">
+            <span class="small selection-count">{plural(sel.length, 'item')} selected</span>
             <div class="row right">
               {can('file.update') ? (
-                <Button size="sm" onClick={() => setModal({ kind: 'move' })}>
+                <Button size="sm" variant="ghost" onClick={() => setModal({ kind: 'move' })}>
                   <Pencil /> Move
                 </Button>
               ) : null}
               {can('file.archive') ? (
-                <Button size="sm" onClick={() => run(() => api.compress(id, dir, sel), 'Archive created.')}>
+                <Button size="sm" variant="ghost" onClick={() => run(() => api.compress(id, dir, sel), 'Archive created.')}>
                   <Archive /> Compress
                 </Button>
               ) : null}
@@ -554,3 +554,14 @@ function PullModal({ open, onClose, dir, onDone }: { open: boolean; onClose: () 
   );
 }
 
+// The selection bar follows the page once it reaches the top bar; `stuck` gives it
+// a shadow and square corners there.
+let stuckObserver: IntersectionObserver | null = null;
+function watchStuck(el: HTMLElement | null) {
+  stuckObserver?.disconnect();
+  stuckObserver = null;
+  if (!el) return;
+  const top = parseInt(getComputedStyle(el).top, 10) || 0;
+  stuckObserver = new IntersectionObserver(([e]) => el.classList.toggle('stuck', e.intersectionRatio < 1 && e.boundingClientRect.top <= top), { rootMargin: `-${top + 1}px 0px 0px 0px`, threshold: [1] });
+  stuckObserver.observe(el);
+}

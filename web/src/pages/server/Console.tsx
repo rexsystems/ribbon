@@ -5,6 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
 import { useServer } from './context';
+import { EulaPrompt } from './EulaPrompt';
 import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
 import { useTitle } from '@/lib/hooks';
@@ -25,6 +26,9 @@ function termTheme() {
     foreground: v('--text'),
     cursor: v('--text-2'),
     selectionBackground: dark ? 'rgba(240,138,62,0.28)' : 'rgba(204,93,20,0.18)',
+    scrollbarSliderBackground: dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.12)',
+    scrollbarSliderHoverBackground: dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.2)',
+    scrollbarSliderActiveBackground: dark ? 'rgba(255,255,255,0.24)' : 'rgba(0,0,0,0.28)',
     black: dark ? '#1c1f24' : '#2e3338',
     brightBlack: dark ? '#5c6370' : '#7a8088',
     red: dark ? '#e06c75' : '#c83a3a',
@@ -68,6 +72,7 @@ export default function Console() {
       disableStdin: true,
       cursorStyle: 'underline',
       cursorBlink: false,
+      cursorInactiveStyle: 'none',
       allowProposedApi: true,
       theme: termTheme(),
     });
@@ -75,6 +80,7 @@ export default function Console() {
     term.loadAddon(fit);
     term.open(host.current!);
     termRef.current = term;
+    term.write('\x1b[?25l'); // output only: commands are typed in the field below
     const doFit = () => {
       try {
         fit.fit();
@@ -150,6 +156,7 @@ export default function Console() {
 
   return (
     <div class="console-page">
+      <EulaPrompt />
       <PageHead
         title={s.name}
         sub={s.description || undefined}

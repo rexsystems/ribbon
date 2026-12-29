@@ -42,7 +42,12 @@ pub struct ServerContext {
     pub allocations: Vec<Allocation>,
     pub variables: Vec<VariableValue>,
     pub mounts: Vec<Mount>,
+    /// The admin accepted the Minecraft EULA for every server (`EULA_SETTING`).
+    pub accept_eula: bool,
 }
+
+/// `settings` key of "Accept the Minecraft EULA on every server".
+pub const EULA_SETTING: &str = "ribbon:eula:auto_accept";
 
 // ---------------------------------------------------------------- loading
 
@@ -177,6 +182,8 @@ pub async fn load_contexts(db: &Db, servers: Vec<Server>) -> Result<Vec<ServerCo
         });
     }
 
+    let accept_eula = crate::db::setting(db, EULA_SETTING).await?.as_deref() == Some("true");
+
     let mut out = Vec::with_capacity(servers.len());
     for server in servers {
         let egg = eggs.get(&server.egg_id).cloned().ok_or_else(|| {
@@ -213,6 +220,7 @@ pub async fn load_contexts(db: &Db, servers: Vec<Server>) -> Result<Vec<ServerCo
             mounts: mounts.remove(&server.id).unwrap_or_default(),
             variables,
             config_parent,
+            accept_eula,
             egg,
             server,
         });
@@ -390,11 +398,37 @@ pub fn process_configuration(ctx: &ServerContext) -> Value {
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .unwrap_or(Value::Null);
     let stop = inherited(ctx, |e| &e.config_stop).unwrap_or("");
+    let mut configs = replace_placeholders(&configs, &structure);
+    let is_eula = |c: &Value| {
+        c["file"]
+            .as_str()
+            .is_some_and(|f| f.trim_start_matches('/') == "eula.txt")
+    };
+    // Daemons apply these files before every start, stock Wings included.
+    if ctx.accept_eula && has_feature(ctx, "eula") && !configs.iter().any(is_eula) {
+        configs.push(json!({
+            "file": "eula.txt",
+            "parser": "properties",
+            "replace": [{ "match": "eula", "replace_with": "true" }],
+        }));
+    }
     json!({
         "startup": convert_startup(&startup),
         "stop": convert_stop(stop),
-        "configs": replace_placeholders(&configs, &structure),
+        "configs": configs,
     })
+}
+
+/// Whether the egg (or the one it inherits from) lists `feature`.
+fn has_feature(ctx: &ServerContext, feature: &str) -> bool {
+    let features = match (&ctx.egg.features, &ctx.config_parent) {
+        (Some(own), _) => Some(own),
+        (None, Some(parent)) => parent.features.as_ref(),
+        _ => None,
+    };
+    features
+        .and_then(|f| f.0.as_array())
+        .is_some_and(|l| l.iter().any(|v| v == feature))
 }
 
 /// `done` always becomes a list; `strip_ansi` defaults to false.
@@ -679,6 +713,7 @@ mod tests {
             alloc(102, 1, "10.0.0.5", 26002, 11),
         ];
         ServerContext {
+            accept_eula: false,
             server: server(),
             egg: e,
             config_parent: None,
@@ -900,5 +935,28 @@ mod tests {
             convert_startup(&json!({"done": "x", "strip_ansi": null})),
             json!({"done": ["x"], "user_interaction": [], "strip_ansi": false})
         );
+    }
+
+    #[test]
+    fn eula_accepted_for_every_minecraft_server() {
+        let files = |c: &ServerContext| process_configuration(c)["configs"].clone();
+        let mut c = ctx();
+        c.egg.features = Some(Json(json!(["eula", "java_version"])));
+        c.egg.config_files = Some("{}".into());
+        assert_eq!(files(&c), json!([]));
+        c.accept_eula = true;
+        assert_eq!(
+            files(&c),
+            json!([{ "file": "eula.txt", "parser": "properties", "replace": [{ "match": "eula", "replace_with": "true" }] }])
+        );
+        // An egg that writes eula.txt itself keeps its own rule.
+        c.egg.config_files =
+            Some(r#"{"eula.txt":{"parser":"file","find":{"eula":"eula=x"}}}"#.into());
+        assert_eq!(files(&c).as_array().unwrap().len(), 1);
+        assert_eq!(files(&c)[0]["parser"], "file");
+        // Not a Minecraft egg.
+        c.egg.config_files = Some("{}".into());
+        c.egg.features = Some(Json(json!(["steam_disk_space"])));
+        assert_eq!(files(&c), json!([]));
     }
 }

@@ -1,7 +1,7 @@
 import { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Link, useLocation, useRoute } from 'wouter-preact';
-import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check } from 'lucide-preact';
+import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check, CircleAlert, Info } from 'lucide-preact';
 import { config, theme, toggleTheme, user } from '@/lib/store';
 import { toasts, dismiss } from '@/lib/toast';
 import { ago, cls, initials } from '@/lib/format';
@@ -418,6 +418,9 @@ export function Toasts() {
     <div class="toasts" aria-live="polite">
       {toasts.value.map((t) => (
         <div class={cls('toast', t.kind)} key={t.id} role={t.kind === 'danger' ? 'alert' : 'status'}>
+          <span class="toast-icon" aria-hidden="true">
+            {t.kind === 'danger' ? <CircleAlert /> : t.kind === 'ok' ? <Check /> : <Info />}
+          </span>
           <div class="grow">{t.text}</div>
           <button class="btn ghost sm icon" aria-label="Dismiss" onClick={() => dismiss(t.id)}>
             <X />

@@ -14,6 +14,7 @@ use crate::db::{set_setting, setting};
 use crate::error::{as_bool, as_i64, ApiError, ApiResult};
 use crate::fractal::{item, list, ts, ListQuery};
 use crate::models::{ApiKey, DatabaseHost, Mount};
+use crate::services::server_config::EULA_SETTING;
 use crate::state::AppState;
 
 // ---------- overview ----------
@@ -169,6 +170,7 @@ async fn read_settings(st: &AppState) -> ApiResult<Value> {
         "mail_encryption": get("mail:mailers:smtp:encryption").await?.unwrap_or_else(|| st.config.mail.encryption.clone()),
         "mail_username": get("mail:mailers:smtp:username").await?.unwrap_or_else(|| st.config.mail.username.clone()),
         "mail_driver": st.config.mail.mailer,
+        "eula_auto_accept": get(EULA_SETTING).await?.as_deref() == Some("true"),
         "allocation_auto_enabled": truthy_str(&alloc_enabled),
         "client_allocations_enabled": truthy_str(&alloc_enabled),
         "allocation_auto_start": num(start),
@@ -216,6 +218,7 @@ pub async fn settings_update(
         .rules("mail_encryption", "sometimes|nullable|in:tls,ssl")
         .rules("mail_username", "sometimes|nullable|string|max:191")
         .rules("mail_password", "sometimes|nullable|string|max:191")
+        .rules("eula_auto_accept", "sometimes|boolean")
         .rules("allocation_auto_enabled", "sometimes|boolean")
         .rules("client_allocations_enabled", "sometimes|boolean")
         .rules(
@@ -257,6 +260,7 @@ pub async fn settings_update(
         ("mail_encryption", "mail:mailers:smtp:encryption", 0),
         ("mail_username", "mail:mailers:smtp:username", 0),
         ("mail_password", "mail:mailers:smtp:password", 2),
+        ("eula_auto_accept", EULA_SETTING, 1),
         (
             "client_allocations_enabled",
             "pterodactyl:client_features:allocations:enabled",

@@ -215,6 +215,7 @@ export interface PanelSettings {
   recaptcha_secret_key?: string;
   mail_from_address: string;
   mail_from_name: string;
+  eula_auto_accept: boolean;
   allocation_auto_enabled: boolean;
   allocation_auto_start: number;
   allocation_auto_end: number;

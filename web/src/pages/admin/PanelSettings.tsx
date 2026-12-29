@@ -15,6 +15,7 @@ const empty: Settings = {
   recaptcha_secret_key: '',
   mail_from_address: '',
   mail_from_name: '',
+  eula_auto_accept: false,
   allocation_auto_enabled: false,
   allocation_auto_start: 25565,
   allocation_auto_end: 25665,
@@ -102,6 +103,18 @@ export default function PanelSettings() {
                 <Input label="Site key" value={v.recaptcha_site_key} onValue={f.set('recaptcha_site_key')} mono error={f.errors.recaptcha_site_key} />
                 <Input label="Secret key" type="password" value={v.recaptcha_secret_key || ''} onValue={f.set('recaptcha_secret_key')} mono placeholder="Unchanged" autoComplete="off" error={f.errors.recaptcha_secret_key} />
               </div>
+            </div>
+          </Panel>
+          <Panel title="Minecraft" sub="Applies to every server whose egg has the eula feature, each time it starts.">
+            <div class="stack-sm">
+              <Switch checked={!!v.eula_auto_accept} onChange={f.set('eula_auto_accept')} label="Accept the Minecraft EULA on every server automatically" />
+              <p class="faint xs">
+                Turning this on means you agree to the{' '}
+                <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer">
+                  Minecraft EULA
+                </a>{' '}
+                for these servers. When it is off, the console asks the first time a server needs it.
+              </p>
             </div>
           </Panel>
           <Panel title="Allocations" sub="Let users add ports to their own servers from the Network page.">

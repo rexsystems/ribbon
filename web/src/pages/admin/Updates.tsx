@@ -3,7 +3,7 @@ import { Link } from 'wouter-preact';
 import { updates, nodes as nodesApi, UpdateInfo } from '@/api/admin';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
-import { Alert, Badge, Button, CodeBox, ConfirmModal, Empty, ErrorBlock, Loading, PageHead, Panel } from '@/components/ui';
+import { Alert, Badge, Button, CodeBox, ConfirmModal, Empty, ErrorBlock, LinkButton, Loading, PageHead, Panel } from '@/components/ui';
 import { useNodeHealth } from './Overview';
 
 /** Compares dotted versions (`0.1.10` > `0.1.9`); prerelease tags count as older. */
@@ -35,8 +35,16 @@ export function UpdateBanner() {
   const c = info.data?.check;
   if (!c?.update_available) return null;
   return (
-    <Alert kind="info" title={`Ribbon ${c.latest} is available`}>
-      You're on {info.data?.current}. <Link href="/admin/updates">See what's new and update</Link>.
+    <Alert
+      kind="info"
+      title={`Ribbon ${c.latest} is available`}
+      action={
+        <LinkButton href="/admin/updates" size="sm">
+          See what's new
+        </LinkButton>
+      }
+    >
+      This panel is on {info.data?.current}.
     </Alert>
   );
 }

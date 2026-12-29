@@ -46,6 +46,19 @@ export function App() {
     Promise.all([loadConfig(), loadUser()]).finally(() => (booted.value = true));
   }, []);
 
+  // Once the first page is up, fetch the other sections in the background.
+  const signedIn = !!user.value;
+  const admin = !!user.value?.admin;
+  useEffect(() => {
+    if (!signedIn) return;
+    const t = setTimeout(() => {
+      ServerRoutes.preload();
+      AccountRoutes.preload();
+      if (admin) AdminRoutes.preload();
+    }, 800);
+    return () => clearTimeout(t);
+  }, [signedIn, admin]);
+
   if (!booted.value) return <Loading label="" />;
 
   return (

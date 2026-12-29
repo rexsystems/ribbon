@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { EditorState, Compartment, Extension } from '@codemirror/state';
+import { EditorState, Compartment, Extension, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, highlightSpecialChars, rectangularSelection, crosshairCursor, dropCursor } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { findWidget } from './editor/find';
+import { bracketColors, indentUnitOf, richEditing } from './editor/extras';
 import { HighlightStyle, syntaxHighlighting, indentOnInput, bracketMatching, foldGutter, foldKeymap, StreamLanguage, StreamParser } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 
@@ -78,7 +80,7 @@ const legacy = (p: Promise<StreamParser<unknown>>) => p.then((parser) => StreamL
 async function loadLanguage(lang: string): Promise<Extension> {
   switch (lang) {
     case 'json':
-      return (await import('@codemirror/lang-json')).json();
+      return import('./editor/json').then((m) => m.jsonWithErrors());
     case 'yaml':
       return (await import('@codemirror/lang-yaml')).yaml();
     case 'javascript':
@@ -117,19 +119,29 @@ const theme = EditorView.theme({
   '.cm-content': { caretColor: 'var(--accent)', padding: '8px 0' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
   '&.cm-focused': { outline: 'none' },
+  '.cm-cursor': { borderLeftWidth: '2px', marginLeft: '-1px', transition: 'left 70ms ease-out, top 70ms ease-out' },
+  '.cm-lineNumbers .cm-gutterElement': { padding: '0 10px 0 14px', minWidth: '34px' },
+  '.cm-foldGutter .cm-gutterElement': { padding: '0 6px 0 0', opacity: '0', transition: 'opacity 140ms' },
+  '.cm-gutters:hover .cm-foldGutter .cm-gutterElement': { opacity: '1' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'var(--accent-soft) !important' },
   '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--surface-2) 70%, transparent)' },
-  '.cm-gutters': { backgroundColor: 'var(--surface)', color: 'var(--text-3)', borderRight: '1px solid var(--border)' },
-  '.cm-activeLineGutter': { backgroundColor: 'var(--surface-2)', color: 'var(--text-2)' },
+  '.cm-gutters': { backgroundColor: 'var(--bg)', color: 'var(--text-3)', border: 'none' },
+  '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--accent)' },
   '.cm-foldPlaceholder': { backgroundColor: 'var(--surface-3)', border: 'none', color: 'var(--text-2)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft)' },
   '.cm-matchingBracket': { backgroundColor: 'var(--surface-3)', outline: '1px solid var(--border-strong)' },
   '.cm-panels': { backgroundColor: 'var(--surface-2)', color: 'var(--text)', borderColor: 'var(--border)' },
   '.cm-panels input, .cm-panels button': { fontFamily: 'var(--font)', fontSize: '13px' },
-  '.cm-textfield': { backgroundColor: 'var(--bg)', border: '1px solid var(--border-strong)', borderRadius: '4px', color: 'var(--text)' },
-  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--surface-3)', border: '1px solid var(--border-strong)', borderRadius: '4px', color: 'var(--text)' },
-  '.cm-searchMatch': { backgroundColor: 'var(--warn-soft)', outline: '1px solid var(--warn)' },
-  '.cm-tooltip': { backgroundColor: 'var(--surface-2)', border: '1px solid var(--border-strong)' },
+  '.cm-searchMatch': { backgroundColor: 'var(--warn-soft)', outline: '1px solid color-mix(in srgb, var(--warn) 45%, transparent)', borderRadius: '2px' },
+  '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in srgb, var(--accent) 40%, transparent)', outlineColor: 'var(--accent)' },
+  '.cm-tooltip': { backgroundColor: 'var(--surface-2)', border: '1px solid var(--border-strong)', borderRadius: '8px', boxShadow: 'var(--shadow)', overflow: 'hidden' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--mono)', fontSize: '13px', padding: '4px', maxHeight: '240px' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '4px 8px', borderRadius: '5px' },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'var(--surface-3)', color: 'var(--text)' },
+  '.cm-completionMatchedText': { textDecoration: 'none', color: 'var(--accent)', fontWeight: '600' },
+  '.cm-completionIcon': { opacity: '0.5' },
+  '.cm-diagnostic': { padding: '7px 11px', fontFamily: 'var(--font)', fontSize: '13px' },
+  '.cm-diagnostic-error': { borderLeft: '3px solid var(--danger)' },
 });
 
 const highlight = HighlightStyle.define([
@@ -154,13 +166,20 @@ export interface CodeEditorProps {
   readOnly?: boolean;
   class?: string;
   minHeight?: number;
+  /** Minimap, suggestions and the rest of the full-page editor. */
+  rich?: boolean;
+  /** Extensions that may change while the editor is open. */
+  extra?: Extension;
+  /** The view, once created: lets the page read the text without copying it on every key. */
+  onReady?: (view: EditorView) => void;
 }
 
-export function CodeEditor({ value, language = 'plain', onChange, onSave, readOnly, class: c, minHeight }: CodeEditorProps) {
+export function CodeEditor({ value, language = 'plain', onChange, onSave, readOnly, class: c, minHeight, rich, extra, onReady }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langComp = useRef(new Compartment());
   const roComp = useRef(new Compartment());
+  const extraComp = useRef(new Compartment());
   const cb = useRef({ onChange, onSave });
   cb.current = { onChange, onSave };
 
@@ -184,8 +203,13 @@ export function CodeEditor({ value, language = 'plain', onChange, onSave, readOn
           crosshairCursor(),
           highlightActiveLine(),
           highlightSelectionMatches(),
+          indentUnitOf(value),
+          bracketColors,
+          findWidget,
+          rich ? richEditing : [],
+          extraComp.current.of(extra || []),
+          Prec.high(keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (cb.current.onSave?.(), true) }])),
           keymap.of([
-            { key: 'Mod-s', preventDefault: true, run: () => (cb.current.onSave?.(), true) },
             indentWithTab,
             ...defaultKeymap,
             ...searchKeymap,
@@ -197,12 +221,13 @@ export function CodeEditor({ value, language = 'plain', onChange, onSave, readOn
           langComp.current.of([]),
           roComp.current.of(EditorState.readOnly.of(!!readOnly)),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) cb.current.onChange?.(u.state.doc.toString());
+            if (u.docChanged && cb.current.onChange) cb.current.onChange(u.state.doc.toString());
           }),
         ],
       }),
     });
     view.current = v;
+    onReady?.(v);
     return () => v.destroy();
   }, []);
 
@@ -223,6 +248,10 @@ export function CodeEditor({ value, language = 'plain', onChange, onSave, readOn
   useEffect(() => {
     view.current?.dispatch({ effects: roComp.current.reconfigure(EditorState.readOnly.of(!!readOnly)) });
   }, [readOnly]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: extraComp.current.reconfigure(extra || []) });
+  }, [extra]);
 
   return <div class={`code-editor ${c || ''}`} ref={host} style={minHeight ? { minHeight: `${minHeight}px` } : undefined} />;
 }
