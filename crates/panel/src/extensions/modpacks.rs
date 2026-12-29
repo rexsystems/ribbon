@@ -424,6 +424,8 @@ pub async fn preview(
     let info = minecraft::detect(&srv)
         .await?
         .ok_or_else(|| ApiError::display("This isn't a Minecraft server."))?;
+    // The panel downloads the pack to look into it, which can be hundreds of megabytes.
+    install_limit(&srv)?;
     let (pack, _) = open(source, &version).await?;
     let files = Files::of(&srv);
     let replaced = conflicts(&files, &pack, true).await?;
