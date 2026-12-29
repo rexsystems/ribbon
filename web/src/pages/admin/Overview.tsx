@@ -29,7 +29,7 @@ export function useNodeHealth(list: Node[] | undefined) {
 export function NodeHealthBadge({ h }: { h: NodeSystem | 'error' | 'unsupported' | undefined }) {
   if (h === undefined) return <Badge>Checking</Badge>;
   if (h === 'unsupported') return <Badge>Unknown</Badge>;
-  if (h === 'error' || h.online === false) return <Badge kind="danger" dot>Offline</Badge>;
+  if (h === 'error' || h.online === false) return <span title={h !== 'error' ? h.reason : undefined}><Badge kind="danger" dot>Offline</Badge></span>;
   return (
     <Badge kind="ok" dot>
       Online{h.version ? ` · ${h.version}` : ''}

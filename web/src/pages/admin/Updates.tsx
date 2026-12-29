@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { updates, nodes as nodesApi, UpdateInfo } from '@/api/admin';
 import { useApi, useTitle } from '@/lib/hooks';
@@ -77,6 +77,18 @@ export default function Updates() {
 
   const finished = st?.state === 'done' && st.version && d?.current === st.version && !!pageVersion && pageVersion !== st.version;
 
+  // A panel that just restarted (after an update) hasn't asked GitHub yet:
+  // ask once, quietly, so the release fields aren't empty.
+  const autoChecked = useRef(false);
+  useEffect(() => {
+    if (!d || autoChecked.current || busy || (c?.checked_at && c.latest)) return;
+    autoChecked.current = true;
+    updates
+      .check()
+      .then((x) => setData(x))
+      .catch(() => undefined);
+  }, [d, busy]);
+
   const check = async () => {
     setChecking(true);
     try {
@@ -113,6 +125,7 @@ export default function Updates() {
         }
       />
 
+      <div class="stack mb">
       {st && st.state !== 'done' ? (
         <Alert kind={st.state === 'failed' ? 'danger' : 'info'} title={st.state === 'failed' ? 'The last update failed' : 'Updating'}>
           {st.message}
@@ -132,6 +145,7 @@ export default function Updates() {
           Reload the page to load the new interface.
         </Alert>
       ) : null}
+      </div>
 
       <Panel title="Panel">
         <div class="panel-body stack">
@@ -231,8 +245,8 @@ export default function Updates() {
           </div>
         )}
       </Panel>
-      <p class="faint small">
-        Update a node on its machine with <span class="mono">{d.commands.wings}</span>. Servers keep running while ribbon-wings restarts.
+      <p class="faint small mt">
+        Update a node on its machine, as root, with <span class="mono">{d.commands.wings}</span>. Servers keep running while ribbon-wings restarts.
       </p>
 
       <ConfirmModal open={confirm} onClose={() => setConfirm(false)} title={`Update Ribbon to ${c?.latest}?`} confirmLabel="Update" danger={false} onConfirm={start}>

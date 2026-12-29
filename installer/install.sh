@@ -496,7 +496,17 @@ PY
 
 # ---------------------------------------------------------------- node
 install_docker() {
-  if command -v docker >/dev/null 2>&1; then ok "Docker already installed"; return; fi
+  if command -v docker >/dev/null 2>&1; then
+    # podman-docker installs a `docker` command that is Podman, which the daemon can't use.
+    if docker --version 2>/dev/null | grep -qi podman; then
+      die "The docker command on this machine is Podman (podman-docker). ribbon-wings needs Docker Engine: remove podman-docker and run this again."
+    fi
+    ok "Docker already installed"
+    if [ "$SKIP_SYSTEMD" = 0 ] && ! docker info >/dev/null 2>&1; then
+      systemctl enable --now docker >/dev/null 2>&1 || warn "Docker is installed but not running, and docker.service couldn't be started"
+    fi
+    return
+  fi
   log "Installing Docker"
   pkg_refresh
   if [ "$PM" = apt ]; then pkg_install docker.io || curl -fsSL https://get.docker.com | sh >/dev/null
@@ -506,12 +516,20 @@ install_docker() {
 
 write_node_unit() {
   [ "$SKIP_SYSTEMD" = 1 ] && return
+  # Docker from snap or elsewhere has no docker.service, and a unit that
+  # requires it would never start.
+  local after="After=docker.service network-online.target" requires="Requires=docker.service
+PartOf=docker.service"
+  if ! systemctl cat docker.service >/dev/null 2>&1; then
+    after="After=network-online.target"; requires=""
+    warn "No docker.service on this machine: ribbon-wings.service won't wait for Docker"
+  fi
   cat >/etc/systemd/system/ribbon-wings.service <<EOF
 [Unit]
 Description=Ribbon Wings node daemon (Ribbon)
-After=docker.service network-online.target
-Requires=docker.service
-PartOf=docker.service
+$after
+Wants=network-online.target
+$requires
 
 [Service]
 User=root
@@ -550,7 +568,9 @@ install_node() {
       printf '  In the panel (node > Settings), set that FQDN and turn on "Cloudflare Tunnel, or a proxy on the node itself".\n'
       printf '  Keep the SFTP port (2022) and your game ports open: they do not go through the tunnel.\n\n'
     fi
-  elif [ ! -f /etc/pterodactyl/config.yml ]; then
+  elif [ -f /etc/pterodactyl/config.yml ]; then
+    ok "Keeping the existing /etc/pterodactyl/config.yml"
+  else
     warn "No /etc/pterodactyl/config.yml yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
   fi
   write_node_unit

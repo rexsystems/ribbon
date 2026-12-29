@@ -231,3 +231,4 @@ hr {
   --syn-function: #0b7a91;
   --syn-type: #9a6700;
 }
+.mb:empty { display: none; }

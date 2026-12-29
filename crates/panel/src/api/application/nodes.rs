@@ -400,13 +400,15 @@ pub async fn system(
 ) -> ApiResult<Response> {
     let node = find(&st, &id).await?;
     acl(&auth, AppResource::Nodes, false)?;
-    Ok(ok(match Wings::new(&st, &node).system().await {
+    Ok(ok(match Wings::new(&st, &node).probe().await {
         Ok(Value::Object(mut o)) => {
             o.insert("online".into(), json!(true));
             Value::Object(o)
         }
         Ok(_) => json!({ "online": true }),
-        Err(_) => json!({ "online": false }),
+        Err(reason) => {
+            json!({ "online": false, "reason": reason, "url": crate::wings::node_url(&node) })
+        }
     }))
 }
 

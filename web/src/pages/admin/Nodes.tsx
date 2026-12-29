@@ -393,7 +393,8 @@ function NodeAbout({ node }: { node: Node }) {
           <p class="muted small">Live node information is not available from this panel API.</p>
         ) : sys.error || sys.data?.online === false ? (
           <Alert kind="danger" title="Daemon unreachable">
-            The panel could not reach the daemon at <span class="mono">{`${node.scheme}://${node.fqdn}:${node.daemon_listen}`}</span>. Check that it is running and the configuration is up to date.
+            The panel could not reach the daemon at <span class="mono">{sys.data?.url || `${node.scheme}://${node.fqdn}:${node.daemon_listen}`}</span>.{' '}
+            {sys.data?.reason ? <strong>{sys.data.reason}</strong> : 'Check that it is running and the configuration is up to date.'}
             {node.daemon_local_port ? (
               <> Your tunnel should point to <span class="mono">http://127.0.0.1:{node.daemon_local_port}</span> on the node.</>
             ) : node.scheme === 'https' && node.daemon_listen !== 443 ? (
@@ -509,15 +510,18 @@ function NodeConfiguration({ node }: { node: Node }) {
             <div class="stack-sm">
               {token ? (
                 <>
-                  <p class="small muted">Run this on the node, as root. It writes the configuration file for you.</p>
-                  <CodeBox text={configure} />
                   <div class="field">
-                    <span class="label">Fresh machine</span>
+                    <span class="label">Install the node</span>
                     <CodeBox text={install} />
                     <span class="help">
-                      Run as root (or put sudo in front of bash). Installs Docker and the daemon, then configures it.
+                      Run on the node as root (or put sudo in front of bash). Installs Docker and ribbon-wings, writes the configuration and starts the ribbon-wings service. Safe to run again: it keeps an existing configuration.
                       {localPort ? ` The daemon listens on 127.0.0.1:${localPort}: point your tunnel or proxy to http://127.0.0.1:${localPort}.` : ''}
                     </span>
+                  </div>
+                  <div class="field">
+                    <span class="label">Only update the configuration</span>
+                    <CodeBox text={configure} />
+                    <span class="help">For a machine where ribbon-wings is already installed. Restart it afterwards with systemctl restart ribbon-wings, or install the service with ribbon-wings service install.</span>
                   </div>
                 </>
               ) : (

@@ -71,6 +71,18 @@ struct Cli {
     command: Option<Command>,
 }
 
+#[derive(Subcommand, Debug)]
+enum ServiceAction {
+    /// Write /etc/systemd/system/ribbon-wings.service, enable it and start it.
+    Install {
+        /// Write and enable the unit without starting it now.
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Show whether the service is installed and running.
+    Status,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Fetch this node's configuration from the panel and write it to disk.
@@ -121,6 +133,12 @@ enum Command {
     },
     /// Print the version and exit.
     Version,
+    /// Install ribbon-wings as a systemd service (ribbon-wings.service) and
+    /// start it, so it keeps running after you log out and starts on boot.
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// Update ribbon-wings to the newest release (download, verify, swap, restart).
     /// Servers keep running in Docker while the daemon restarts.
     Update {
@@ -163,6 +181,7 @@ fn main() {
                 println!("ribbon-wings v{VERSION}");
                 Ok(())
             }
+            Some(Command::Service { action }) => service(action, &cli.config),
             Some(Command::Update {
                 check,
                 target,
@@ -864,17 +883,34 @@ async fn configure(
     } else {
         Configuration::default()
     };
-    // A node set to a local address earlier keeps it unless asked otherwise.
-    let kept = (cfg.ignore_panel_config_updates && listen.is_none())
+    // The panel gives a local address itself for nodes with a tunnel or proxy
+    // on the same machine (Cloudflare Tunnel option in the node's settings).
+    let incoming_api = (
+        incoming
+            .pointer("/api/host")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        incoming
+            .pointer("/api/port")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u16,
+    );
+    let panel_local = matches!(incoming_api.0.as_str(), "127.0.0.1" | "::1");
+    // A node set to a local address by hand keeps it unless asked otherwise.
+    let kept = (cfg.ignore_panel_config_updates && listen.is_none() && !panel_local)
         .then(|| (cfg.api.host.clone(), cfg.api.port));
     let mut merged = serde_json::to_value(cfg.panel_configuration())?;
     merge_json(&mut merged, incoming.clone());
     let p: config::PanelConfiguration = serde_json::from_value(merged)?;
     cfg.apply_panel_configuration(p);
     if let Some((host, port)) = listen.or(kept) {
+        // Only needed when the panel doesn't know this address.
+        if (host.as_str(), port) != (incoming_api.0.as_str(), incoming_api.1) {
+            cfg.ignore_panel_config_updates = true;
+        }
         cfg.api.host = host;
         cfg.api.port = port;
-        cfg.ignore_panel_config_updates = true;
     }
     // Wings applies the panel's whole document, including the node's data directory.
     if let Some(d) = incoming
@@ -899,7 +935,132 @@ async fn configure(
         "Successfully configured ribbon-wings at {}",
         target.display()
     );
+    match unit_state() {
+        UnitState::NoSystemd => {}
+        UnitState::Missing => println!(
+            "\nribbon-wings isn't installed as a service yet, so nothing runs it. To start it now\n\
+             and on every boot, run:\n\n    ribbon-wings service install\n"
+        ),
+        UnitState::Active => println!(
+            "\nRestart the daemon to use the new configuration:\n\n    systemctl restart ribbon-wings\n"
+        ),
+        UnitState::Inactive => println!(
+            "\nThe ribbon-wings service is installed but not running. Start it with:\n\n    systemctl enable --now ribbon-wings\n"
+        ),
+    }
     Ok(())
+}
+
+const UNIT_PATH: &str = "/etc/systemd/system/ribbon-wings.service";
+
+enum UnitState {
+    NoSystemd,
+    Missing,
+    Inactive,
+    Active,
+}
+
+fn systemctl(args: &[&str]) -> Option<std::process::Output> {
+    std::process::Command::new("systemctl")
+        .args(args)
+        .output()
+        .ok()
+}
+
+fn has_systemd() -> bool {
+    Path::new("/run/systemd/system").is_dir() && systemctl(&["--version"]).is_some()
+}
+
+fn unit_state() -> UnitState {
+    if !has_systemd() {
+        return UnitState::NoSystemd;
+    }
+    let known = systemctl(&["cat", "ribbon-wings.service"]).is_some_and(|o| o.status.success());
+    if !known {
+        return UnitState::Missing;
+    }
+    if systemctl(&["is-active", "--quiet", "ribbon-wings"]).is_some_and(|o| o.status.success()) {
+        UnitState::Active
+    } else {
+        UnitState::Inactive
+    }
+}
+
+/// The unit the installer writes. Docker from the distribution or docker.com has
+/// docker.service; Docker from elsewhere (snap) doesn't, and then the unit can't
+/// require it.
+fn unit_text(exe: &Path, config: &Path, docker_unit: bool) -> String {
+    let mut exec = exe.display().to_string();
+    if config != Path::new(config::DEFAULT_LOCATION) {
+        exec.push_str(&format!(" --config {}", config.display()));
+    }
+    let (after, requires) = if docker_unit {
+        (
+            "After=docker.service network-online.target",
+            "Requires=docker.service\nPartOf=docker.service\n",
+        )
+    } else {
+        ("After=network-online.target", "")
+    };
+    format!(
+        "[Unit]\nDescription=Ribbon Wings node daemon (Ribbon)\n{after}\nWants=network-online.target\n{requires}\n[Service]\nUser=root\nWorkingDirectory=/etc/pterodactyl\nLimitNOFILE=4096\nPIDFile=/var/run/wings/daemon.pid\nExecStart={exec}\nRestart=on-failure\nStartLimitInterval=180\nStartLimitBurst=30\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
+}
+
+fn service(action: ServiceAction, config_path: &Path) -> anyhow::Result<()> {
+    if !has_systemd() {
+        anyhow::bail!("systemd isn't running on this machine: start ribbon-wings with your own service manager");
+    }
+    match action {
+        ServiceAction::Status => {
+            match unit_state() {
+                UnitState::Missing => println!("ribbon-wings.service is not installed. Run: ribbon-wings service install"),
+                UnitState::Inactive => println!("ribbon-wings.service is installed but not running. Run: systemctl enable --now ribbon-wings"),
+                UnitState::Active => println!("ribbon-wings.service is running."),
+                UnitState::NoSystemd => {}
+            }
+            Ok(())
+        }
+        ServiceAction::Install { no_start } => {
+            if !config_path.exists() {
+                anyhow::bail!(
+                    "{} doesn't exist yet: run `ribbon-wings configure` first (the command is on the node's Configuration tab in the panel)",
+                    config_path.display()
+                );
+            }
+            if unsafe { libc::geteuid() } != 0 {
+                anyhow::bail!("run this as root");
+            }
+            let exe = std::env::current_exe()?.canonicalize()?;
+            let docker_unit =
+                systemctl(&["cat", "docker.service"]).is_some_and(|o| o.status.success());
+            if !docker_unit {
+                eprintln!("note: there is no docker.service on this machine, so the unit won't wait for Docker. Make sure Docker Engine (not Podman) is installed and running.");
+            }
+            std::fs::create_dir_all("/var/run/wings").ok();
+            std::fs::write(UNIT_PATH, unit_text(&exe, config_path, docker_unit))?;
+            systemctl(&["daemon-reload"]);
+            let args: &[&str] = if no_start {
+                &["enable", "ribbon-wings"]
+            } else {
+                &["enable", "--now", "ribbon-wings"]
+            };
+            let out = systemctl(args).ok_or_else(|| anyhow::anyhow!("couldn't run systemctl"))?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "systemctl {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            if no_start {
+                println!("Installed {UNIT_PATH}. Start it with: systemctl start ribbon-wings");
+            } else {
+                println!("Installed and started ribbon-wings.service. Logs: journalctl -u ribbon-wings -f");
+            }
+            Ok(())
+        }
+    }
 }
 
 /// `127.0.0.1:8080`, `[::1]:8080` or a bare port (meaning 127.0.0.1).

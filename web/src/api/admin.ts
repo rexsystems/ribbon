@@ -225,6 +225,9 @@ export interface PanelSettings {
 }
 export interface NodeSystem {
   online?: boolean;
+  /** Why the panel could not reach the daemon, and the address it tried. */
+  reason?: string;
+  url?: string;
   version?: string;
   kernel_version?: string;
   architecture?: string;
