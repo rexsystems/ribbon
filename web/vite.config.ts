@@ -27,7 +27,7 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     port: 5173,
-    proxy: { '/api': proxy, '/auth/login': proxy, '/auth/logout': proxy, '/auth/password': proxy, '/sanctum': proxy, '/install.sh': proxy },
+    proxy: { '/api': proxy, '/auth/login': proxy, '/auth/logout': proxy, '/auth/password': proxy, '/sanctum': proxy, '/install.sh': proxy, '/extensions/icon': proxy },
   },
   build: {
     target: 'es2022',
