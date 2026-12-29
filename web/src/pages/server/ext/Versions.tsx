@@ -16,6 +16,11 @@ function older(a: string, b: string): boolean {
   return false;
 }
 
+function buildName(b: { id: string; channel: string }, newest: boolean): string {
+  const tags = [newest && 'newest', !['stable', 'recommended', 'default'].includes(b.channel) && b.channel].filter(Boolean);
+  return tags.length ? `${b.id} (${tags.join(', ')})` : b.id;
+}
+
 export default function Versions() {
   const { id, data: server, can } = useServer();
   useTitle(`${server.server.name} · Version`);
@@ -32,7 +37,9 @@ export default function Versions() {
   const name = data?.software.find((s) => s.id === software)?.name || '';
   const list = useApi(software ? `ext:${id}:software:${software}` : null, () => ext.softwareVersions(id, software));
   const shown = (list.data || []).filter((v) => previews || v.stable);
-  const version = shown.find((v) => v.id === picked)?.id || shown[0]?.id || '';
+  // Start on the version that is installed: a newer build of it is the safe choice.
+  const start = software === current?.id ? current?.version : '';
+  const version = (shown.find((v) => v.id === picked) || shown.find((v) => v.id === start) || shown[0])?.id || '';
   const details = useApi(version ? `ext:${id}:software:${software}:${version}` : null, () => ext.builds(id, software, version));
 
   if (!data || !current) return <Head title="Version" error={error} reload={reload} />;
@@ -104,7 +111,7 @@ export default function Versions() {
                     onValue={setBuild}
                     disabled={!builds.length}
                     placeholder={d ? undefined : 'Loading'}
-                    options={builds.map((x, n) => ({ value: x.id, label: `${x.id}${n === 0 ? ' (newest)' : ''}${['stable', 'recommended', 'default'].includes(x.channel) ? '' : ` (${x.channel})`}` }))}
+                    options={builds.map((x, n) => ({ value: x.id, label: buildName(x, n === 0) }))}
                     help={b?.note ? `${b.note}${b.time ? `, ${ago(b.time)}` : ''}` : undefined}
                   />
                 )}

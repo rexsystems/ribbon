@@ -37,7 +37,7 @@ export function Browse({ server, info, kind, base, installed, onInstall }: { ser
 
   const q = useDebounced(f.q, 300);
   const params: SearchParams = { source: f.source, q: q.trim(), type: f.type, loader: f.loader === 'any' ? '' : f.loader, version: f.version, sort: f.sort, page: f.page };
-  const { data, error, loading, retry } = useSearch(JSON.stringify(params), (signal) => ext.search(server, kind, params, signal));
+  const { data, error, loading, retry } = useSearch(JSON.stringify(params), async (signal) => ({ ...(await ext.search(server, kind, params, signal)), source: params.source }));
 
   const type = kind === 'modpacks' ? 'mod' : (f.type as 'plugin' | 'mod');
   const loaderOptions = [
@@ -94,12 +94,12 @@ export function Browse({ server, info, kind, base, installed, onInstall }: { ser
           <>
             {data.data.map((p) => (
               <article class="ext-row" key={p.id}>
-                <ProjectIcon source={f.source} project={p} />
+                <ProjectIcon source={data.source} project={p} />
                 <div class="ext-row-main">
                   <div class="ext-row-title">
-                    <Link href={`${base}/${f.source}/${p.slug}`}>{p.title}</Link>
+                    <Link href={`${base}/${data.source}/${p.slug}`}>{p.title}</Link>
                     <span class="faint small truncate">by {p.author || 'unknown'}</span>
-                    {installed?.has(`${f.source}:${p.id}`) ? <Badge kind="ok">Installed</Badge> : null}
+                    {installed?.has(`${data.source}:${p.id}`) ? <Badge kind="ok">Installed</Badge> : null}
                     <ProjectBadges project={p} />
                   </div>
                   <p>{p.summary}</p>
@@ -117,8 +117,8 @@ export function Browse({ server, info, kind, base, installed, onInstall }: { ser
                   </div>
                 </div>
                 {onInstall ? (
-                  <Button size="sm" class="ext-row-action" onClick={() => onInstall(f.source, p)}>
-                    Install
+                  <Button size="sm" class="ext-row-action" onClick={() => onInstall(data.source, p)}>
+                    {installed?.has(`${data.source}:${p.id}`) ? 'Change' : 'Install'}
                   </Button>
                 ) : null}
               </article>

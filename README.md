@@ -39,6 +39,12 @@ and an existing one can pick from in Admin > Nests > Egg library; a full file
 editor; and a theme studio with presets, colors, five navigation styles,
 backgrounds, branding, the sign-in page, announcements and custom CSS.
 
+Optional extensions for Minecraft servers, all off until you turn them on in
+Admin > Extensions: a plugin and mod installer and a modpack installer (from
+[Fetch](https://fetch.rexsystems.me), and Modrinth if you want it), a version
+changer (Paper, Purpur, Folia, Fabric, Vanilla, Velocity), a form for
+`server.properties` and a player manager.
+
 ## Install
 
 Fresh panel (Debian, Ubuntu, Fedora, Rocky, Alma; MariaDB, nginx and a Let's

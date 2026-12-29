@@ -20,7 +20,7 @@ use super::http::{self, safe_path};
 use super::jobs::{self, Job};
 use super::minecraft::{self, Info, Installed, Software};
 use super::node::Files;
-use super::sources::{pick_version, Hashes, Source};
+use super::sources::{pick_version, Hashes, Source, Version};
 use super::{install_limit, require, require_source, versions, Ext};
 use crate::api::client::common::{ok, ClientInput, Srv};
 use crate::error::{ApiError, ApiResult};
@@ -268,8 +268,30 @@ pub async fn versions(
     let source = require_source(&srv.state, Ext::Modpacks, &source).await?;
     let mut list = source.versions(&project).await?;
     list.truncate(200);
-    let best = pick_version(&list, &[], None).map(|v| v.id.clone());
+    let games = versions::game_versions().await.unwrap_or_default();
+    let best = newest(&list, &games).map(|v| v.id.clone());
     Ok(ok(json!({ "data": list, "meta": { "recommended": best } })))
+}
+
+/// Packs often release one version per Minecraft version on the same day: of the
+/// ones from the newest release, take the newest Minecraft version.
+fn newest<'a>(list: &'a [Version], games: &[String]) -> Option<&'a Version> {
+    let best = pick_version(list, &[], None)?;
+    let day = |v: &Version| {
+        chrono::DateTime::parse_from_rfc3339(&v.published_at)
+            .map(|d| d.timestamp())
+            .unwrap_or(0)
+    };
+    let game = |v: &Version| {
+        v.game_versions
+            .iter()
+            .filter_map(|g| games.iter().position(|x| x == g))
+            .min()
+            .unwrap_or(usize::MAX)
+    };
+    list.iter()
+        .filter(|v| v.file.is_some() && v.channel == best.channel && day(best) - day(v) < 3 * 86400)
+        .min_by_key(|v| (game(v), -day(v)))
 }
 
 /// Files on the server that the pack would replace.
@@ -753,6 +775,29 @@ mod tests {
     fn overrides_cannot_escape() {
         let zip = mrpack(&index(json!([])), &[("overrides/../../evil.sh", "x")]);
         assert!(read_pack(zip).is_err());
+    }
+
+    #[test]
+    fn newest_pack() {
+        let v = |id: &str, game: &str, date: &str| Version {
+            id: id.into(),
+            channel: "release".into(),
+            game_versions: vec![game.into()],
+            published_at: format!("2026-12-{date}T10:00:00Z"),
+            file: Some(Default::default()),
+            ..Default::default()
+        };
+        let games: Vec<String> = ["26.4.1", "26.3", "1.21.1"].map(String::from).into();
+        let list = [
+            v("a", "26.3", "20"),
+            v("b", "26.4.1", "20"),
+            v("c", "1.21.1", "20"),
+        ];
+        assert_eq!(newest(&list, &games).unwrap().id, "b");
+        // An old build for a newer Minecraft doesn't beat the current release.
+        let list = [v("a", "26.3", "20"), v("b", "26.4.1", "02")];
+        assert_eq!(newest(&list, &games).unwrap().id, "a");
+        assert!(newest(&[], &games).is_none());
     }
 
     #[test]

@@ -60,6 +60,8 @@ can call them.
 | GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "startup_editing" (`off`, `code` or `all`: which servers let their users change the startup command, default `code`, the language eggs), "eula_auto_accept" (write `eula=true` to `eula.txt` before every start, for eggs with the `eula` feature), "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
 | GET / PUT | `/api/application/theme` | `{ "look": {…} or null }`, the look made in Admin > Theme studio (null: default). Also in `GET /api/ribbon/config` |
 | POST | `/api/application/theme/images` | body is the image itself (PNG, JPEG, WebP, AVIF, GIF, SVG, up to 8 MiB), returns `{ "url" }`. Images no theme uses are removed after a day |
+| GET | `/api/application/extensions` | the optional Minecraft extensions `{ "data": [{ "id", "name", "description", "enabled", "sources": { "fetch", "modrinth" } }] }`; `sources` only for the ones that search a site. Everything is off by default |
+| PATCH | `/api/application/extensions/{id}` | `{ "enabled": true, "sources": { "modrinth": true } }`, only what changes. Returns the same list |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
 | DELETE | `/api/application/api-keys/{identifier}` | |
 | POST / PATCH | `/api/application/nodes[/{id}]` | Pterodactyl's route with one extra optional field, `daemon_local_port` (1-65535, null removes it), for a node behind Cloudflare Tunnel or a proxy on the same machine. With `behind_proxy` on, the node's configuration then has `api.host` 127.0.0.1 and this port, while the panel and browsers keep using `daemon_listen` (443). Node objects include the field only when it is set |
@@ -90,3 +92,41 @@ can call them.
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
 and `default_startup_command` to `meta` on those servers only.
+
+## Extensions (Ribbon only)
+
+Optional pages for Minecraft servers, turned on in the admin area under
+Extensions. While all of them are off nothing below exists for clients (403) and
+no Pterodactyl response changes. Once one is on, `GET /api/client/servers/{server}`
+has `meta.extensions` (`[{ "id", "label" }]`): the ones that fit that server.
+
+The settings are `settings::ribbon:ext:{id}:enabled`, `:fetch` and `:modrinth`
+in the `settings` table. `settings::ribbon:ext:jar:{uuid}` remembers the server
+jar Ribbon installed last.
+
+All paths start with `/api/client/servers/{server}/extensions` and need the same
+subuser permissions as doing it by hand in the file manager. `source` is `fetch`
+or `modrinth`. The panel looks up every download address itself, checks its host
+and the file's checksum, and lets the node download it.
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| GET | (the path itself) | `file.read` | detected software, loaders and Minecraft version, and the sources that are on |
+| GET / DELETE | `/job` | `file.read` / `file.create` | the running or last install `{ "job": { "id", "kind", "title", "status", "step", "done", "total", "error", "notes", "cancellable" } }`, or cancel it. One runs per server |
+| GET | `/content/search` | `file.read` | `source`, `q`, `type` (`plugin`, `mod`), `loader` (`auto` for what runs here), `version`, `sort`, `page` |
+| GET | `/content/{source}/{project}` | `file.read` | `{ "project", "body" }`, the description is Markdown |
+| GET | `/content/{source}/{project}/versions` | `file.read` | each with `fits`, and `meta.recommended` |
+| GET | `/content/installed` | `file.read` | jars in `/plugins` and `/mods` |
+| DELETE | `/content/installed` | `file.delete` | `{ "folder", "file" }` |
+| GET | `/content/updates` | `file.read`, `file.read-content` | installed files recognised by hash, with newer versions |
+| POST | `/content/install` | `file.create`, and `file.delete` to replace | `{ "items": [{ "source", "version", "replaces" }], "dependencies": true }`, returns the job |
+| GET | `/modpacks/search`, `/modpacks/{source}/{project}`, `/modpacks/{source}/{project}/versions` | `file.read` | like content |
+| GET | `/modpacks/{source}/{project}/versions/{version}/preview` | `file.read` | what the pack installs and which files it replaces |
+| POST | `/modpacks/install` | `file.create`, `file.delete` | `{ "source", "version", "clean_mods", "optional", "loader", "switch_java" }` |
+| GET | `/versions`, `/versions/{software}`, `/versions/{software}/{version}` | `file.read` | current version, versions, and builds with the Java they need |
+| POST | `/versions` | `file.create`, `file.delete` | `{ "software", "version", "build", "switch_java" }`; `switch_java` also needs `startup.docker-image` |
+| GET / POST | `/properties` | `file.read-content`, `file.create` to save | `{ "values": { "max-players": "50" } }`, only what changes |
+| GET / POST | `/players` | `file.read-content`, and `control.console` (running) or `file.create` (stopped) to change | `{ "action", "name", "reason" }` with `whitelist_add`, `whitelist_remove`, `whitelist_on`, `whitelist_off`, `op`, `deop`, `ban`, `pardon`, `ban_ip`, `pardon_ip`, `kick` |
+
+`GET /extensions/icon/{source}/{project}` (signed in) serves project icons
+through the panel.

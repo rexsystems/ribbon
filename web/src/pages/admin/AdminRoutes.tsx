@@ -1,10 +1,11 @@
 import { Route, Switch } from 'wouter-preact';
-import { LayoutDashboard, Settings as Cog, RefreshCw, KeyRound, Database, MapPin, Server, HardDrive, Users, FolderTree, Egg, Palette } from 'lucide-preact';
+import { LayoutDashboard, Settings as Cog, RefreshCw, KeyRound, Database, MapPin, Server, HardDrive, Users, FolderTree, Egg, Palette, Blocks } from 'lucide-preact';
 import { Sidebar, ShellMain } from '@/components/Shell';
 import { NotFound } from '@/app';
 import Overview from './Overview';
 import PanelSettings from './PanelSettings';
 import Updates from './Updates';
+import Extensions from './Extensions';
 import ThemeStudio from './ThemeStudio';
 import ApiKeys from './ApiKeys';
 import { DatabaseHosts, Locations } from './Simple';
@@ -54,7 +55,10 @@ export default function AdminRoutes() {
           },
           {
             label: 'Customization',
-            items: [{ href: '/admin/theme', label: 'Theme studio', icon: Palette }],
+            items: [
+              { href: '/admin/theme', label: 'Theme studio', icon: Palette },
+              { href: '/admin/extensions', label: 'Extensions', icon: Blocks },
+            ],
           },
         ]}
       />
@@ -65,6 +69,7 @@ export default function AdminRoutes() {
           <Route path="/admin/theme" component={ThemeStudio} />
           <Route path="/admin/api" component={ApiKeys} />
           <Route path="/admin/updates" component={Updates} />
+          <Route path="/admin/extensions" component={Extensions} />
           <Route path="/admin/databases" component={DatabaseHosts} />
           <Route path="/admin/locations" component={Locations} />
           <Route path="/admin/nodes" component={NodesList} />

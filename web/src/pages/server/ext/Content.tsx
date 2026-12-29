@@ -94,7 +94,9 @@ function Installed({ base, info, files, known, onUpdate }: { base: string; info:
   const facts = new Map((known.data?.data || []).map((k) => [`${k.folder}/${k.file}`, k]));
   const updates = (known.data?.data || []).filter((k) => k.update);
   const t = q.trim().toLowerCase();
-  const rows = (files.data || []).filter((f) => !t || f.file.toLowerCase().includes(t) || facts.get(`${f.folder}/${f.file}`)?.title.toLowerCase().includes(t));
+  const rows = (files.data || [])
+    .filter((f) => !t || f.file.toLowerCase().includes(t) || facts.get(`${f.folder}/${f.file}`)?.title.toLowerCase().includes(t))
+    .sort((a, b) => Number(b.loaded) - Number(a.loaded));
   const mayUpdate = can('file.create') && can('file.delete');
   const checking = known.loading && !known.data;
 

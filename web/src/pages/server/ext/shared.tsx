@@ -56,6 +56,14 @@ export function JobDock() {
     };
   }, [id, running]);
 
+  // Good news leaves by itself; a restart offer, a note or an error waits for a click.
+  const waits = running || job?.status !== 'done' || !!job?.notes.length || socket.state.value === 'running';
+  useEffect(() => {
+    if (waits || !job) return;
+    const t = setTimeout(() => (dismissed.value = job.id), 8000);
+    return () => clearTimeout(t);
+  }, [job?.id, waits]);
+
   if (!job || (dismissed.value === job.id && !running)) return null;
   const online = socket.state.value === 'running';
   const failed = job.status === 'failed' || job.status === 'cancelled';

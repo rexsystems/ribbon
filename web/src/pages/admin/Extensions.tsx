@@ -60,7 +60,7 @@ export default function Extensions() {
                 </div>
                 {e.enabled && e.sources ? (
                   <div class="ext-card-body">
-                    <div class="side-label">Sources</div>
+                    <div class="ext-card-label">Where to search</div>
                     {SOURCES.map((s) => (
                       <div class="ext-card-source" key={s.id}>
                         <SourceMark source={s.id} />

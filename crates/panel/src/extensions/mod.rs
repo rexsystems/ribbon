@@ -408,14 +408,21 @@ type CachedIcon = (Instant, Option<Arc<Icon>>);
 static ICONS: Lazy<dashmap::DashMap<String, CachedIcon>> = Lazy::new(dashmap::DashMap::new);
 const ICON_LIMIT: usize = 1 << 20;
 
-/// Raster formats only: an SVG could carry scripts.
+/// The type comes from the bytes, not from what the site claims.
 fn image_type(b: &[u8]) -> Option<&'static str> {
     match b {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
         [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
+        // Fetch draws SVG icons for projects without one.
+        _ => {
+            let start = String::from_utf8_lossy(&b[..b.len().min(200)]);
+            let start = start.trim_start_matches('\u{feff}').trim_start();
+            let svg =
+                start.starts_with("<svg") || (start.starts_with("<?xml") && start.contains("<svg"));
+            svg.then_some("image/svg+xml")
+        }
     }
 }
 
@@ -477,6 +484,11 @@ pub async fn icon(
         [
             (header::CONTENT_TYPE, icon.1),
             (header::CACHE_CONTROL, "private, max-age=86400"),
+            // An SVG opened on its own must not run anything on the panel's origin.
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
         ],
         icon.0.clone(),
     )
@@ -528,7 +540,8 @@ mod tests {
     fn icons_are_images() {
         assert_eq!(image_type(b"\x89PNG\r\n"), Some("image/png"));
         assert_eq!(image_type(b"RIFF1234WEBPVP8"), Some("image/webp"));
-        assert_eq!(image_type(b"<svg onload=x>"), None);
+        assert_eq!(image_type(b"<svg xmlns='x'>"), Some("image/svg+xml"));
+        assert_eq!(image_type(b"<html><svg>"), None);
         assert_eq!(image_type(b""), None);
     }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'preact/hooks';
 import { Route, Switch, useParams } from 'wouter-preact';
-import { Terminal, Folder, Database, CalendarClock, Users, Archive, Network as NetIcon, Rocket, Settings as Cog, History, ExternalLink } from 'lucide-preact';
+import { Terminal, Folder, Database, CalendarClock, Users, Archive, Network as NetIcon, Rocket, Settings as Cog, History, ExternalLink, Blocks, Boxes, Layers, SlidersHorizontal, UsersRound } from 'lucide-preact';
 import { getServer } from '@/api/client';
 import { useApi, invalidate } from '@/lib/hooks';
 import { ServerSocket } from '@/lib/socket';
@@ -24,6 +24,9 @@ import Files from './Files';
 
 const Console = lazy(() => import('./Console'));
 const FileEditor = lazy(() => import('./FileEditor'));
+const ExtensionPage = lazy(() => import('./ext'));
+const EXT_ICONS: Record<string, any> = { content: Blocks, modpacks: Boxes, versions: Layers, properties: SlidersHorizontal, players: UsersRound };
+const EXT_NEEDS: Record<string, string> = { properties: 'file.read-content', players: 'file.read-content' };
 
 export default function ServerRoutes() {
   const { id } = useParams<{ id: string }>();
@@ -94,6 +97,10 @@ export default function ServerRoutes() {
                 { href: `${base}/activity`, label: 'Activity', icon: History, hidden: !ctx.can('activity.*') },
               ],
             },
+            {
+              label: 'Minecraft',
+              items: data.extensions.map((e) => ({ href: `${base}/${e.id}`, label: e.label, icon: EXT_ICONS[e.id] || Blocks, hidden: !ctx.can(EXT_NEEDS[e.id] || 'file.read') })),
+            },
             ...(user.value?.admin
               ? [{ label: 'Admin', items: [{ href: `/admin/servers/${s.internal_id}`, label: 'Manage server', icon: ExternalLink }] }]
               : []),
@@ -136,6 +143,7 @@ export default function ServerRoutes() {
             <Route path={`${base}/activity`}>
               <Activity />
             </Route>
+            <Route path={`${base}/:page/*?`}>{(p: any) => (p.page in EXT_ICONS ? <ExtensionPage page={p.page} rest={p['*']} /> : <NotFound />)}</Route>
             <Route>
               <NotFound />
             </Route>

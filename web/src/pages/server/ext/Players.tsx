@@ -1,11 +1,11 @@
 import { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Ban, Crown, EllipsisVertical, Plus, UserMinus, UserPlus, X } from 'lucide-preact';
 import { Ban as BanEntry, ext, Player } from '@/api/extensions';
 import { useApi, useTitle } from '@/lib/hooks';
 import { initials } from '@/lib/format';
 import { toast } from '@/lib/toast';
-import { Alert, Badge, Button, Empty, FormModal, Input, Menu, PageHead, Panel, Switch } from '@/components/ui';
+import { Alert, Badge, Button, FormModal, Input, Menu, PageHead, Panel, Switch } from '@/components/ui';
 import { useServer } from '../context';
 import { Head } from './shared';
 
@@ -18,12 +18,17 @@ export default function Players() {
   const [ask, setAsk] = useState<Ask>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState('');
+  const live = socket.state.value;
+  useEffect(() => {
+    if (live === 'running' || live === 'offline') reload();
+  }, [live]);
   if (!data) return <Head title="Players" error={error} reload={reload} />;
 
-  const state = socket.state.value || data.state;
+  const state = live || data.state;
   const running = state === 'running';
   // Commands while it runs, files while it doesn't: the same split the panel makes.
-  const mayEdit = running ? can('control.console') : state === 'offline' && can('file.create');
+  const mayEdit = running ? can('control.console') : can('file.create');
+  const waiting = !running && state !== 'offline';
   const isOp = (n: string) => data.ops.some((p) => p.name.toLowerCase() === n.toLowerCase());
   const listed = (n: string) => data.whitelist.some((p) => p.name.toLowerCase() === n.toLowerCase());
 
@@ -42,7 +47,7 @@ export default function Players() {
   const quick = (action: string, name = '') => act(action, name).catch(toast.error);
   const x = (action: string, name: string, label: string) =>
     mayEdit ? (
-      <Button size="sm" variant="ghost" icon aria-label={`${label} ${name}`} title={label} loading={busy === `${action}:${name}`} onClick={() => quick(action, name)}>
+      <Button size="sm" variant="ghost" icon aria-label={`${label} ${name}`} title={label} disabled={waiting} loading={busy === `${action}:${name}`} onClick={() => quick(action, name)}>
         {busy === `${action}:${name}` ? null : <X />}
       </Button>
     ) : null;
@@ -52,10 +57,10 @@ export default function Players() {
   return (
     <>
       <PageHead title="Players" sub={running ? 'Changes apply right away.' : state === 'offline' ? 'The server is offline. Changes apply when it starts.' : 'The server is starting or stopping.'} />
-      {!mayEdit && (running || state === 'offline') ? <Alert>You can look at these lists, but you don't have permission to change them.</Alert> : null}
+      {!mayEdit ? <Alert>You can look at these lists, but you don't have permission to change them.</Alert> : null}
       <div class="stack">
-        <Panel title="Online now" flush actions={data.online ? <span class="muted small tabular">{data.online.count} of {data.online.max}</span> : null}>
-          {data.online?.players.length ? (
+        <Panel title="Online now" flush actions={running && data.online ? <span class="muted small tabular">{data.online.count} of {data.online.max}</span> : null}>
+          {running && data.online?.players.length ? (
             <div class="ext-people grid">
               {data.online.players.map((p) => (
                 <Person
@@ -97,24 +102,24 @@ export default function Players() {
               {data.online.count > data.online.players.length ? <p class="faint xs ext-people-more">The server only tells {data.online.players.length} of {data.online.count} names.</p> : null}
             </div>
           ) : (
-            <Empty title={running ? (data.online ? 'Nobody is online' : "The panel can't see who is online") : 'The server is offline'}>{running && !data.online ? 'The game port is not reachable from the panel. The lists below still work.' : null}</Empty>
+            <p class="ext-none">{waiting ? 'The server is starting or stopping.' : !running ? 'The server is offline.' : data.online ? 'Nobody is online.' : 'The game port is not reachable from the panel, so it cannot see who is online. The lists below still work.'}</p>
           )}
         </Panel>
         <div class="grid-2 ext-lists">
-          <List title="Whitelist" sub={data.whitelist_enabled ? 'Only these players can join.' : 'Off, everyone can join.'} actions={<Switch checked={data.whitelist_enabled} disabled={!mayEdit || !!busy} onChange={(on) => quick(on ? 'whitelist_on' : 'whitelist_off')} label={<span class="sr-only">Whitelist</span>} />} known={data.known} onAdd={mayEdit ? (n) => act('whitelist_add', n) : undefined} empty="Nobody is on the whitelist">
+          <List waiting={waiting} title="Whitelist" sub={data.whitelist_enabled ? 'Only these players can join.' : 'Off, everyone can join.'} actions={<Switch checked={data.whitelist_enabled} disabled={!mayEdit || waiting || !!busy} onChange={(on) => quick(on ? 'whitelist_on' : 'whitelist_off')} label={<span class="sr-only">Whitelist</span>} />} known={data.known} onAdd={mayEdit ? (n) => act('whitelist_add', n) : undefined} empty="Nobody is on the whitelist">
             {data.whitelist.map((p) => (
               <Person key={p.uuid} name={p.name} right={x('whitelist_remove', p.name, 'Remove')} />
             ))}
           </List>
-          <List title="Operators" sub="They can use admin commands in the game." known={data.known} onAdd={mayEdit ? (n) => act('op', n) : undefined} empty="No operators">
+          <List waiting={waiting} title="Operators" sub="They can use admin commands in the game." known={data.known} onAdd={mayEdit ? (n) => act('op', n) : undefined} empty="No operators">
             {data.ops.map((p) => (
               <Person key={p.uuid} name={p.name} badge={p.level < 4 ? <Badge>Level {p.level}</Badge> : null} right={x('deop', p.name, 'Remove')} />
             ))}
           </List>
-          <List title="Banned players" known={data.known} onAdd={mayEdit ? async (name) => (setReason(''), setAsk({ action: 'ban', name })) : undefined} addLabel="Ban" empty="Nobody is banned">
+          <List waiting={waiting} title="Banned players" known={data.known} onAdd={mayEdit ? async (name) => (setReason(''), setAsk({ action: 'ban', name })) : undefined} addLabel="Ban" empty="Nobody is banned">
             {bans(data.bans, 'name', 'pardon')}
           </List>
-          <List title="Banned addresses" placeholder="IP address" onAdd={mayEdit ? async (name) => (setReason(''), setAsk({ action: 'ban_ip', name })) : undefined} addLabel="Ban" empty="No addresses are banned">
+          <List waiting={waiting} title="Banned addresses" placeholder="IP address" onAdd={mayEdit ? async (name) => (setReason(''), setAsk({ action: 'ban_ip', name })) : undefined} addLabel="Ban" empty="No addresses are banned">
             {bans(data.ip_bans, 'ip', 'pardon_ip')}
           </List>
         </div>
@@ -145,7 +150,7 @@ function Person({ name, sub, badge, right }: { name: string; sub?: string; badge
 }
 
 let listSeq = 0;
-function List({ title, sub, actions, known, onAdd, addLabel = 'Add', placeholder = 'Player name', empty, children }: { title: string; sub?: string; actions?: ComponentChildren; known?: Player[]; onAdd?: (name: string) => Promise<unknown>; addLabel?: string; placeholder?: string; empty: string; children: ComponentChildren[] }) {
+function List({ title, waiting, sub, actions, known, onAdd, addLabel = 'Add', placeholder = 'Player name', empty, children }: { title: string; waiting: boolean; sub?: string; actions?: ComponentChildren; known?: Player[]; onAdd?: (name: string) => Promise<unknown>; addLabel?: string; placeholder?: string; empty: string; children: ComponentChildren[] }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -168,8 +173,8 @@ function List({ title, sub, actions, known, onAdd, addLabel = 'Add', placeholder
       {onAdd ? (
         <form class="ext-add" onSubmit={add}>
           <div class="row">
-            <input class="input" value={name} placeholder={placeholder} aria-label={placeholder} list={known?.length ? listId : undefined} autocomplete="off" spellcheck={false} onInput={(e) => (setName((e.target as HTMLInputElement).value), setError(''))} />
-            <Button type="submit" loading={busy} disabled={!name.trim()}>
+            <input class="input" disabled={waiting} value={name} placeholder={placeholder} aria-label={placeholder} list={known?.length ? listId : undefined} autocomplete="off" spellcheck={false} onInput={(e) => (setName((e.target as HTMLInputElement).value), setError(''))} />
+            <Button type="submit" loading={busy} disabled={waiting || !name.trim()}>
               {busy ? null : <Plus />} {addLabel}
             </Button>
           </div>

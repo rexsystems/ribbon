@@ -48,6 +48,8 @@ export interface ServerWithMeta {
   variables: EggVariable[];
   permissions: string[];
   isOwner: boolean;
+  /** pages of the extensions that are on and fit this server */
+  extensions: { id: string; label: string }[];
 }
 export interface Resources {
   current_state: string;
@@ -191,6 +193,7 @@ export async function getServer(id: string): Promise<ServerWithMeta> {
     variables: (a.relationships?.variables?.data || []).map((d: any) => d.attributes),
     isOwner: !!res.meta?.is_server_owner,
     permissions: res.meta?.is_server_owner ? ['*'] : res.meta?.user_permissions || [],
+    extensions: res.meta?.extensions || [],
   };
 }
 
