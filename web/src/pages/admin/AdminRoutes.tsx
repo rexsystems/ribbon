@@ -31,7 +31,6 @@ export default function AdminRoutes() {
             items: [
               { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
               { href: '/admin/settings', label: 'Settings', icon: Cog },
-              { href: '/admin/theme', label: 'Theme studio', icon: Palette },
               { href: '/admin/api', label: 'Application API', icon: KeyRound },
               { href: '/admin/updates', label: 'Updates', icon: RefreshCw },
             ],
@@ -52,6 +51,10 @@ export default function AdminRoutes() {
               { href: '/admin/mounts', label: 'Mounts', icon: FolderTree },
               { href: '/admin/nests', label: 'Nests', icon: Egg },
             ],
+          },
+          {
+            label: 'Customization',
+            items: [{ href: '/admin/theme', label: 'Theme studio', icon: Palette }],
           },
         ]}
       />
