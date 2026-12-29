@@ -37,6 +37,9 @@ pub async fn index(
     let mut where_sql = String::from(" WHERE 1=1");
     let mut binds: Vec<String> = vec![];
     let mut join = String::new();
+    let inc = includes(&input);
+    // Not in Pterodactyl: whose servers these are, for admins only.
+    let with_owner = auth.is_admin() && inc.iter().any(|i| i == "owner");
     if let Some(Value::Object(f)) = input.get("filter") {
         let allowed = ["uuid", "name", "description", "external_id", "*"];
         let unknown: Vec<&str> = f
@@ -104,12 +107,19 @@ pub async fn index(
                     }
                 }
             } else {
-                where_sql.push_str(" AND (servers.uuid = ? OR servers.uuid LIKE ? OR servers.uuidShort = ? OR servers.external_id = ? OR LOWER(servers.name) LIKE ?)");
+                where_sql.push_str(" AND (servers.uuid = ? OR servers.uuid LIKE ? OR servers.uuidShort = ? OR servers.external_id = ? OR LOWER(servers.name) LIKE ?");
                 binds.push(v.clone());
                 binds.push(format!("{v}%"));
                 binds.push(v.clone());
                 binds.push(v.clone());
                 binds.push(format!("%{v}%"));
+                if with_owner {
+                    where_sql.push_str(" OR servers.owner_id IN (SELECT id FROM users WHERE LOWER(username) LIKE ? OR LOWER(email) LIKE ?)");
+                    let owner = format!("%{}%", like_escape(&v.to_lowercase()));
+                    binds.push(owner.clone());
+                    binds.push(owner);
+                }
+                where_sql.push(')');
             }
         }
     }
@@ -147,14 +157,47 @@ pub async fn index(
     let total = cq.fetch_one(&st.db).await?;
     let per = per_page(&q, 50, 100);
     let page = current_page(&q);
-    let sql = format!("SELECT servers.* FROM servers{join}{where_sql} GROUP BY servers.id ORDER BY servers.id LIMIT {} OFFSET {}", per.max(0), ((page - 1) * per).max(0));
+    // With owners, each one's servers stay together: your own first, then by name.
+    let order = if with_owner {
+        format!("servers.owner_id <> {}, (SELECT username FROM users WHERE users.id = servers.owner_id), servers.owner_id, ", auth.user.id)
+    } else {
+        String::new()
+    };
+    let sql = format!("SELECT servers.* FROM servers{join}{where_sql} GROUP BY servers.id ORDER BY {order}servers.id LIMIT {} OFFSET {}", per.max(0), ((page - 1) * per).max(0));
     let mut sq = sqlx::query_as::<_, Server>(&sql);
     for b in &binds {
         sq = sq.bind(b);
     }
     let servers = sq.fetch_all(&st.db).await?;
-    let inc = includes(&input);
-    let data = transform::render_servers(&st, &auth, &servers, &inc).await?;
+    let mut data = transform::render_servers(&st, &auth, &servers, &inc).await?;
+    if with_owner && !servers.is_empty() {
+        let marks = vec!["?"; servers.len()].join(",");
+        let sql = format!("SELECT id, uuid, username, email, name_first, name_last FROM users WHERE id IN ({marks})");
+        let mut oq = sqlx::query_as::<
+            _,
+            (u32, String, String, String, Option<String>, Option<String>),
+        >(&sql);
+        for s in &servers {
+            oq = oq.bind(s.owner_id);
+        }
+        let owners = oq.fetch_all(&st.db).await?;
+        for (s, item) in servers.iter().zip(data.iter_mut()) {
+            let Some(o) = owners.iter().find(|o| o.0 as u64 == s.owner_id as u64) else {
+                continue;
+            };
+            let name = [o.4.as_deref(), o.5.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            item["attributes"]["relationships"]["owner"] = json!({
+                "object": "user",
+                "attributes": { "id": o.0, "uuid": o.1, "username": o.2, "email": o.3, "name": name },
+            });
+        }
+    }
     Ok(ok(paginate(
         &st,
         data,

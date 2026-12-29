@@ -42,6 +42,14 @@ export interface Server {
   is_transferring: boolean;
   relationships?: Record<string, any>;
 }
+/** `relationships.owner` of a server, only sent to admins who ask for it. */
+export interface ServerOwner {
+  id: number;
+  uuid: string;
+  username: string;
+  email: string;
+  name: string;
+}
 export interface ServerWithMeta {
   server: Server;
   allocations: Allocation[];
@@ -174,12 +182,13 @@ export const auth = {
 };
 
 // ---------- servers ----------
-export async function listServers(params: { query?: string; page?: number; type?: string; per_page?: number }): Promise<Paginated<Server>> {
+export async function listServers(params: { query?: string; page?: number; type?: string; per_page?: number; include?: string }): Promise<Paginated<Server>> {
   const res = await http.get<FractalList<Server>>('/api/client', {
     'filter[*]': params.query || undefined,
     page: params.page,
     type: params.type,
     per_page: params.per_page,
+    include: params.include,
   });
   return paginated(res);
 }

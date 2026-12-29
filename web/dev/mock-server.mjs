@@ -174,7 +174,13 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/client/permissions') return send(res, 200, { object: 'system_permissions', attributes: { permissions: perms } });
   if (p === '/api/client') {
     const q = (url.searchParams.get('filter[*]') || '').toLowerCase();
-    return send(res, 200, list('server', servers.filter((s) => !q || s.name.toLowerCase().includes(q))));
+    const found = servers.filter((s) => !q || s.name.toLowerCase().includes(q));
+    if (url.searchParams.get('include') !== 'owner') return send(res, 200, list('server', found));
+    const withOwner = found.map((s) => {
+      const u = users.find((u) => u.id === adminServers.find((a) => a.uuid === s.uuid).user);
+      return { ...s, server_owner: u.id === me.id, relationships: { ...s.relationships, owner: { object: 'user', attributes: { id: u.id, uuid: u.uuid, username: u.username, email: u.email, name: `${u.first_name} ${u.last_name}` } } } };
+    });
+    return send(res, 200, list('server', withOwner.sort((a, b) => b.server_owner - a.server_owner || a.relationships.owner.attributes.id - b.relationships.owner.attributes.id)));
   }
   let mm = p.match(/^\/api\/client\/servers\/([^/]+)(\/.*)?$/);
   if (mm) {
