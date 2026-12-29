@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Runs the installer's wizard on a throwaway machine, typing the answers in a
+real terminal, then checks that what it set up works.
+
+    python3 tests/installer/wizard.py SCENARIO --binaries DIR
+
+Scenarios: lan, domain, tunnel-dashboard, tunnel-login, repeat (lan twice), and
+split: the panel alone, then a node that connects to it.
+Needs root, systemd and Docker's kernel features. It installs packages and
+changes the system: only for CI and disposable containers or VMs.
+
+Cloudflare and Let's Encrypt are simulated: a local HTTPS server takes the place
+of Cloudflare's edge, and small scripts the place of cloudflared and certbot.
+"""
+import argparse
+import http.client
+import http.cookiejar
+import json
+import os
+import pty
+import re
+import select
+import signal
+import ssl
+import subprocess
+import sys
+import textwrap
+import time
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INSTALLER = os.path.join(HERE, "..", "..", "installer", "install.sh")
+WORK = "/tmp/ribbon-wizard-test"
+PANEL, NODE = "panel.ribbon.test", "node.ribbon.test"
+PASSWORD = "wizard-test-password"
+TOKEN_JSON = '{"a":"0123456789abcdef0123456789abcdef","t":"11111111-2222-3333-4444-555555555555","s":"c2VjcmV0c2VjcmV0c2VjcmV0"}'
+
+
+def sh(cmd, check=True):
+    r = subprocess.run(cmd, shell=True, text=True, capture_output=True)
+    if check and r.returncode:
+        raise SystemExit(f"FAILED: {cmd}\n{r.stdout}{r.stderr}")
+    return r.stdout.strip()
+
+
+def step(msg):
+    print(f"\n### {msg}", flush=True)
+
+
+def write(path, text, mode=0o755):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(textwrap.dedent(text).lstrip("\n"))
+    os.chmod(path, mode)
+
+
+# ---------- the simulated internet ----------
+def make_ca():
+    sh(f"""cd {WORK}
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.crt -subj '/CN=Ribbon test CA' \
+      -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign
+    openssl req -newkey rsa:2048 -nodes -keyout edge.key -out edge.csr -subj /CN={PANEL}
+    printf 'subjectAltName=DNS:{PANEL},DNS:{NODE}\nbasicConstraints=CA:FALSE\n' > san
+    openssl x509 -req -in edge.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -extfile san -out edge.crt""")
+    if os.path.isdir("/usr/local/share/ca-certificates"):
+        sh(f"cp {WORK}/ca.crt /usr/local/share/ca-certificates/ribbon-test.crt && update-ca-certificates")
+    else:
+        sh(f"cp {WORK}/ca.crt /etc/pki/ca-trust/source/anchors/ribbon-test.crt && update-ca-trust")
+    with open("/etc/hosts", "a") as f:
+        f.write(f"127.0.0.1 {PANEL} {NODE}\n")
+
+
+EDGE = """
+    import http.server, http.client, os, ssl, sys
+    ROUTES = {"%s": 8100, "%s": 8080}
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        def go(self):
+            # Like Cloudflare: no tunnel, no answer from the origin.
+            if not os.path.exists("%s/tunnel-up"):
+                return self.reply(530, [], b"error code: 1033")
+            body = self.rfile.read(int(self.headers.get("content-length") or 0))
+            c = http.client.HTTPConnection("127.0.0.1", ROUTES[self.headers["host"].split(":")[0]], timeout=30)
+            try:
+                c.request(self.command, self.path, body, {**dict(self.headers), "x-forwarded-proto": "https"})
+                r = c.getresponse()
+                self.reply(r.status, r.getheaders(), r.read())
+            except OSError:
+                self.reply(502, [], b"error code: 502")
+        def reply(self, code, headers, body):
+            self.send_response(code)
+            for k, v in headers:
+                if k.lower() not in ("transfer-encoding", "connection", "content-length"): self.send_header(k, v)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD": self.wfile.write(body)
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = go
+        def log_message(self, *a): pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 443), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain("%s/edge.crt", "%s/edge.key")
+    s.socket = ctx.wrap_socket(s.socket, server_side=True)
+    s.serve_forever()
+""" % (PANEL, NODE, WORK, WORK, WORK)
+
+CLOUDFLARED = f"""
+    #!/bin/bash
+    # Stands in for cloudflared: same commands and files, no Cloudflare.
+    echo "$*" >>{WORK}/cloudflared.log
+    unit() {{ printf '[Service]\\nExecStart=/bin/sh -c "touch {WORK}/tunnel-up; exec sleep infinity"\\n[Install]\\nWantedBy=multi-user.target\\n' >/etc/systemd/system/cloudflared.service; systemctl daemon-reload; systemctl enable --now cloudflared; }}
+    case "$*" in
+      --version) echo "cloudflared version 0.0.0 (test)" ;;
+      "service install eyJ"*) [ -e {WORK}/token-tried ] && unit || {{ touch {WORK}/token-tried; exit 1; }} ;;
+      "service uninstall") ;;
+      "--config /etc/cloudflared/config.yml service install") grep -q '^tunnel: 1111' /etc/cloudflared/config.yml && unit ;;
+      "tunnel login") echo "Please open the following URL: https://dash.cloudflare.com/argotunnel?x"; sleep 1; mkdir -p ~/.cloudflared; echo cert >~/.cloudflared/cert.pem ;;
+      "tunnel create --credentials-file "*) printf '%s' '{{"AccountTag":"a","TunnelSecret":"s","TunnelID":"11111111-2222-3333-4444-555555555555"}}' >"$4" ;;
+      "tunnel route dns --overwrite-dns "*) echo "INF Added CNAME $6 which will route to this tunnel" ;;
+      "tunnel route dns "*"{NODE}") echo "ERR An A, AAAA, or CNAME record with that host already exists." >&2; exit 1 ;;
+      "tunnel route dns "*) echo "INF Added CNAME $5 which will route to this tunnel" ;;
+      *) echo "unexpected: $*" >&2; exit 1 ;;
+    esac
+"""
+
+CERTBOT = f"""
+    #!/bin/bash
+    # Stands in for certbot: hands out the test CA's certificate, the first time not.
+    echo "$*" >>{WORK}/certbot.log
+    [ "$1" = plugins ] && {{ echo "* nginx"; exit 0; }}
+    if [ ! -e {WORK}/certbot-tried ]; then touch {WORK}/certbot-tried; echo "  Detail: DNS problem: NXDOMAIN looking up A for {PANEL}"; exit 1; fi
+    while [ $# -gt 0 ]; do [ "$1" = -d ] && d="$2"; shift; done
+    mkdir -p "/etc/letsencrypt/live/$d"
+    cp {WORK}/edge.crt "/etc/letsencrypt/live/$d/fullchain.pem"; cp {WORK}/edge.key "/etc/letsencrypt/live/$d/privkey.pem"
+    for f in /etc/nginx/sites-available/ribbon.conf /etc/nginx/conf.d/ribbon.conf; do
+      [ -f "$f" ] && sed -i "s|listen 80;|listen 80; listen 443 ssl; ssl_certificate /etc/letsencrypt/live/$d/fullchain.pem; ssl_certificate_key /etc/letsencrypt/live/$d/privkey.pem;|" "$f"
+    done
+    systemctl reload nginx
+"""
+
+
+# ---------- typing ----------
+def run_wizard(args, answers, timeout=1500):
+    """`curl ... | bash` in a terminal: the script on stdin, answers on /dev/tty.
+    answers: (what the screen says, what to type), in order."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.environ["TERM"] = "xterm"
+        os.execvp("bash", ["bash", "-c", f"cat '{INSTALLER}' | bash -s -- {args}"])
+    seen, todo, end = "", list(answers), time.time() + timeout
+    while True:
+        if time.time() > end:
+            os.kill(pid, signal.SIGKILL)
+            raise SystemExit(f"\nTIMED OUT waiting for {todo[0][0] if todo else 'the end'}")
+        if fd in select.select([fd], [], [], 1)[0]:
+            try:
+                data = os.read(fd, 65536).decode("utf-8", "replace")
+            except OSError:
+                break
+            if not data:
+                break
+            sys.stdout.write(data)
+            sys.stdout.flush()
+            seen += re.sub(r"\x1b\[[0-9;]*m", "", data)
+        # Only once the prompt is there: "Choice [1]: ", "Question: ", "Press Enter ...".
+        if todo and (m := re.search(todo[0][0] + r"[^\n]*(?:(?:\n(?!  \?)[^\n]*)*\n  \? Choice \[1\]: |: |and I'll check )$", seen.replace("\r", ""))):
+            seen = seen.replace("\r", "")[m.end():]
+            os.write(fd, (todo.pop(0)[1] + "\n").encode())
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    if todo:
+        raise SystemExit(f"\nNEVER ASKED: {todo[0][0]} (exit {code})")
+    if code:
+        raise SystemExit(f"\nINSTALLER FAILED: exit {code}")
+
+
+# ---------- checks ----------
+def check(what, ok, detail=""):
+    print(f"  {'ok  ' if ok else 'FAIL'} {what} {detail if not ok else ''}", flush=True)
+    if not ok:
+        print(sh("journalctl -u ribbon -u ribbon-wings -u mariadb -n 60 --no-pager", check=False))
+        raise SystemExit(1)
+
+
+class Panel:
+    def __init__(self, url):
+        self.url, self.jar = url, http.cookiejar.CookieJar()
+        ctx = ssl.create_default_context(cafile=f"{WORK}/ca.crt") if os.path.exists(f"{WORK}/ca.crt") else None
+        h = [urllib.request.HTTPCookieProcessor(self.jar)] + ([urllib.request.HTTPSHandler(context=ctx)] if ctx else [])
+        self.o = urllib.request.build_opener(*h)
+
+    def call(self, method, path, body=None):
+        xsrf = next((c.value for c in self.jar if c.name == "XSRF-TOKEN"), "")
+        req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Accept": "application/json", "Content-Type": "application/json", "X-XSRF-TOKEN": urllib.parse.unquote(xsrf), "Referer": self.url})
+        try:
+            with self.o.open(req, timeout=40) as r:
+                text = r.read()
+                return r.status, json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")[:500]
+
+
+def verify(url, node, nodes=1):
+    step(f"Checking {url}")
+    p = Panel(url)
+    p.call("GET", "/sanctum/csrf-cookie")
+    code, body = p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})
+    check("admin can sign in", code == 200 and body["data"]["complete"], f"{code} {body}")
+    code, body = p.call("GET", "/api/application/nodes?include=allocations")
+    check("the panel has the node", code == 200 and len(body["data"]) == nodes, f"{code} {body}")
+    n = body["data"][0]["attributes"]
+    check("its address", {k: n[k] for k in node} == node, str(n))
+    ports = sorted(a["attributes"]["port"] for a in n["relationships"]["allocations"]["data"])
+    check("its game ports", ports == [25565, 25566, 25567, 27015], str(ports))
+    code, body = p.call("GET", f"/api/application/nodes/{n['id']}/system")
+    check("the panel reaches the node", code == 200 and body["online"], f"{code} {body}")
+    code, body = p.call("GET", "/api/application/database-hosts")
+    check("one database host", code == 200 and len(body["data"]) == 1, f"{code} {body}")
+    h = body["data"][0]["attributes"]
+    code, body = p.call("PATCH", f"/api/application/database-hosts/{h['id']}", {"name": h["name"], "host": h["host"], "port": h["port"], "username": h["username"]})
+    check("the panel can use it", code == 200, f"{code} {body}")
+
+    cli = "mariadb" if sh("command -v mariadb", check=False) else "mysql"
+    sh(f"""{cli} -uroot -e "CREATE USER IF NOT EXISTS probe@'%' IDENTIFIED BY 'probe'" """)
+    probe = f"timeout 5 bash -c 'exec 3<>/dev/tcp/{{}}/3306 && head -c 1 <&3' >/dev/null 2>&1"
+    sh("docker image inspect debian:13-slim >/dev/null 2>&1 || docker pull -q debian:13-slim")
+    sh(f"docker run --rm --network ribbon_nw debian:13-slim {probe.format(h['host'])}")
+    check("a game server's container reaches MariaDB", True)
+    # Another machine: a network namespace on a cable of its own.
+    sh("ip link del rbtest0", check=False)
+    other = subprocess.Popen(["unshare", "-n", "sleep", "300"])
+    time.sleep(1)
+    inside = f"nsenter -t {other.pid} -n "
+    sh(f"ip link add rbtest0 type veth peer name rbtest1 && ip link set rbtest1 netns {other.pid} && ip addr add 10.99.0.1/24 dev rbtest0 && ip link set rbtest0 up"
+       f" && {inside}ip addr add 10.99.0.2/24 dev rbtest1 && {inside}ip link set rbtest1 up")
+    time.sleep(1)
+    check("another machine reaches SFTP", subprocess.run(inside + probe.format("10.99.0.1").replace("/3306", "/2022"), shell=True).returncode == 0)
+    check("but not MariaDB", subprocess.run(inside + probe.format("10.99.0.1"), shell=True).returncode != 0)
+    other.kill()
+    for unit in ("ribbon", "ribbon-wings", "docker"):
+        check(f"{unit} starts on boot", sh(f"systemctl is-enabled {unit}", check=False) == "enabled")
+
+
+COMMON = [("Admin username", "boss"), ("Admin password", PASSWORD), ("Ports for game servers", "25565-25567, 27015")]
+END = [("Let users create MySQL", "1"), ("Start\\?", "1")]
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("scenario", choices=["lan", "domain", "tunnel-dashboard", "tunnel-login", "repeat", "split"])
+    a.add_argument("--binaries", required=True)
+    o = a.parse_args()
+    os.makedirs(WORK, exist_ok=True)
+    args = f"--binaries '{os.path.abspath(o.binaries)}'"
+    both = ("What do you want to install", "1")
+    tunnel = {"fqdn": NODE, "scheme": "https", "behind_proxy": True, "daemon_listen": 443}
+
+    if o.scenario in ("lan", "repeat"):
+        answers = [both, ("How will people open", "3"), ("address on your network", ""), ("Your email", "not an email"), ("Your email", "boss@example.com"), *COMMON, *END]
+        run_wizard(args, answers)
+        ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")
+        node = {"fqdn": ip, "scheme": "http", "behind_proxy": False, "daemon_listen": 8080}
+        verify(f"http://{ip}:8100", node)
+        if o.scenario == "repeat":
+            step("The same again: nothing may break or be added twice")
+            # "Update" comes first now that Ribbon is here.
+            run_wizard(args, [(both[0], "2"), *answers[1:]])
+            verify(f"http://{ip}:8100", node)
+    elif o.scenario == "split":
+        run_wizard(args, [("What do you want to install", "2"), ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON[:2], END[1]])
+        ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")
+        url = f"http://{ip}:8100"
+        check("MariaDB only listens on this machine", "127.0.0.1:3306" in sh("ss -ltn"), sh("ss -ltn"))
+        check("no node was installed", not os.path.exists("/usr/local/bin/ribbon-wings"))
+        p = Panel(url)
+        p.call("GET", "/sanctum/csrf-cookie")
+        p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})
+        code, node = p.call("POST", "/api/application/nodes", {"name": "far", "location_id": 1, "fqdn": ip, "scheme": "http", "behind_proxy": False, "memory": 4096, "memory_overallocate": 0,
+                                                               "disk": 10000, "disk_overallocate": 0, "daemon_listen": 8080, "daemon_sftp": 2022, "daemon_base": "/var/lib/ribbon-wings/volumes"})
+        check("a node made in the panel", code == 201, f"{code} {node}")
+        n = node["attributes"]["id"]
+        code, body = p.call("POST", f"/api/application/nodes/{n}/allocations", {"ip": ip, "ports": ["25565-25567", "27015"]})
+        check("its ports", code == 204, f"{code} {body}")
+        code, key = p.call("POST", "/api/application/api-keys", {"memo": "node", "r_nodes": 3})
+        check("a key for it", code in (200, 201), f"{code} {key}")
+        token = key["meta"]["secret_token"]
+        # Update, both, panel, node.
+        run_wizard(args, [("What do you want to install", "4"), ("The panel's address", "panel"), ("The panel's address", url), ("The node's number", "99"), ("The token", token),
+                          ("The panel's address", ""), ("The node's number", str(n)), ("The token", ""), END[0], ("IP address of the panel", ip), END[1]])
+        code, body = p.call("GET", f"/api/application/nodes/{n}/system")
+        check("the panel reaches the node", code == 200 and body["online"], f"{code} {body}")
+        check("MariaDB has its firewall", "ribbon_mariadb" in sh("nft list ruleset"))
+    elif o.scenario == "domain":
+        make_ca()
+        write("/usr/local/bin/certbot", CERTBOT)
+        run_wizard(args, [both, ("How will people open", "1"), ("The panel's domain", "1.2.3.4"), ("The panel's domain", f"https://{PANEL}/"), ("What now", "2"),
+                          ("Your email", "boss@example.com"), *COMMON, *END, ("What now", "1")])
+        verify(f"https://{PANEL}", {"fqdn": PANEL, "scheme": "https", "behind_proxy": False, "daemon_listen": 8080})
+        check("the node loads renewed certificates", os.access("/etc/letsencrypt/renewal-hooks/deploy/ribbon-wings.sh", os.X_OK))
+    else:
+        make_ca()
+        write("/usr/local/bin/cloudflared", CLOUDFLARED)
+        write(f"{WORK}/edge.py", EDGE)
+        subprocess.Popen([sys.executable, f"{WORK}/edge.py"], start_new_session=True)
+        import base64
+        token = base64.b64encode(TOKEN_JSON.encode()).decode()
+        way = "1" if o.scenario == "tunnel-dashboard" else "2"
+        ask = [both, ("How will people open", "2"), ("The panel's hostname", PANEL), ("The node's hostname", PANEL), ("The node's hostname", ""),
+               ("set up the tunnel", way), ("Your email", "boss@example.com"), *COMMON, *END]
+        if way == "1":
+            ask += [("Paste it here", "what?"), ("Paste it here", f"sudo cloudflared service install {token}"), ("What now", "1"), ("Paste it here", token), ("Press Enter when you've added them", "")]
+        else:
+            ask += [("already has a DNS record", "1")]
+        # "Press Enter" prompts end without a colon.
+        run_wizard(args, ask)
+        log = open(f"{WORK}/cloudflared.log").read()
+        if way == "1":
+            check("the tunnel got only the token", f"service install {token}\n" in log, log)
+        else:
+            cfg = open("/etc/cloudflared/config.yml").read()
+            check("the tunnel's config", f"hostname: {PANEL}\n    service: http://127.0.0.1:8100" in cfg and f"hostname: {NODE}\n    service: http://127.0.0.1:8080" in cfg, cfg)
+            check("both DNS records", f"dns 11111111-2222-3333-4444-555555555555 {PANEL}" in log and f"--overwrite-dns 11111111-2222-3333-4444-555555555555 {NODE}" in log, log)
+        verify(f"https://{PANEL}", tunnel)
+        check("the panel only listens on this machine", "127.0.0.1:8100" in sh("ss -ltn") and "0.0.0.0:8100" not in sh("ss -ltn"))
+        check("so does the node", "127.0.0.1:8080" in sh("ss -ltn") and "0.0.0.0:8080" not in sh("ss -ltn"))
+    print(f"\n{o.scenario}: everything works")
+
+
+main()

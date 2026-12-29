@@ -1,0 +1,91 @@
+name: Installer
+
+# Runs the install wizard on clean systems, typing the answers in a terminal,
+# and checks the panel, node, database host and tunnel it sets up. Ubuntu is the
+# runner itself; the others run in containers with their own systemd and Docker.
+on:
+  push:
+    branches: [main]
+    paths: ["installer/**", "tests/installer/**", ".github/workflows/installer.yml"]
+  pull_request:
+    paths: ["installer/**", "tests/installer/**", ".github/workflows/installer.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD/installer:/i:ro" koalaman/shellcheck:stable -S warning /i/install.sh
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: web
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: installer
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      # Static, so the same files run on every distribution below.
+      - run: cargo build --locked --target x86_64-unknown-linux-musl -p ribbon -p ribbon-wings
+      - run: mkdir bin && cp target/x86_64-unknown-linux-musl/debug/ribbon target/x86_64-unknown-linux-musl/debug/ribbon-wings bin/ && strip bin/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-binaries
+          path: bin
+          retention-days: 1
+
+  wizard:
+    name: ${{ matrix.scenario }} on ${{ matrix.image || 'ubuntu (runner)' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: tunnel-dashboard }
+          - { scenario: repeat, image: "ubuntu:24.04" }
+          - { scenario: domain, image: "debian:13" }
+          - { scenario: split, image: "debian:12" }
+          - { scenario: tunnel-login, image: "fedora:43" }
+          - { scenario: domain, image: "rockylinux/rockylinux:9" }
+          - { scenario: lan, image: "almalinux:9" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-binaries
+          path: bin
+      - run: chmod +x bin/*
+      - name: On the runner
+        if: ${{ !matrix.image }}
+        run: sudo python3 tests/installer/wizard.py ${{ matrix.scenario }} --binaries bin
+      - name: In a container with systemd
+        if: ${{ matrix.image }}
+        run: |
+          case "${{ matrix.image }}" in
+            ubuntu*|debian*) setup='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv dbus curl ca-certificates iproute2 python3 openssl procps kmod >/dev/null' ;;
+            *) setup='dnf install -y -q --allowerasing systemd iproute python3 openssl procps-ng hostname kmod findutils util-linux curl' ;;
+          esac
+          printf 'FROM %s\nRUN %s && systemctl mask systemd-resolved systemd-logind getty.target\nCMD ["/sbin/init"]\n' "${{ matrix.image }}" "$setup" | docker build -q -t machine -
+          docker run -d --name machine --hostname testbox --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec \
+            -v /var/lib/docker -v /var/lib/containerd -v "$PWD:/src:ro" machine
+          sleep 5
+          docker exec machine python3 /src/tests/installer/wizard.py ${{ matrix.scenario }} --binaries /src/bin

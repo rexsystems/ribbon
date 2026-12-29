@@ -77,6 +77,18 @@ impl ApiError {
     pub fn daemon(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_GATEWAY, "DaemonConnectionException", msg)
     }
+    /// What went wrong as one line, for the command line.
+    pub fn message(&self) -> String {
+        match self {
+            ApiError::Http { detail, .. } => detail.clone(),
+            ApiError::Validation(errs) => errs
+                .iter()
+                .map(|e| e.detail.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+            ApiError::Internal(e) => format!("{e:#}"),
+        }
+    }
     pub fn field(field: &str, rule: &str, detail: impl Into<String>) -> Self {
         ApiError::Validation(vec![FieldError {
             field: field.into(),

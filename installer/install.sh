@@ -4,7 +4,11 @@
 # or replace Wings on an existing node, keeping all data.
 #
 #   Run as root. Not root? Use `sudo bash` in place of `bash`.
+#   curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash    # asks what you want, then does it
+#
+#   The same without questions:
 #   curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --panel --domain panel.example.com --email you@example.com
+#   bash install.sh --panel --node --database-host --domain panel.example.com --email you@example.com   # all on one machine
 #   bash install.sh --panel --local-only --domain panel.example.com   # behind Cloudflare Tunnel: 127.0.0.1 + free port, no nginx
 #   bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
 #   bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
@@ -46,19 +50,38 @@ LOCAL_BIN=""          # directory that already holds ribbon / ribbon-wings binar
 PTERO_DIR="/var/www/pterodactyl"
 ASSUME_YES=0
 SKIP_SYSTEMD=0
+WIZARD=0
+LAN=0                 # plain http on this network, no domain
+NODE_DOMAIN=""
+GAME_PORTS="25565-25600"
+DATABASE_HOST=0
+PANEL_IP=""           # node only: the panel's address, allowed to reach MariaDB
+CLOUDFLARE=""         # dashboard | login | existing
+TUNNEL_TOKEN=""
+OPEN_FIREWALL=0
+AUTO_NODE=0
+LOCAL_IP=""
+PUBLIC_IP=""
 
 log()  { printf '\033[1;33m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m ok\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;31m !!\033[0m %s\n' "$*" >&2; }
 die()  { warn "$*"; exit 1; }
+# grep -q at the end of a pipe stops reading early, which pipefail can take for a failure.
+has()  { grep "$@" >/dev/null; }
 
 usage() {
   cat <<'EOF'
 Ribbon installer
 
+Without options it asks what you want and sets it up (--wizard does the same).
+
 What to install (pick one or more):
   --panel                 Install the Ribbon panel (MariaDB, nginx, TLS, systemd).
-  --node                  Install ribbon-wings (Docker, systemd) on this machine.
+  --node                  Install ribbon-wings (Docker, systemd) on this machine. With --panel
+                          the node is also added to the panel and started.
+  --database-host         Also let users create databases for their game servers, in MariaDB
+                          on this machine. Needs --node.
   --migrate-panel         Switch an existing Pterodactyl panel to Ribbon. Uses the same
                           database and APP_KEY, keeps all users, servers, keys and nodes.
   --migrate-node          Replace Wings with ribbon-wings, keeping /etc/pterodactyl/config.yml
@@ -73,6 +96,7 @@ Panel options:
                           With --node --local-only, ribbon-wings listens on 127.0.0.1:8080
                           (or --node-port) for a tunnel or proxy on the same machine.
   --node-port PORT        ribbon-wings' local port with --local-only (default: 8080).
+  --lan                   No domain: plain http://IP:8100, for a home network or a test.
   --email ADDR            Email for Let's Encrypt and the first admin account.
   --ssl auto|yes|no       Get a Let's Encrypt certificate (auto = yes when --email is set).
   --webserver nginx|none  Reverse proxy to set up (default nginx).
@@ -84,11 +108,24 @@ Panel options:
   --pterodactyl-dir DIR   Pterodactyl directory for --migrate-panel (default /var/www/pterodactyl).
 
 Node options:
+  --node-domain NAME      With --panel: the node's own address (default: the panel's domain).
+                          Needed behind a tunnel, where it is a second hostname.
+  --ports LIST            With --panel: ports for game servers (default 25565-25600).
+  --panel-ip IP           With --node --database-host and no --panel: the panel's IP address,
+                          the only one from outside that may reach MariaDB.
   --panel-url URL         Panel URL, to fetch this node's configuration automatically.
   --token KEY             Application API key (ptla_...) with node read access.
   --node-id ID            Node id on the panel.
 
+Cloudflare Tunnel (with --local-only):
+  --cloudflare dashboard  Install cloudflared for a tunnel made in the Cloudflare dashboard.
+                          Asks for its token, or takes it from --tunnel-token.
+  --cloudflare login      Sign in with a link; the tunnel and DNS records are made for you.
+  --cloudflare existing   cloudflared (or another proxy) already runs: only say what to add.
+  --tunnel-token TOKEN    The tunnel's token, or the whole command the dashboard shows.
+
 Other:
+  --open-firewall         Open the ports it needs in ufw or firewalld, if one is on.
   --version TAG           Release to install (default latest).
   --from-source           Build from source with cargo instead of downloading binaries.
   --binaries DIR          Use ribbon / ribbon-wings binaries already in DIR.
@@ -106,6 +143,15 @@ while [ $# -gt 0 ]; do
     --migrate-node) MIGRATE_NODE=1 ;;
     --update) MODE_UPDATE=1 ;;
     --local-only|--tunnel) LOCAL_ONLY=1 ;;
+    --wizard) WIZARD=1 ;;
+    --lan) LAN=1 ;;
+    --node-domain) NODE_DOMAIN="$2"; shift ;;
+    --ports) GAME_PORTS="$2"; shift ;;
+    --database-host) DATABASE_HOST=1 ;;
+    --panel-ip) PANEL_IP="$2"; shift ;;
+    --cloudflare) CLOUDFLARE="$2"; LOCAL_ONLY=1; shift ;;
+    --tunnel-token) TUNNEL_TOKEN="$2"; [ -n "$CLOUDFLARE" ] || CLOUDFLARE="dashboard"; LOCAL_ONLY=1; shift ;;
+    --open-firewall) OPEN_FIREWALL=1 ;;
     --port) PORT="$2"; shift ;;
     --node-port) NODE_PORT="$2"; shift ;;
     --domain) DOMAIN="$2"; shift ;;
@@ -134,23 +180,48 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-[ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE$MODE_UPDATE" = "00000" ] && { usage; exit 1; }
+has_tty() { { : </dev/tty; } 2>/dev/null; }
+if [ "$MODE_PANEL$MODE_NODE$MIGRATE_PANEL$MIGRATE_NODE$MODE_UPDATE$WIZARD" = "000000" ]; then
+  has_tty || { usage; exit 1; }
+  WIZARD=1
+fi
+[ "$WIZARD" = 0 ] || has_tty || die "--wizard needs a terminal"
 [ "$(id -u)" -eq 0 ] || die "Run this as root (or put sudo in front of bash if you have it)."
-if [ "$LOCAL_ONLY" = 1 ]; then
-  WEBSERVER="none"
-  SSL="no"
-  if [ -n "$PORT" ]; then
-    case "$PORT" in ''|*[!0-9]*) die "--port must be a number" ;; esac
-    LISTEN="127.0.0.1:$PORT"
-  else
-    LISTEN="127.0.0.1:auto"
+
+# Turns the options, given or picked in the wizard, into what the steps use.
+finish_options() {
+  case "$CLOUDFLARE" in ''|dashboard|login|existing) ;; *) die "--cloudflare is dashboard, login or existing" ;; esac
+  [ "$LAN" = 0 ] || [ "$LOCAL_ONLY" = 0 ] || die "--lan and --local-only don't go together"
+  case "$PORT$NODE_PORT" in *[!0-9]*) die "--port and --node-port must be numbers" ;; esac
+  # A panel that is already installed keeps its port, so a tunnel still finds it.
+  local kept=""
+  [ -f "$ENV_FILE" ] && kept="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | sed 's/.*://' | tail -1)"
+  if [ "$LOCAL_ONLY" = 1 ]; then
+    WEBSERVER="none"; SSL="no"
+    LISTEN="127.0.0.1:${PORT:-${kept:-auto}}"
+  elif [ "$LAN" = 1 ]; then
+    WEBSERVER="none"; SSL="no"
+    [ -n "$LOCAL_IP" ] || find_addresses
+    [ -n "$DOMAIN" ] || DOMAIN="$LOCAL_IP"
+    LISTEN="0.0.0.0:${PORT:-${kept:-auto}}"
   fi
-fi
-[ "$MODE_PANEL" = 1 ] && [ -z "$DOMAIN" ] && [ "$LOCAL_ONLY" = 0 ] && die "--panel needs --domain (or --local-only)"
-[ -z "$ADMIN_EMAIL" ] && ADMIN_EMAIL="${EMAIL:-admin@${DOMAIN:-localhost}}"
-if [ "$SSL" = "auto" ]; then
-  if [ -n "$EMAIL" ] && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
-fi
+  if [ "$MODE_PANEL" = 1 ]; then
+    [ -n "$DOMAIN" ] || [ "$LOCAL_ONLY" = 1 ] || die "--panel needs --domain (or --local-only, or --lan)"
+    # Behind a tunnel the node needs a hostname of its own.
+    if [ "$MODE_NODE" = 1 ] && [ -z "$TOKEN" ]; then
+      if [ "$LOCAL_ONLY" = 0 ] || [ -n "$NODE_DOMAIN" ]; then AUTO_NODE=1; fi
+      if [ ! -f "$ENV_FILE" ] && [ "$AUTO_NODE" = 1 ] && [ -f "$(node_config)" ]; then
+        die "This machine is already a node of another panel ($(node_config)). Install only the panel here, or move that file away first."
+      fi
+    fi
+  fi
+  [ "$DATABASE_HOST" = 0 ] || [ "$MODE_NODE" = 1 ] || die "--database-host needs --node"
+  [ -z "$CLOUDFLARE" ] || [ "$MODE_PANEL" = 0 ] || [ -n "$DOMAIN" ] || die "--cloudflare needs --domain"
+  [ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL="${EMAIL:-admin@${DOMAIN:-localhost}}"
+  if [ "$SSL" = "auto" ]; then
+    if [ -n "$EMAIL" ] && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
+  fi
+}
 command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || SKIP_SYSTEMD=1
 
 # ---------------------------------------------------------------- system info
@@ -179,15 +250,23 @@ log "Detected $PRETTY_NAME ($ARCH)"
 
 pkg_install() {
   if [ "$PM" = apt ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+    # A new VPS often runs its first automatic updates right now: wait for them.
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=600 install -y -qq "$@" >/dev/null </dev/null
   else
-    dnf install -y -q "$@" >/dev/null
+    dnf install -y -q "$@" >/dev/null </dev/null
   fi
 }
 pkg_refresh_done=0
 pkg_refresh() {
   [ "$pkg_refresh_done" = 1 ] && return
-  if [ "$PM" = apt ]; then apt-get update -qq >/dev/null; fi
+  if [ "$PM" = apt ]; then
+    local i
+    for i in 1 2 3 4 5 6; do
+      apt-get update -qq >/dev/null 2>&1 && break
+      [ "$i" = 6 ] && { apt-get update -qq >/dev/null || die "apt-get update failed"; }
+      sleep 10
+    done
+  fi
   pkg_refresh_done=1
 }
 
@@ -196,8 +275,13 @@ rand() { local s; s=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | he
 svc_enable() { # name
   if [ "$SKIP_SYSTEMD" = 1 ]; then warn "systemd not available: start $1 yourself"; return; fi
   systemctl daemon-reload
-  systemctl enable --now "$1" >/dev/null 2>&1 || systemctl restart "$1"
+  systemctl enable "$1" >/dev/null 2>&1 || true
+  # Restart, not start: run again, the installer may have changed its settings.
+  systemctl restart "$1" || warn "$1 didn't start. See: journalctl -u $1 -n 50"
 }
+
+SUMMARY=()
+note() { SUMMARY+=("$(printf '%-18s %s' "$1" "$2")"); }
 
 # ---------------------------------------------------------------- binaries
 fetch_binary() { # name
@@ -261,13 +345,32 @@ build_from_source() {
 }
 
 # ---------------------------------------------------------------- panel
+# Where MariaDB listens. A file of its own, read after the distribution's.
+bind_mariadb() { # address, comment
+  local d
+  for d in /etc/mysql/mariadb.conf.d /etc/mysql/mysql.conf.d /etc/mysql/conf.d /etc/my.cnf.d; do
+    [ -d "$d" ] || continue
+    printf '# Ribbon installer: %s\n[mysqld]\nbind-address = %s\n' "$2" "$1" >"$d/zz-ribbon.cnf"
+    systemctl restart mariadb >/dev/null 2>&1 || systemctl restart mysql >/dev/null 2>&1 || systemctl restart mysqld >/dev/null 2>&1 && return 0
+    rm -f "$d/zz-ribbon.cnf"
+    systemctl restart mariadb >/dev/null 2>&1 || systemctl restart mysql >/dev/null 2>&1 || systemctl restart mysqld >/dev/null 2>&1 || true
+    return 1
+  done
+  return 1
+}
+
+DB_WAS_HERE=""        # 1 when MySQL/MariaDB was installed before this run
 install_mariadb() {
   if command -v mariadb >/dev/null 2>&1 || command -v mysql >/dev/null 2>&1; then
+    [ -n "$DB_WAS_HERE" ] || DB_WAS_HERE=1
     ok "MySQL/MariaDB already installed"
   else
+    DB_WAS_HERE=0
     log "Installing MariaDB"
     pkg_refresh
     pkg_install mariadb-server
+    # On Fedora and RHEL it would listen on every address.
+    [ "$SKIP_SYSTEMD" = 1 ] || bind_mariadb 127.0.0.1 "only this machine connects." || warn "Couldn't make MariaDB listen on 127.0.0.1 only"
   fi
   if [ "$SKIP_SYSTEMD" = 1 ]; then
     if ! mariadb-admin ping >/dev/null 2>&1 && ! mysqladmin ping >/dev/null 2>&1; then
@@ -359,6 +462,10 @@ setup_nginx() {
   log "Setting up nginx for $DOMAIN"
   pkg_refresh
   command -v nginx >/dev/null 2>&1 || pkg_install nginx
+  # SELinux (Fedora, Rocky, Alma, RHEL) stops nginx from connecting to the panel otherwise.
+  if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" != Disabled ]; then
+    setsebool -P httpd_can_network_connect 1 || warn "Couldn't let nginx connect to the panel in SELinux: run setsebool -P httpd_can_network_connect 1"
+  fi
   local conf_dir="/etc/nginx/conf.d" conf
   [ -d /etc/nginx/sites-available ] && conf_dir="/etc/nginx/sites-available"
   conf="$conf_dir/ribbon.conf"
@@ -391,12 +498,63 @@ EOF
   fi
   nginx -t >/dev/null 2>&1 || die "nginx rejected the configuration: $(nginx -t 2>&1 | tail -2)"
   if [ "$SKIP_SYSTEMD" = 1 ]; then nginx -s reload 2>/dev/null || nginx; else systemctl enable --now nginx >/dev/null 2>&1; systemctl reload nginx; fi
-  if [ "$SSL" = yes ]; then
-    log "Requesting a Let's Encrypt certificate"
-    if [ "$PM" = apt ]; then pkg_install certbot python3-certbot-nginx; else pkg_install certbot python3-certbot-nginx || pkg_install certbot; fi
-    certbot --nginx --non-interactive --agree-tos --redirect -m "$EMAIL" -d "$DOMAIN" \
-      || warn "certbot failed (DNS not pointing here yet?). Run: certbot --nginx -d $DOMAIN"
-  fi
+  if [ "$SSL" = yes ]; then get_certificate "$DOMAIN" nginx; fi
+}
+
+install_certbot() {
+  command -v certbot >/dev/null 2>&1 && { [ "$1" != nginx ] || certbot plugins 2>/dev/null | has nginx; } && return
+  pkg_refresh
+  # Rocky, Alma and RHEL have certbot in EPEL.
+  case "$OS_ID" in
+    rocky|almalinux|centos) pkg_install epel-release ;;
+    rhel) pkg_install "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm" ;;
+  esac
+  pkg_install certbot
+  if [ "$1" = nginx ]; then pkg_install python3-certbot-nginx; fi
+  # The packages for Fedora and RHEL leave renewal off.
+  [ "$SKIP_SYSTEMD" = 1 ] || systemctl enable --now certbot-renew.timer >/dev/null 2>&1 || true
+}
+
+has_certificate() { [ -s "/etc/letsencrypt/live/$1/fullchain.pem" ]; }
+
+# get_certificate DOMAIN nginx|only. "nginx" also turns HTTPS on in the nginx site.
+# In the wizard you can fix DNS and try again; otherwise a failure is a warning.
+get_certificate() {
+  local domain="$1" args=() out answer
+  install_certbot "$2"
+  if [ "$2" = nginx ]; then args=(--nginx --redirect)
+  elif command -v nginx >/dev/null 2>&1 && certbot plugins 2>/dev/null | has nginx; then args=(certonly --nginx)
+  else args=(certonly --standalone); fi
+  if [ -n "$EMAIL" ]; then args+=(-m "$EMAIL"); else args+=(--register-unsafely-without-email); fi
+  while true; do
+    log "Requesting a Let's Encrypt certificate for $domain"
+    if out="$(certbot "${args[@]}" --non-interactive --agree-tos --keep-until-expiring -d "$domain" 2>&1 </dev/null)"; then
+      ok "Certificate installed, it renews by itself"
+      return 0
+    fi
+    warn "Let's Encrypt didn't give a certificate for $domain:"
+    printf '%s\n' "$out" | grep -iE 'detail|error|problem|too many' | head -5 | sed 's/^ */      /' >&2
+    if [ "$WIZARD" = 0 ]; then
+      warn "Usually DNS doesn't point here yet, or port 80 is closed. Fix that and run this installer again."
+      return 1
+    fi
+    say "Check that $domain points to ${PUBLIC_IP:-this machine} (in Cloudflare: DNS only, grey cloud)"
+    say "and that port 80 is open, also in your provider's firewall."
+    choose answer "What now?" "retry|Try again" "skip|Go on without HTTPS for now"
+    [ "$answer" = retry ] || return 1
+  done
+}
+
+# It fills the database with the default eggs the first time, which takes a moment.
+wait_for_panel() {
+  [ "$SKIP_SYSTEMD" = 0 ] || return 0
+  local i
+  for i in $(seq 60); do
+    if curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:${LISTEN##*:}/api/ribbon/config" 2>/dev/null; then ok "Panel running on http://$LISTEN"; return 0; fi
+    sleep 1
+  done
+  warn "The panel isn't answering. Its last messages:"
+  journalctl -u ribbon -n 8 --no-pager -o cat 2>/dev/null | cut -c1-300 | sed 's/^/      /' >&2 || true
 }
 
 install_panel() {
@@ -407,7 +565,7 @@ install_panel() {
   fetch_binary ribbon
   mkdir -p /etc/ribbon
   # Behind a tunnel the public address is the tunnel's hostname, served over HTTPS.
-  if [ -n "$DOMAIN" ]; then
+  if [ "$LAN" = 0 ] && [ -n "$DOMAIN" ]; then
     url="$scheme://$DOMAIN"
     [ "$LOCAL_ONLY" = 1 ] && url="https://$DOMAIN"
   else
@@ -417,29 +575,36 @@ install_panel() {
     --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" --db-password "$DB_PASSWORD" >/dev/null
   # setup turns "auto" into a free port; read back what it picked.
   LISTEN="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | tail -1)"
-  if [ -z "$DOMAIN" ]; then
+  if [ "$LAN" = 1 ] || [ -z "$DOMAIN" ]; then
     url="http://$LISTEN"
+    [ "$LAN" = 1 ] && url="http://$DOMAIN:${LISTEN##*:}"
     "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set APP_URL "$url" >/dev/null
   fi
   # Trust the local reverse proxy for the client IP.
   grep -q '^TRUSTED_PROXIES=' "$ENV_FILE" || echo 'TRUSTED_PROXIES=127.0.0.1' >>"$ENV_FILE"
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate
   [ -z "$ADMIN_PASSWORD" ] && ADMIN_PASSWORD="$(rand 20)"
+  local made=1
   "$BIN_DIR/ribbon" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
-    --password "$ADMIN_PASSWORD" --admin >/dev/null 2>&1 || warn "Admin user not created (it may already exist)"
+    --password "$ADMIN_PASSWORD" --admin >/dev/null 2>&1 || { made=0; warn "Admin user not created (it may already exist)"; }
+  setup_nginx || true
+  if [ "$SSL" = yes ] && ! has_certificate "$DOMAIN"; then
+    # Without a certificate https:// wouldn't open at all.
+    SSL="no"; url="http://$DOMAIN"
+    "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set APP_URL "$url" >/dev/null
+    note "HTTPS" "off for now. Run this installer again once $DOMAIN points here."
+  fi
   write_panel_unit
   svc_enable ribbon
-  setup_nginx
+  wait_for_panel
+  note "Panel" "$url"
+  if [ "$made" = 1 ]; then note "Admin login" "$ADMIN_USER / $ADMIN_PASSWORD"; else note "Admin login" "unchanged"; fi
   if [ "$LOCAL_ONLY" = 1 ]; then
-    ok "Panel running on http://$LISTEN (only reachable from this machine)"
-    printf '\n  Point your tunnel at:  http://%s\n' "$LISTEN"
-    printf '  Cloudflare Tunnel:     cloudflared tunnel --url http://%s  (or set it as the service of a public hostname)\n' "$LISTEN"
-    [ -n "$DOMAIN" ] && printf '  Public address:        %s\n' "$url"
-    printf '  Change it later:       ribbon listen --local [--port N] [--url https://panel.example.com]\n'
-  else
-    ok "Panel ready at $url"
+    [ -n "$CLOUDFLARE" ] || note "Tunnel or proxy" "point it at http://$LISTEN (only reachable from this machine)"
+    note "Change address" "ribbon listen --local [--port N] [--url https://panel.example.com]"
   fi
-  printf '\n  Admin login:  %s / %s\n  Config file:  %s\n  Updates:      ribbon update, as root (or Admin > Updates)\n\n' "$ADMIN_USER" "$ADMIN_PASSWORD" "$ENV_FILE"
+  note "Config file" "$ENV_FILE"
+  note "Updates" "Admin > Updates, or: ribbon update"
 }
 
 # ---------------------------------------------------------------- migration
@@ -460,7 +625,7 @@ migrate_panel() {
   if [ "$SKIP_SYSTEMD" = 0 ]; then
     systemctl disable --now pteroq >/dev/null 2>&1 && ok "Stopped pteroq.service" || true
   fi
-  if crontab -l 2>/dev/null | grep -q 'artisan schedule:run'; then
+  if crontab -l 2>/dev/null | has 'artisan schedule:run'; then
     crontab -l | sed 's|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|' | crontab -
     ok "Commented out Pterodactyl's schedule:run cron job"
   fi
@@ -495,10 +660,19 @@ PY
 }
 
 # ---------------------------------------------------------------- node
+docker_ready() {
+  [ "$SKIP_SYSTEMD" = 0 ] || return 0
+  local i
+  for i in $(seq 15); do docker info >/dev/null 2>&1 && return 0; sleep 2; done
+  warn "Docker is installed but doesn't run. Its last messages:"
+  journalctl -u docker -n 40 --no-pager -o cat 2>/dev/null | grep -iE 'fail|error' | tail -4 | cut -c1-400 | sed 's/^/      /' >&2 || true
+  die "Game servers need Docker. Fix it (journalctl -u docker), then run this installer again: it goes on from here."
+}
+
 install_docker() {
   if command -v docker >/dev/null 2>&1; then
     # podman-docker installs a `docker` command that is Podman, which the daemon can't use.
-    if docker --version 2>/dev/null | grep -qi podman; then
+    if docker --version 2>/dev/null | has -i podman; then
       die "The docker command on this machine is Podman (podman-docker). ribbon-wings needs Docker Engine: remove podman-docker and run this again."
     fi
     ok "Docker already installed"
@@ -510,8 +684,10 @@ install_docker() {
   log "Installing Docker"
   pkg_refresh
   if [ "$PM" = apt ]; then pkg_install docker.io || curl -fsSL https://get.docker.com | sh >/dev/null
-  else pkg_install moby-engine 2>/dev/null || curl -fsSL https://get.docker.com | sh >/dev/null; fi
-  [ "$SKIP_SYSTEMD" = 1 ] || systemctl enable --now docker >/dev/null 2>&1
+  # Left to choose, dnf may bring the old iptables, which newer kernels have no modules for.
+  else pkg_install iptables-nft moby-engine 2>/dev/null || curl -fsSL https://get.docker.com | sh >/dev/null; fi
+  command -v docker >/dev/null 2>&1 || die "Docker couldn't be installed. Install Docker Engine (https://docs.docker.com/engine/install/) and run this again."
+  [ "$SKIP_SYSTEMD" = 1 ] || systemctl enable --now docker >/dev/null 2>&1 || warn "docker.service didn't start. See: journalctl -u docker -n 50"
 }
 
 # A new node keeps its configuration in /etc/ribbon-wings. A Wings node, or a
@@ -558,36 +734,519 @@ WantedBy=multi-user.target
 EOF
 }
 
+# This machine's addresses: LOCAL_IP on its network card, PUBLIC_IP as the
+# internet sees it (the same on most VPSes, different behind a router).
+find_addresses() {
+  LOCAL_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1 || true)"
+  [ -n "$LOCAL_IP" ] || LOCAL_IP="$(hostname -I 2>/dev/null | awk '{ print $1 }' || true)"
+  PUBLIC_IP="$(curl -4 -fsS --max-time 6 https://one.one.one.one/cdn-cgi/trace 2>/dev/null | sed -n 's/^ip=//p' || true)"
+  [ -n "$PUBLIC_IP" ] || PUBLIC_IP="$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null || true)"
+  [ -n "$LOCAL_IP" ] || LOCAL_IP="127.0.0.1"
+}
+
+# Adds this machine to the panel installed next to it, and writes its config.yml.
+NODE_FQDN=""
+NODE_LISTEN=""        # where ribbon-wings answers on this machine
+make_local_node() { # config.yml
+  local cfg="$1" scheme="http" port="${NODE_PORT:-8080}" args=() uuid tmp
+  NODE_LISTEN="http://127.0.0.1:$port"
+  if [ "$LOCAL_ONLY" = 1 ]; then
+    NODE_FQDN="$NODE_DOMAIN"; scheme="https"
+    args+=(--daemon-port 443 --local-port "$port")
+  else
+    NODE_FQDN="${NODE_DOMAIN:-$DOMAIN}"
+    if [ "$SSL" = yes ]; then
+      if ! has_certificate "$NODE_FQDN"; then get_certificate "$NODE_FQDN" only || true; fi
+      if has_certificate "$NODE_FQDN"; then
+        scheme="https"; NODE_LISTEN="https://127.0.0.1:$port"
+        restart_node_on_renewal
+      else
+        warn "No certificate for $NODE_FQDN: browsers won't open the console of servers on this node until it has one. Run this installer again once DNS is right."
+      fi
+    fi
+    args+=(--daemon-port "$port")
+  fi
+  # What game servers may use: all memory but 1 GB, 90% of the free disk.
+  local memory disk
+  memory=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / 1024 - 1024 ))
+  [ "$memory" -ge 512 ] || memory=512
+  mkdir -p /var/lib
+  disk=$(( $(df -Pk /var/lib | awk 'NR == 2 { print $4 }') / 1024 * 9 / 10 ))
+  [ "$disk" -ge 1024 ] || disk=1024
+  [ -n "$LOCAL_IP" ] || find_addresses
+  # Players see the public address when the machine itself only has a private one.
+  local alias=""
+  if [ "$LAN" = 0 ] && [ -n "$PUBLIC_IP" ] && [ "$PUBLIC_IP" != "$LOCAL_IP" ]; then alias="$PUBLIC_IP"; fi
+  [ -z "$alias" ] || args+=(--alias "$alias")
+  if [ -f "$cfg" ]; then
+    uuid="$(sed -n 's/^uuid: *//p' "$cfg" | tr -d "'\"" | head -1)"
+    [ -z "$uuid" ] || args+=(--uuid "$uuid")
+  fi
+  log "Adding this machine to the panel as a node"
+  tmp="$(mktemp -d)"
+  "$BIN_DIR/ribbon" --env "$ENV_FILE" node:make --name "$(node_name)" --fqdn "$NODE_FQDN" --scheme "$scheme" \
+    --memory "$memory" --disk "$disk" --ip "$LOCAL_IP" --ports "$GAME_PORTS" --config-out "$tmp/node.json" "${args[@]}" \
+    || { rm -rf "$tmp"; die "The node couldn't be added to the panel"; }
+  "$BIN_DIR/ribbon-wings" --config "$cfg" configure --from "$tmp/node.json" --override >/dev/null \
+    || { rm -rf "$tmp"; die "The node's configuration couldn't be written to $cfg"; }
+  rm -rf "$tmp"
+  ok "Wrote $cfg"
+  note "Node" "$NODE_FQDN ($memory MB memory, $disk MB disk for game servers)"
+  note "Game ports" "$GAME_PORTS on ${alias:-$LOCAL_IP}"
+}
+
+node_name() {
+  local n; n="$(hostname -s 2>/dev/null | tr -cd 'A-Za-z0-9 ._-' | cut -c1-60 || true)"
+  printf '%s' "${n:-node}"
+}
+
+# ribbon-wings reads its certificate when it starts. Game servers keep running
+# while it restarts.
+restart_node_on_renewal() {
+  mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+  cat >/etc/letsencrypt/renewal-hooks/deploy/ribbon-wings.sh <<'HOOK'
+#!/bin/sh
+# Written by the Ribbon installer: load the renewed certificate.
+systemctl try-restart ribbon-wings.service
+HOOK
+  chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/ribbon-wings.sh
+}
+
+# On the panel's own machine the node starts together with the panel (and the
+# tunnel in front of it), so it keeps trying until the panel answers.
+write_node_dropin() {
+  [ "$SKIP_SYSTEMD" = 0 ] || return 0
+  mkdir -p /etc/systemd/system/ribbon-wings.service.d
+  cat >/etc/systemd/system/ribbon-wings.service.d/panel.conf <<'EOF2'
+# Written by the Ribbon installer: the panel runs on this machine too.
+[Unit]
+After=ribbon.service nginx.service cloudflared.service
+StartLimitIntervalSec=0
+
+[Service]
+StartLimitInterval=0
+EOF2
+}
+
 install_node() {
   install_docker
+  docker_ready
   fetch_binary ribbon-wings
   local cfg; cfg="$(node_config)"
   mkdir -p "$(dirname "$cfg")" /var/run/wings
-  if [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
-    local listen_args=()
+  if [ "$AUTO_NODE" = 1 ]; then
+    make_local_node "$cfg"
+    reach_own_domain
+    write_node_dropin
+  elif [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
+    local listen_args=() np=""
     if [ "$LOCAL_ONLY" = 1 ]; then
-      local np="${NODE_PORT:-}"
+      np="${NODE_PORT:-}"
       [ -z "$np" ] && [ "$MODE_PANEL" = 0 ] && np="$PORT"
       [ -z "$np" ] && np=8080
-      case "$np" in *[!0-9]*) die "--node-port must be a number" ;; esac
       listen_args=(--listen "127.0.0.1:$np")
     fi
-    "$BIN_DIR/ribbon-wings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override "${listen_args[@]}"
+    "$BIN_DIR/ribbon-wings" configure --panel-url "$PANEL_URL" --token "$TOKEN" --node "$NODE_ID" --override "${listen_args[@]}" >/dev/null \
+      || die "Couldn't get this node's configuration from $PANEL_URL"
     ok "Fetched this node's configuration from $PANEL_URL"
     if [ "$LOCAL_ONLY" = 1 ]; then
-      ok "ribbon-wings listens on http://127.0.0.1:$np (only reachable from this machine)"
-      printf '\n  Point a second tunnel hostname (e.g. node.example.com) at:  http://127.0.0.1:%s\n' "$np"
-      printf '  In the panel (node > Settings), set that FQDN and turn on "Cloudflare Tunnel, or a proxy on the node itself".\n'
-      printf '  Keep the SFTP port (2022) and your game ports open: they do not go through the tunnel.\n\n'
+      NODE_LISTEN="http://127.0.0.1:$np"
+      if [ -z "$CLOUDFLARE" ]; then
+        note "Tunnel or proxy" "point the node's hostname at $NODE_LISTEN"
+        note "In the panel" "set that hostname in the node's Settings and turn on \"Cloudflare Tunnel, or a proxy on the node itself\""
+      fi
     fi
+    node_certificate "$cfg"
+    note "Node" "connected to $PANEL_URL"
   elif [ -f "$cfg" ]; then
     ok "Keeping the existing $cfg"
   else
     warn "No $cfg yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
   fi
   write_node_unit
-  [ -f "$(node_config)" ] && svc_enable ribbon-wings
+  if [ -f "$cfg" ]; then
+    svc_enable ribbon-wings
+    [ -z "$NODE_LISTEN" ] || wait_for_node
+  fi
   ok "Node installed"
+}
+
+# A node on https reads its certificate from /etc/letsencrypt: get it if it isn't there.
+node_certificate() { # config.yml
+  local cert domain
+  cert="$(sed -n '/^api:/,/^[a-z]/ s/^ *cert: *//p' "$1" | tr -d "'\"" | head -1)"
+  sed -n '/^api:/,/^[a-z]/p' "$1" | grep -A1 '^  ssl:' | has 'enabled: true' || return 0
+  domain="$(printf '%s' "$cert" | sed -n 's|^/etc/letsencrypt/live/\([^/]*\)/fullchain.pem$|\1|p')"
+  [ -n "$domain" ] || return 0
+  if ! has_certificate "$domain"; then get_certificate "$domain" only || true; fi
+  if has_certificate "$domain"; then restart_node_on_renewal; fi
+}
+
+# Behind some home routers a machine can't open its own public address. The
+# panel is right here, so point its name at this machine.
+reach_own_domain() {
+  [ "$LOCAL_ONLY$LAN" = "00" ] || return 0
+  local h
+  for h in "$DOMAIN" "$NODE_FQDN"; do
+    grep -qwF "$h" /etc/hosts && continue
+    curl -sk -o /dev/null --max-time 8 "http://$h/" && continue
+    printf '127.0.0.1 %s # Ribbon installer: this machine cannot open its own public address\n' "$h" >>/etc/hosts
+    ok "Pointed $h at this machine in /etc/hosts"
+  done
+}
+
+wait_for_node() {
+  [ "$SKIP_SYSTEMD" = 0 ] || return 0
+  local i
+  for i in $(seq 45); do
+    if curl -sk -o /dev/null --max-time 3 "$NODE_LISTEN/"; then ok "ribbon-wings is running"; NODE_UP=1; return 0; fi
+    sleep 2
+  done
+  warn "ribbon-wings isn't answering yet. Its last messages:"
+  journalctl -u ribbon-wings -n 8 --no-pager -o cat 2>/dev/null | cut -c1-300 | sed 's/^/      /' >&2 || true
+  note "Node not running" "it keeps trying. See: journalctl -u ribbon-wings -f"
+}
+NODE_UP=0
+
+# ---------------------------------------------------------------- database host
+# MariaDB on this machine for game servers. They connect from Docker's network,
+# so MariaDB has to listen beyond 127.0.0.1; a firewall table of its own keeps
+# port 3306 closed to everyone else, whatever other firewall runs here.
+setup_database_host() {
+  local addr from password="" public d allowed="" closed=0
+  log "Setting up MariaDB for game servers"
+  install_mariadb
+  if [ "$AUTO_NODE" = 1 ]; then
+    # The address of this machine on the game servers' network.
+    addr="$(docker network inspect ribbon_nw -f '{{ range .IPAM.Config }}{{ println .Gateway }}{{ end }}' 2>/dev/null | sed -n '/^[0-9][0-9.]*$/{p;q}' || true)"
+    [ -n "$addr" ] || addr="$(sed -n 's/^ *interface: *//p' "$(node_config)" | tr -d "'\"" | head -1)"
+    [ -n "$addr" ] || addr="172.18.0.1"
+    # Docker rewrites the source of the panel's connections to this address, and to
+    # what depends on the machine. The firewall below decides who gets this far.
+    from="%"
+  else
+    [ -n "$LOCAL_IP" ] || find_addresses
+    if [ -z "$PANEL_IP" ]; then warn "--database-host needs --panel-ip when the panel is on another machine. Skipped."; return 0; fi
+    addr="${PUBLIC_IP:-$LOCAL_IP}"; from="$PANEL_IP"; allowed="$PANEL_IP, $addr"
+  fi
+
+  public="$("$MYSQL_CLI" -uroot -N -B -e 'SELECT @@global.bind_address' 2>/dev/null || true)"
+  case "$public" in 127.*|::1|localhost) public=0 ;; *) public=1 ;; esac
+  if [ "$DB_WAS_HERE" = 1 ] && [ "$public" = 1 ] && [ ! -f /etc/ribbon/mariadb.nft ]; then
+    # Someone set this up on purpose: don't cut off what already uses it.
+    ok "MariaDB already accepts connections from outside, leaving that as it is"
+  else
+    if ! close_database_port "$allowed"; then
+      warn "Couldn't close port 3306 to the internet, so MariaDB stays local and there is no database host."
+      return 0
+    fi
+    if ! bind_mariadb 0.0.0.0 "game servers connect from Docker. /etc/ribbon/mariadb.nft closes port 3306 to everyone else."; then
+      warn "MariaDB didn't restart with the new setting, undone. No database host."
+      return 0
+    fi
+    closed=1
+  fi
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | has '^Status: active'; then
+    for d in ribbon0 pterodactyl0; do ufw allow in on "$d" to any port 3306 proto tcp >/dev/null 2>&1 || true; done
+    [ -z "$PANEL_IP" ] || ufw allow from "$PANEL_IP" to any port 3306 proto tcp >/dev/null 2>&1 || true
+  fi
+  if [ -n "$PANEL_IP" ] && systemctl is-active -q firewalld 2>/dev/null; then
+    firewall-cmd -q --permanent --add-rich-rule="rule family=ipv4 source address=$PANEL_IP port port=3306 protocol=tcp accept" || true
+    firewall-cmd -q --reload || true
+  fi
+
+  password="$(rand 32)"
+  "$MYSQL_CLI" -uroot <<SQL
+CREATE USER IF NOT EXISTS 'ribbon_host'@'$from' IDENTIFIED BY '$password';
+ALTER USER 'ribbon_host'@'$from' IDENTIFIED BY '$password';
+GRANT ALL PRIVILEGES ON *.* TO 'ribbon_host'@'$from' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+SQL
+  if [ "$AUTO_NODE" = 1 ]; then
+    # Docker's network only exists once ribbon-wings has run.
+    local test_args=()
+    ip -4 addr show 2>/dev/null | has -F " $addr/" || test_args=(--no-test)
+    if RIBBON_DATABASE_HOST_PASSWORD="$password" "$BIN_DIR/ribbon" --env "$ENV_FILE" database-host:make \
+        --name "$(node_name)" --host "$addr" --username ribbon_host --node "$NODE_FQDN" "${test_args[@]}"; then
+      ok "Game servers can have databases (a server's Databases tab)"
+      if [ "$closed" = 1 ]; then note "Database host" "$addr:3306, closed to the internet"
+      else note "Database host" "$addr:3306 (MariaDB's own settings decide who else can connect)"; fi
+    else
+      warn "The database host couldn't be added. Add it in Admin > Database hosts."
+    fi
+  else
+    note "Database host" "add it in Admin > Database hosts:"
+    note "" "host $addr, port 3306, user ribbon_host, password $password"
+    [ "$closed" = 0 ] || note "" "port 3306 only answers to $PANEL_IP and this machine's game servers"
+  fi
+}
+
+close_database_port() { # "ip, ip" allowed from outside
+  [ "$SKIP_SYSTEMD" = 0 ] || return 1
+  command -v nft >/dev/null 2>&1 || { pkg_refresh; pkg_install nftables; } || return 1
+  local nft; nft="$(command -v nft)" || return 1
+  mkdir -p /etc/ribbon
+  {
+    echo '# Ribbon installer: who may reach MariaDB on this machine.'
+    echo 'table inet ribbon_mariadb'
+    echo 'delete table inet ribbon_mariadb'
+    echo 'table inet ribbon_mariadb {'
+    echo '  chain input {'
+    echo '    type filter hook input priority -10; policy accept;'
+    echo '    tcp dport 3306 iifname { "lo", "docker0", "ribbon0", "pterodactyl0" } accept'
+    echo '    tcp dport 3306 iifname "br-*" accept'
+    [ -z "$1" ] || echo "    tcp dport 3306 ip saddr { $1 } accept"
+    echo '    tcp dport 3306 drop'
+    echo '  }'
+    echo '}'
+  } >/etc/ribbon/mariadb.nft
+  cat >/etc/systemd/system/ribbon-mariadb-firewall.service <<EOF2
+[Unit]
+Description=Keep MariaDB closed to the internet (Ribbon)
+After=nftables.service
+Before=mariadb.service mysql.service mysqld.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$nft -f /etc/ribbon/mariadb.nft
+ExecStop=$nft delete table inet ribbon_mariadb
+
+[Install]
+WantedBy=multi-user.target
+EOF2
+  systemctl daemon-reload
+  systemctl enable ribbon-mariadb-firewall.service >/dev/null 2>&1 || true
+  if ! systemctl restart ribbon-mariadb-firewall.service; then
+    systemctl disable ribbon-mariadb-firewall.service >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/ribbon-mariadb-firewall.service /etc/ribbon/mariadb.nft
+    return 1
+  fi
+}
+
+# ---------------------------------------------------------------- cloudflare tunnel
+install_cloudflared() {
+  if command -v cloudflared >/dev/null 2>&1; then ok "cloudflared already installed"; return 0; fi
+  log "Installing cloudflared"
+  if [ "$PM" = apt ]; then
+    mkdir -p /usr/share/keyrings
+    if curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg; then
+      echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" >/etc/apt/sources.list.d/cloudflared.list
+      pkg_refresh_done=0; pkg_refresh
+      pkg_install cloudflared 2>/dev/null || true
+    fi
+  else
+    curl -fsSL https://pkg.cloudflare.com/cloudflared.repo -o /etc/yum.repos.d/cloudflared.repo && pkg_install cloudflared 2>/dev/null || true
+  fi
+  if ! command -v cloudflared >/dev/null 2>&1; then
+    # Not packaged for this CPU or release: Cloudflare's own build.
+    rm -f /etc/apt/sources.list.d/cloudflared.list /etc/yum.repos.d/cloudflared.repo
+    local a
+    case "$ARCH" in x86_64) a=amd64 ;; aarch64) a=arm64 ;; armv7) a=armhf ;; armv6) a=arm ;; i686) a=386 ;; *) a="" ;; esac
+    [ -n "$a" ] || { warn "Cloudflare has no cloudflared for $ARCH"; return 1; }
+    curl -fsSL --retry 3 "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$a" -o "$BIN_DIR/cloudflared.tmp" \
+      || { warn "Couldn't download cloudflared"; return 1; }
+    chmod 0755 "$BIN_DIR/cloudflared.tmp" && mv "$BIN_DIR/cloudflared.tmp" "$BIN_DIR/cloudflared"
+  fi
+  ok "$(cloudflared --version 2>/dev/null | head -1)"
+}
+
+has_tunnel_service() { [ "$SKIP_SYSTEMD" = 0 ] && systemctl cat cloudflared.service >/dev/null 2>&1; }
+
+# The token alone, from the token or the whole command the dashboard shows.
+read_tunnel_token() {
+  local t
+  t="$(printf '%s' "$1" | grep -oE 'eyJ[A-Za-z0-9+/=_-]{40,}' | head -1 || true)"
+  [ -n "$t" ] && printf '%s' "$t" | tr '_-' '/+' | base64 -d 2>/dev/null | has '"t"' && printf '%s' "$t"
+}
+
+# "hostname service" for everything the tunnel carries.
+tunnel_routes() {
+  if [ "$MODE_PANEL" = 1 ]; then printf '%s http://127.0.0.1:%s\n' "$DOMAIN" "${LISTEN##*:}"; fi
+  if [ "$MODE_NODE" = 1 ] && [ -n "$NODE_DOMAIN" ]; then
+    local np="${NODE_PORT:-}"
+    [ -z "$np" ] && [ "$MODE_PANEL" = 0 ] && np="$PORT"
+    printf '%s http://127.0.0.1:%s\n' "$NODE_DOMAIN" "${np:-8080}"
+  fi
+}
+
+setup_tunnel() {
+  [ -n "$CLOUDFLARE" ] || return 0
+  if [ "$CLOUDFLARE" != existing ]; then
+    if has_tunnel_service; then
+      warn "cloudflared already runs a tunnel on this machine, and there can be only one: adding to that one."
+      CLOUDFLARE="existing"
+    elif ! install_cloudflared; then
+      CLOUDFLARE="existing"
+    fi
+  fi
+  case "$CLOUDFLARE" in
+    dashboard) tunnel_dashboard ;;
+    login) tunnel_login ;;
+    existing) show_routes "Add these to your tunnel or proxy:" ;;
+  esac
+  local host service
+  while read -r host service; do note "Tunnel" "$host -> $service"; done < <(tunnel_routes)
+  check_routes
+}
+
+show_routes() { # title
+  local host service
+  say ""
+  say "$1"
+  while read -r host service; do
+    say "    Hostname: $(bold "$host")"
+    say "    Service:  $(bold "$service")"
+    say ""
+  done < <(tunnel_routes)
+}
+
+tunnel_dashboard() {
+  local answer token
+  token="$(read_tunnel_token "$TUNNEL_TOKEN" || true)"
+  if [ -z "$token" ]; then
+    [ -z "$TUNNEL_TOKEN" ] || warn "That doesn't look like a tunnel token."
+    has_tty || die "--cloudflare dashboard needs --tunnel-token"
+    say ""
+    say "$(bold "Cloudflare, step 1 of 2: make the tunnel")"
+    say "  1. Open  https://dash.cloudflare.com/?to=/:account/tunnels"
+    say "     (dash.cloudflare.com, then Networking > Tunnels)"
+    say "  2. Create a tunnel, give it any name (for example ribbon), then Create Tunnel."
+    say "  3. Pick Linux. It shows a command with a long token that starts with eyJ."
+    say "     Don't run it: copy it and paste it here. The whole command is fine."
+    while [ -z "$token" ]; do
+      ask answer "Paste it here" ""
+      token="$(read_tunnel_token "$answer" || true)"
+      [ -n "$token" ] || say "  That has no tunnel token in it. It's the long text that starts with eyJ."
+    done
+  fi
+  if [ "$SKIP_SYSTEMD" = 1 ]; then
+    warn "systemd not available: run the tunnel yourself with: cloudflared tunnel run --token <token>"
+  else
+    while true; do
+      log "Starting the tunnel"
+      cloudflared service install "$token" >/dev/null 2>&1 || true
+      if has_tunnel_service && systemctl is-active -q cloudflared; then ok "The tunnel is running and starts on boot"; break; fi
+      warn "The tunnel didn't connect. Usually the token is wrong or incomplete, or port 7844 out is blocked."
+      warn "More: journalctl -u cloudflared -n 30"
+      [ "$WIZARD" = 1 ] || break
+      choose answer "What now?" "again|Paste the token again" "skip|Go on, I'll fix it later"
+      [ "$answer" = again ] || break
+      cloudflared service uninstall >/dev/null 2>&1 || true
+      token=""
+      while [ -z "$token" ]; do ask answer "Paste it here" ""; token="$(read_tunnel_token "$answer" || true)"; done
+    done
+  fi
+  show_routes "$(bold "Cloudflare, step 2 of 2: tell the tunnel where to go")"
+  say "  Back in the dashboard, press Continue, or open the tunnel. Then for each one above:"
+  say "  Routes > Add route > Published application, fill in the hostname and the service"
+  say "  URL exactly as shown, and save. The DNS record is made for you."
+}
+
+tunnel_login() {
+  has_tty || die "--cloudflare login needs a terminal"
+  local cert="${HOME:-/root}/.cloudflared/cert.pem" name id out host service answer
+  if [ ! -s "$cert" ]; then
+    say ""
+    say "$(bold "Cloudflare: sign in")"
+    say "  Open the link below in any browser, sign in and pick your domain."
+    say "  This goes on by itself when you're done."
+    say ""
+    cloudflared tunnel login </dev/tty >/dev/tty 2>&1 || true
+    [ -s "$cert" ] || { warn "The sign-in wasn't finished."; tunnel_fallback; return; }
+  fi
+  name="ribbon-$(node_name | tr ' ' '-')-$(rand 5)"
+  mkdir -p /etc/cloudflared
+  log "Creating the tunnel $name"
+  if ! out="$(cloudflared tunnel create --credentials-file /etc/cloudflared/ribbon.json "$name" 2>&1)"; then
+    warn "Cloudflare didn't create the tunnel: $(printf '%s' "$out" | tail -1)"
+    tunnel_fallback; return
+  fi
+  chmod 0600 /etc/cloudflared/ribbon.json
+  id="$(sed -n 's/.*"TunnelID":"\([^"]*\)".*/\1/p' /etc/cloudflared/ribbon.json)"
+  {
+    echo "# Written by the Ribbon installer."
+    echo "tunnel: $id"
+    echo "credentials-file: /etc/cloudflared/ribbon.json"
+    echo "ingress:"
+    while read -r host service; do printf '  - hostname: %s\n    service: %s\n' "$host" "$service"; done < <(tunnel_routes)
+    echo "  - service: http_status:404"
+  } >/etc/cloudflared/config.yml
+  while read -r host service <&4; do
+    if ! out="$(cloudflared tunnel route dns "$id" "$host" 2>&1 </dev/null)"; then
+      if printf '%s' "$out" | has -i 'already exists'; then
+        choose answer "$host already has a DNS record. Point it at this tunnel instead?" "yes|Yes, replace it" "no|No, leave it"
+        if [ "$answer" = yes ]; then out="$(cloudflared tunnel route dns --overwrite-dns "$id" "$host" 2>&1 </dev/null)" || warn "$(printf '%s' "$out" | tail -1)"; fi
+      else
+        warn "No DNS record for $host: $(printf '%s' "$out" | tail -1)"
+      fi
+    fi
+    # Signed in for another domain, cloudflared makes panel.example.com.other.com.
+    if printf '%s' "$out" | has "$host\.[a-z]"; then
+      warn "You signed in for another domain than $host's. Remove $cert, run this again and pick the right one."
+    fi
+  done 4< <(tunnel_routes)
+  if [ "$SKIP_SYSTEMD" = 1 ]; then
+    warn "systemd not available: run the tunnel yourself with: cloudflared tunnel run"
+  else
+    cloudflared --config /etc/cloudflared/config.yml service install >/dev/null 2>&1 || true
+    svc_enable cloudflared
+    systemctl is-active -q cloudflared && ok "The tunnel is running and starts on boot"
+  fi
+}
+
+tunnel_fallback() {
+  say "  Going on with the dashboard instead."
+  CLOUDFLARE="dashboard"
+  tunnel_dashboard
+}
+
+# What a hostname answers from the internet: ok, or what's wrong with it.
+route_state() { # host
+  local code out host="$1" args=(--doh-url https://1.1.1.1/dns-query)
+  # Asking Cloudflare directly: the system would remember "no such name" for a while.
+  if grep -qwF "$host" /etc/hosts; then args=(); fi
+  out="$(curl -s -o /dev/null -D - "${args[@]}" --max-time 12 "https://$host/" 2>/dev/null)" || true
+  code="$(printf '%s' "$out" | awk '/^HTTP/ { c = $2 } END { print c }')"
+  if printf '%s' "$out" | has -i '^cf-mitigated'; then
+    echo "Cloudflare shows a bot check. Turn off Bot Fight Mode for this domain, or the node can't talk to the panel."
+    return
+  fi
+  case "$code" in
+    '') echo "doesn't answer yet (no DNS record, or it was just made)" ;;
+    530) echo "the tunnel isn't connected" ;;
+    502|503|504)
+      # The node only starts after this.
+      if [ "$host" = "$NODE_DOMAIN" ] && [ "$NODE_UP" = 0 ]; then echo ok
+      else echo "the tunnel works, but the service URL is wrong (Cloudflare error $code)"; fi ;;
+    302|303) echo "answers with a sign-in page (Cloudflare Access?), which the node can't pass" ;;
+    *)
+      if [ "$host" = "$DOMAIN" ] && [ "$code" != 200 ]; then echo "answers, but not with the panel (HTTP $code)"; else echo ok; fi ;;
+  esac
+}
+
+check_routes() {
+  local host service state bad answer i
+  [ "$WIZARD" = 1 ] || return 0
+  if [ "$CLOUDFLARE" != login ]; then pause "Press Enter when you've added them, and I'll check"; fi
+  while true; do
+    log "Checking from the internet"
+    bad=0
+    while read -r host service <&4; do
+      for i in 1 2 3 4 5; do
+        state="$(route_state "$host")"
+        [ "$state" = ok ] && break
+        [ "$i" = 5 ] || sleep 4
+      done
+      if [ "$state" = ok ]; then ok "$host"; else warn "$host $state"; bad=1; fi
+    done 4< <(tunnel_routes)
+    [ "$bad" = 1 ] || return 0
+    choose answer "What now?" "retry|Check again" "show|Show the hostnames and services again" "skip|Go on, I'll finish this later"
+    case "$answer" in
+      show) show_routes "In the tunnel:"; pause "Press Enter to check again" ;;
+      skip) note "Not finished" "the tunnel's hostnames. The node connects by itself once they work."; return 0 ;;
+    esac
+  done
 }
 
 migrate_node() {
@@ -611,11 +1270,320 @@ update_installed() {
   [ "$any" = 1 ] || die "Neither ribbon nor ribbon-wings is installed in $BIN_DIR"
 }
 
+# ---------------------------------------------------------------- firewall
+# Opens what has to be reachable from outside in ufw or firewalld. Docker opens
+# game ports by itself.
+needed_ports() {
+  local p=()
+  if [ "$MODE_PANEL" = 1 ]; then
+    if [ "$LAN" = 1 ]; then p+=("${LISTEN##*:}"); elif [ "$WEBSERVER" = nginx ]; then p+=(80 443); fi
+  fi
+  if [ "$MODE_NODE" = 1 ]; then
+    if [ "$LOCAL_ONLY" = 0 ]; then
+      p+=("${NODE_PORT:-8080}")
+      [ "$MODE_PANEL" = 1 ] || p+=(80)
+    fi
+    p+=(2022)
+  fi
+  printf '%s\n' "${p[@]}"
+}
+
+active_firewall() {
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | has '^Status: active'; then echo ufw
+  elif [ "$SKIP_SYSTEMD" = 0 ] && systemctl is-active -q firewalld 2>/dev/null; then echo firewalld; fi
+}
+
+open_firewall() {
+  [ "$OPEN_FIREWALL" = 1 ] || return 0
+  local fw port; fw="$(active_firewall)"
+  [ -n "$fw" ] || return 0
+  while read -r port; do
+    [[ "$port" =~ ^[0-9]+$ ]] || continue
+    if [ "$fw" = ufw ]; then ufw allow "$port/tcp" >/dev/null || warn "Couldn't open port $port in ufw"
+    else firewall-cmd -q --permanent --add-port="$port/tcp" || warn "Couldn't open port $port in firewalld"; fi
+  done < <(needed_ports)
+  [ "$fw" = ufw ] || firewall-cmd -q --reload || true
+  ok "Opened ports $(needed_ports | paste -sd ' ') in $fw"
+}
+
+# ---------------------------------------------------------------- questions
+# Everything goes through /dev/tty: with `curl ... | bash`, stdin is this script.
+say()  { printf '%s\n' "$*" >/dev/tty; }
+bold() { printf '\033[1m%s\033[0m' "$*"; }
+
+read_tty() { # variable
+  local line
+  IFS= read -r line </dev/tty || die "Cancelled"
+  line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+  printf -v "$1" '%s' "$line"
+}
+
+# ask VARIABLE "Question" "default" [check]: check is a function that prints what's
+# wrong with "$1", if anything.
+ask() {
+  local _v _bad
+  while true; do
+    printf '  \033[1;36m?\033[0m %s%s: ' "$2" "${3:+ [$3]}" >/dev/tty
+    read_tty _v
+    [ -n "$_v" ] || _v="$3"
+    _bad=""
+    [ -z "${4:-}" ] || _bad="$("$4" "$_v")"
+    [ -n "$_bad" ] || break
+    say "    $_bad"
+  done
+  printf -v "$1" '%s' "$_v"
+}
+
+# choose VARIABLE "Question" "value|Label" ...: Enter picks the first.
+choose() {
+  local _out="$1" _i=0 _n _o; shift
+  say ""
+  say "  $(bold "$1")"; shift
+  for _o in "$@"; do _i=$((_i + 1)); say "    $_i) ${_o#*|}"; done
+  while true; do
+    printf '  \033[1;36m?\033[0m Choice [1]: ' >/dev/tty
+    read_tty _n
+    [ -n "$_n" ] || _n=1
+    if [[ "$_n" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$_n))" -ge 1 ] && [ "$((10#$_n))" -le "$_i" ]; then break; fi
+    say "    A number from 1 to $_i."
+  done
+  _o="${!_n}"
+  printf -v "$_out" '%s' "${_o%%|*}"
+}
+
+pause() {
+  printf '\n  \033[1;36m?\033[0m %s ' "$1" >/dev/tty
+  local _x; read_tty _x
+}
+
+clean_domain() { printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -E 's|^https?://||; s|[/:].*$||; s|\.$||'; }
+check_domain() {
+  local d; d="$(clean_domain "$1")"
+  if [[ "$d" =~ ^[0-9.]+$ ]]; then echo "That's an IP address. A name like panel.example.com is needed here."
+  elif ! [[ "$d" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$ ]]; then echo "Write a full name, like panel.example.com."; fi
+}
+check_node_domain() {
+  check_domain "$1"
+  if [ "$(clean_domain "$1")" = "$DOMAIN" ]; then echo "The node needs a name of its own, different from the panel's."; fi
+}
+check_email() { [[ "$1" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || echo "Write an email address, like you@example.com."; }
+check_user() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$ ]] || echo "Letters, digits, and . _ - in between."; }
+check_password() { [ -z "$1" ] || [ "${#1}" -ge 8 ] || echo "At least 8 characters, or leave it empty."; }
+check_ip() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || echo "Write an IPv4 address, like 203.0.113.10."; }
+check_url() { [[ "$1" =~ ^https?://[^[:space:]/]+/?$ ]] || echo "Write the panel's address with https://, like https://panel.example.com."; }
+check_node_id() { [[ "$1" =~ ^[0-9]+$ ]] || echo "The number in the node's address in the panel: /admin/nodes/1 is 1."; }
+check_token() { [[ "$1" == ptla_* ]] || echo "It starts with ptla_."; }
+check_ports() {
+  local p a b total=0
+  for p in ${1//,/ }; do
+    if ! [[ "$p" =~ ^([0-9]{4,5})(-([0-9]{4,5}))?$ ]]; then echo "Write ports or ranges, like 25565-25600,27015."; return; fi
+    a="${BASH_REMATCH[1]}"; b="${BASH_REMATCH[3]:-$a}"
+    if [ "$a" -le 1024 ] || [ "$b" -gt 65535 ] || [ "$b" -lt "$a" ]; then echo "$p isn't a range between 1025 and 65535."; return; fi
+    if [ $((b - a)) -ge 1000 ]; then echo "At most 1000 ports in one range."; return; fi
+    total=$((total + b - a + 1))
+  done
+  [ "$total" -gt 0 ] || echo "At least one port is needed."
+}
+
+ask_domain() { ask "$1" "$2" "$3" "${4:-check_domain}"; printf -v "$1" '%s' "$(clean_domain "${!1}")"; }
+
+# Tells when a name doesn't point here yet, which is what most often stops a certificate.
+check_dns() { # domain
+  local found answer
+  [ -n "$PUBLIC_IP" ] || return 0
+  while true; do
+    found="$(getent ahostsv4 "$1" 2>/dev/null | awk '{ print $1 }' | sort -u | paste -sd ' ' || true)"
+    case " $found " in *" $PUBLIC_IP "*) ok "$1 points to this machine"; return 0 ;; esac
+    say ""
+    if [ -z "$found" ]; then say "  $1 has no DNS record yet."
+    else say "  $1 points to $found, not to this machine ($PUBLIC_IP)."; fi
+    say "  Where your domain is managed, add an A record: $1 -> $PUBLIC_IP"
+    say "  In Cloudflare set it to $(bold "DNS only") (grey cloud), or pick the tunnel instead."
+    choose answer "What now?" "retry|Check again" "skip|Go on anyway"
+    [ "$answer" = retry ] || return 0
+  done
+}
+
+ask_cloudflare() {
+  if has_tunnel_service; then
+    say ""
+    say "  cloudflared already runs a tunnel on this machine, so I'll use that one."
+    CLOUDFLARE="existing"
+    return
+  fi
+  choose CLOUDFLARE "How do you want to set up the tunnel?" \
+    "dashboard|From the Cloudflare dashboard: I tell you what to click, you paste one command here (easiest to change later)" \
+    "login|Automatic: you sign in with a link, I make the tunnel and the DNS records" \
+    "existing|I already have a tunnel elsewhere: just tell me what to add"
+}
+
+wizard() {
+  local what access answer items=() has_panel=0 has_node=0
+  { [ -x "$BIN_DIR/ribbon" ] && [ -f "$ENV_FILE" ]; } && has_panel=1
+  { [ -x "$BIN_DIR/ribbon-wings" ] && [ -f "$(node_config)" ]; } && has_node=1
+  say ""
+  say "  $(bold "Ribbon setup")"
+  say "  A few questions, then everything is installed. Enter picks what's in [brackets],"
+  say "  Ctrl+C stops. Nothing changes on this machine until you confirm."
+
+  [ "$has_panel$has_node" = 00 ] || items+=("update|Update what's installed here to the newest release")
+  if [ "$has_panel" = 0 ] && [ -f "$PTERO_DIR/.env" ]; then items+=("migrate-panel|Move the Pterodactyl panel on this machine to Ribbon (keeps everything)"); fi
+  if [ "$has_node" = 0 ] && [ -f /etc/pterodactyl/config.yml ]; then items+=("migrate-node|Replace Wings on this machine with Ribbon Wings (servers keep running)"); fi
+  items+=("both|Panel and node on this machine: everything you need to run game servers")
+  items+=("panel|Only the panel: game servers run on other machines")
+  items+=("node|Only a node: the panel is on another machine")
+  choose what "What do you want to install?" "${items[@]}"
+  case "$what" in
+    update) MODE_UPDATE=1; return ;;
+    migrate-panel) MIGRATE_PANEL=1 ;;
+    migrate-node) MIGRATE_NODE=1 ;;
+    both) MODE_PANEL=1; MODE_NODE=1 ;;
+    panel) MODE_PANEL=1 ;;
+    node) MODE_NODE=1 ;;
+  esac
+  find_addresses
+  if [ "$MODE_PANEL" = 1 ]; then wizard_panel; elif [ "$MODE_NODE" = 1 ]; then wizard_node; fi
+  if [ "$MODE_NODE" = 1 ]; then
+    choose answer "Let users create MySQL databases for their game servers?" \
+      "yes|Yes, set up MariaDB for that on this machine" "no|No (you can add one later)"
+    if [ "$answer" = yes ]; then
+      DATABASE_HOST=1
+      if [ "$MODE_PANEL" = 0 ]; then ask PANEL_IP "IP address of the panel's machine (only it may connect from outside)" "" check_ip; fi
+    fi
+  fi
+  finish_options
+
+  say ""
+  say "  $(bold "Ready to install")"
+  if [ "$MODE_PANEL" = 1 ]; then
+    say "    Panel          $(if [ "$LAN" = 1 ]; then echo "http://$DOMAIN:<port>"; elif [ "$SSL" = yes ] || [ "$LOCAL_ONLY" = 1 ]; then echo "https://$DOMAIN"; else echo "http://$DOMAIN"; fi)"
+    say "    Admin          $ADMIN_USER ($ADMIN_EMAIL)"
+  fi
+  if [ "$AUTO_NODE" = 1 ]; then say "    Node           ${NODE_DOMAIN:-$DOMAIN}, game ports $GAME_PORTS"
+  elif [ "$MODE_NODE" = 1 ]; then say "    Node           number $NODE_ID of $PANEL_URL"; fi
+  [ "$DATABASE_HOST" = 0 ] || say "    Databases      MariaDB for game servers, closed to the internet"
+  case "$CLOUDFLARE" in
+    dashboard) say "    Cloudflare     tunnel from the dashboard" ;;
+    login) say "    Cloudflare     tunnel made for you after you sign in" ;;
+    existing) say "    Tunnel/proxy   yours" ;;
+  esac
+  [ "$MIGRATE_PANEL" = 0 ] || say "    Panel          moves from Pterodactyl, same database; its queue worker and cron job stop"
+  [ "$MIGRATE_NODE" = 0 ] || say "    Node           Wings is replaced by Ribbon Wings"
+  local fw; fw="$(active_firewall)"
+  if [ -n "$fw" ] && [ "$MODE_PANEL$MODE_NODE" != 00 ] && [ -n "$(needed_ports)" ]; then
+    OPEN_FIREWALL=1
+    say "    Firewall       opens ports $(needed_ports | grep -v auto | paste -sd ' ') in $fw"
+  fi
+  choose answer "Start?" "yes|Yes, install" "no|No, stop here"
+  [ "$answer" = yes ] || { say "  Nothing was changed."; exit 0; }
+  ASSUME_YES=1
+}
+
+wizard_panel() {
+  local access both=0
+  [ "$MODE_NODE" = 0 ] || both=1
+  choose access "How will people open the panel?" \
+    "domain|With my domain, straight to this machine: free HTTPS certificate, needs ports 80 and 443 open" \
+    "cloudflare|Through Cloudflare Tunnel: no open ports for the panel, hides this machine's IP" \
+    "lan|Only on my network, without a domain: for home or a test" \
+    "proxy|Through a reverse proxy I already run on this machine"
+  case "$access" in
+    domain)
+      ask_domain DOMAIN "The panel's domain (for example panel.example.com)" "" check_domain
+      check_dns "$DOMAIN"
+      ask EMAIL "Your email (for the certificate and the admin account)" "" check_email
+      # The node answers on the same name, on its own port.
+      ;;
+    cloudflare|proxy)
+      LOCAL_ONLY=1
+      [ "$access" = proxy ] || say ""
+      [ "$access" = proxy ] || say "  Your domain has to be on Cloudflare already."
+      ask_domain DOMAIN "The panel's hostname (for example panel.example.com)" "" check_domain
+      if [ "$both" = 1 ]; then
+        say "  The node needs a second hostname: browsers talk to it for the console and files."
+        ask_domain NODE_DOMAIN "The node's hostname" "node.${DOMAIN#*.}" check_node_domain
+        say "  Game ports and SFTP (2022) don't go through it: players connect to ${PUBLIC_IP:-this machine} directly."
+      fi
+      if [ "$access" = cloudflare ]; then ask_cloudflare; else CLOUDFLARE="existing"; fi
+      ask ADMIN_EMAIL "Your email (for the admin account)" "" check_email
+      ;;
+    lan)
+      LAN=1
+      ask DOMAIN "This machine's address on your network" "$LOCAL_IP" check_ip
+      ask ADMIN_EMAIL "Your email (for the admin account)" "admin@example.com" check_email
+      ;;
+  esac
+  ask ADMIN_USER "Admin username" "$ADMIN_USER" check_user
+  ask ADMIN_PASSWORD "Admin password (leave empty to get a strong one)" "" check_password
+  if [ "$both" = 1 ]; then ask GAME_PORTS "Ports for game servers" "$GAME_PORTS" check_ports; GAME_PORTS="${GAME_PORTS// /}"; fi
+}
+
+wizard_node() {
+  local config
+  say ""
+  say "  In the panel: Admin > Nodes, create the node if you haven't, open it and go to"
+  say "  Configuration. Its install command has the three things asked here."
+  while true; do
+    ask PANEL_URL "The panel's address" "$PANEL_URL" check_url
+    PANEL_URL="${PANEL_URL%/}"
+    ask NODE_ID "The node's number (--node-id)" "$NODE_ID" check_node_id
+    ask TOKEN "The token (--token, starts with ptla_)" "$TOKEN" check_token
+    if config="$(curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json' "$PANEL_URL/api/application/nodes/$NODE_ID/configuration" 2>&1)" \
+      && [[ "$config" == *'"token_id"'* ]]; then
+      ok "The panel knows this node"
+      break
+    fi
+    case "$config" in
+      *401*|*403*) say "    The panel refused the token (or Cloudflare blocked this machine)." ;;
+      *404*) say "    The panel has no node with number $NODE_ID." ;;
+      *) say "    The panel didn't answer as expected: $(printf '%s' "$config" | head -1 | cut -c1-160)" ;;
+    esac
+  done
+  # A node with the tunnel option listens on 127.0.0.1 only.
+  if [[ "$config" =~ \"host\":\"127\.0\.0\.1\",\"port\":([0-9]+) ]]; then
+    LOCAL_ONLY=1; NODE_PORT="${BASH_REMATCH[1]}"
+    say ""
+    say "  This node is set to run behind a tunnel or proxy."
+    ask_domain NODE_DOMAIN "The node's hostname, as it is in the panel" "" check_domain
+    ask_cloudflare
+  else
+    if [[ "$config" =~ \"port\":([0-9]+) ]]; then NODE_PORT="${BASH_REMATCH[1]}"; fi
+    if [[ "$config" =~ \"enabled\":true,\"cert\":\"/etc/letsencrypt/live/([^/]+)/ ]]; then
+      # Without the proxy's certificate, ribbon-wings needs its own.
+      local fqdn="${BASH_REMATCH[1]}"
+      if ! has_certificate "$fqdn"; then
+        check_dns "$fqdn"
+        ask EMAIL "Your email (for the node's HTTPS certificate)" "" check_email
+      fi
+    fi
+  fi
+}
+
 # ---------------------------------------------------------------- main
-command -v curl >/dev/null 2>&1 || { pkg_refresh; pkg_install curl; }
-if [ "$MODE_UPDATE" = 1 ]; then update_installed; exit 0; fi
-[ "$MIGRATE_PANEL" = 1 ] && migrate_panel
-[ "$MODE_PANEL" = 1 ] && install_panel
-[ "$MIGRATE_NODE" = 1 ] && migrate_node
-[ "$MODE_NODE" = 1 ] && install_node
-exit 0
+# Also when a step fails: by then there may be a panel, with a password made here.
+print_summary() {
+  local code=$? title="Ribbon is installed"
+  [ "${#SUMMARY[@]}" -gt 0 ] || return 0
+  if [ "$code" != 0 ]; then title="The installation stopped before the end. What's there so far:"
+  elif [ -n "$NODE_LISTEN" ] && [ "$NODE_UP" = 0 ] && [ "$SKIP_SYSTEMD" = 0 ]; then title="Ribbon is installed, but the node isn't running yet"; fi
+  printf '\n\033[1m%s\033[0m\n\n' "$title"
+  printf '  %s\n' "${SUMMARY[@]}"
+  printf '\n'
+}
+
+main() {
+  trap print_summary EXIT
+  command -v curl >/dev/null 2>&1 || { pkg_refresh; pkg_install curl; }
+  if [ "$WIZARD" = 1 ]; then wizard; else finish_options; fi
+  if [ "$MODE_UPDATE" = 1 ]; then update_installed; return; fi
+  [ "$MIGRATE_PANEL" = 0 ] || migrate_panel
+  [ "$MODE_PANEL" = 0 ] || install_panel
+  open_firewall
+  if [ "$MODE_PANEL$MODE_NODE" != 00 ]; then setup_tunnel; fi
+  [ "$MIGRATE_NODE" = 0 ] || migrate_node
+  [ "$MODE_NODE" = 0 ] || install_node
+  [ "$DATABASE_HOST" = 0 ] || setup_database_host
+  if [ "$MODE_NODE" = 1 ]; then note "SFTP" "port 2022, open it in your provider's firewall together with the game ports"; fi
+}
+
+main; exit 0

@@ -113,6 +113,10 @@ enum Command {
         /// node in the panel doesn't move it back.
         #[arg(long, value_name = "HOST:PORT")]
         listen: Option<String>,
+        /// Read the configuration from this file (`ribbon node:make --config-out`)
+        /// instead of asking the panel, for a node on the panel's own machine.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["panel_url", "token", "node"])]
+        from: Option<PathBuf>,
     },
     /// Print diagnostic information about this node and optionally upload it
     /// to a hastebin server to share it (like Wings' `diagnostics`).
@@ -215,21 +219,25 @@ fn main() {
                 overwrite,
                 allow_insecure,
                 listen,
+                from,
             }) => {
                 let target = config_path.unwrap_or_else(|| config_file.clone());
                 match listen.as_deref().map(parse_listen_flag).transpose() {
-                    Ok(listen) => {
-                        configure(
-                            panel_url,
-                            token,
-                            node,
-                            &target,
-                            overwrite,
-                            allow_insecure,
-                            listen,
-                        )
-                        .await
-                    }
+                    Ok(listen) => match from {
+                        Some(file) => configure_from(&file, &target, overwrite, listen),
+                        None => {
+                            configure(
+                                panel_url,
+                                token,
+                                node,
+                                &target,
+                                overwrite,
+                                allow_insecure,
+                                listen,
+                            )
+                            .await
+                        }
+                    },
                     Err(e) => Err(e),
                 }
             }
@@ -806,6 +814,36 @@ fn prompt(label: &str) -> anyhow::Result<String> {
     Ok(s.trim().to_string())
 }
 
+fn confirm_override(target: &Path, overwrite: bool) -> anyhow::Result<()> {
+    if target.exists() && !overwrite {
+        let a = prompt("Override existing configuration file? [y/N]: ")?;
+        if !matches!(a.to_ascii_lowercase().as_str(), "y" | "yes") {
+            anyhow::bail!("a configuration file already exists for this node");
+        }
+    }
+    Ok(())
+}
+
+fn configure_from(
+    file: &Path,
+    target: &Path,
+    overwrite: bool,
+    listen: Option<(String, u16)>,
+) -> anyhow::Result<()> {
+    confirm_override(target, overwrite)?;
+    let text = std::fs::read(file).with_context(|| format!("couldn't read {}", file.display()))?;
+    let incoming: serde_json::Value = serde_json::from_slice(&text)
+        .with_context(|| format!("{} isn't a node configuration", file.display()))?;
+    let remote = incoming
+        .get("remote")
+        .and_then(|v| v.as_str())
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("{} has no panel address", file.display()))?
+        .trim_end_matches('/')
+        .to_string();
+    write_configuration(incoming, remote, target, listen)
+}
+
 async fn configure(
     panel_url: Option<String>,
     token: Option<String>,
@@ -815,12 +853,7 @@ async fn configure(
     allow_insecure: bool,
     listen: Option<(String, u16)>,
 ) -> anyhow::Result<()> {
-    if target.exists() && !overwrite {
-        let a = prompt("Override existing configuration file? [y/N]: ")?;
-        if !matches!(a.to_ascii_lowercase().as_str(), "y" | "yes") {
-            anyhow::bail!("a configuration file already exists for this node");
-        }
-    }
+    confirm_override(target, overwrite)?;
     let panel_url = match panel_url {
         Some(p) => p,
         None => prompt("Panel URL: ")?,
@@ -880,7 +913,16 @@ async fn configure(
     }
     let incoming: serde_json::Value =
         serde_json::from_slice(&body).context("panel returned invalid JSON")?;
+    write_configuration(incoming, base, target, listen)
+}
 
+/// Merge what the panel has for this node into the configuration file.
+fn write_configuration(
+    incoming: serde_json::Value,
+    remote: String,
+    target: &Path,
+    listen: Option<(String, u16)>,
+) -> anyhow::Result<()> {
     let mut cfg = if target.exists() {
         Configuration::load(target)?
     } else {
@@ -929,7 +971,7 @@ async fn configure(
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
     }
-    cfg.remote = base;
+    cfg.remote = remote;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }

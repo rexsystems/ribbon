@@ -46,6 +46,14 @@ enum Cmd {
     /// Create a user.
     #[command(name = "user:make")]
     UserMake(UserMake),
+    /// Add this machine as a node, with ports for game servers (used by the
+    /// installer). Run again, it updates the node's address instead.
+    #[command(name = "node:make")]
+    NodeMake(NodeMake),
+    /// Add a MySQL/MariaDB server where users can create databases for their
+    /// game servers (used by the installer).
+    #[command(name = "database-host:make")]
+    DatabaseHostMake(DatabaseHostMake),
     /// Write the env file (used by the installer).
     Setup(Setup),
     /// Take over an existing Pterodactyl install: copies APP_KEY, APP_URL,
@@ -123,6 +131,69 @@ struct UserMake {
     last: String,
     #[arg(long)]
     admin: bool,
+}
+
+#[derive(Args)]
+struct NodeMake {
+    #[arg(long)]
+    name: String,
+    /// Address the panel and browsers use for the node.
+    #[arg(long)]
+    fqdn: String,
+    #[arg(long, default_value = "https", value_parser = ["http", "https"])]
+    scheme: String,
+    /// Port the panel and browsers use.
+    #[arg(long, default_value_t = 8080)]
+    daemon_port: u16,
+    /// Behind a tunnel or proxy on this machine: the port ribbon-wings gets on 127.0.0.1.
+    #[arg(long)]
+    local_port: Option<u16>,
+    #[arg(long, default_value_t = 2022)]
+    sftp_port: u16,
+    /// Memory for game servers, in MiB.
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    memory: i64,
+    /// Disk space for game servers, in MiB.
+    #[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
+    disk: i64,
+    /// IP address game servers listen on.
+    #[arg(long, requires = "ports")]
+    ip: Option<String>,
+    /// Address shown to players instead of the IP.
+    #[arg(long, requires = "ip")]
+    alias: Option<String>,
+    /// Ports for game servers, for example 25565-25600,27015.
+    #[arg(long, value_delimiter = ',', requires = "ip")]
+    ports: Vec<String>,
+    /// The node this machine already is (uuid in its config.yml); fails if the
+    /// panel doesn't have it.
+    #[arg(long)]
+    uuid: Option<String>,
+    /// Write the node's configuration here, for `ribbon-wings configure --from`.
+    #[arg(long, value_name = "FILE")]
+    config_out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct DatabaseHostMake {
+    #[arg(long)]
+    name: String,
+    /// Address the panel and game servers connect to.
+    #[arg(long)]
+    host: String,
+    #[arg(long, default_value_t = 3306)]
+    port: u16,
+    /// Account that may create databases and users.
+    #[arg(long)]
+    username: String,
+    #[arg(long, env = "RIBBON_DATABASE_HOST_PASSWORD", hide_env_values = true)]
+    password: String,
+    /// Node whose servers use this host (address in the panel); all nodes if left out.
+    #[arg(long)]
+    node: Option<String>,
+    /// Save it without connecting first.
+    #[arg(long)]
+    no_test: bool,
 }
 
 #[derive(Args)]
@@ -221,6 +292,8 @@ pub fn run() -> Result<()> {
                         Ok(())
                     }
                     Cmd::UserMake(u) => user_make(&db, u).await,
+                    Cmd::NodeMake(n) => node_make(&AppState::new(cfg, db)?, n).await,
+                    Cmd::DatabaseHostMake(h) => database_host_make(&AppState::new(cfg, db)?, h).await,
                     Cmd::Check => {
                         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&db).await.unwrap_or(-1);
                         println!("env file: {}\nAPP_URL: {}\nlisten: {}\ndatabase: {}@{}:{}/{} ({} users)", cfg.path.display(), cfg.app_url, cfg.listen, cfg.db.username, cfg.db.host, cfg.db.port, cfg.db.database, n);
@@ -539,6 +612,135 @@ async fn user_make(db: &crate::db::Db, u: UserMake) -> Result<()> {
         "Created user {} ({uuid}){}",
         u.username,
         if u.admin { " as a root admin" } else { "" }
+    );
+    Ok(())
+}
+
+async fn node_make(state: &AppState, n: NodeMake) -> Result<()> {
+    use crate::services::nodes;
+    let say = |e: crate::error::ApiError| anyhow::anyhow!("{}", e.message());
+    // Before anything is written.
+    nodes::parse_ports(&n.ports).map_err(say)?;
+    let fqdn = n.fqdn.trim().to_lowercase();
+    if n.scheme == "https" && fqdn.parse::<std::net::IpAddr>().is_ok() {
+        bail!("a node on https needs a domain name, not an IP address");
+    }
+    let (node, created) = nodes::make_local(
+        state,
+        n.uuid.as_deref(),
+        &nodes::LocalNode {
+            name: n.name,
+            fqdn,
+            scheme: n.scheme,
+            daemon_port: n.daemon_port,
+            local_port: n.local_port,
+            sftp_port: n.sftp_port,
+            memory: n.memory,
+            disk: n.disk,
+        },
+    )
+    .await?;
+    if let Some(ip) = &n.ip {
+        nodes::assign_allocations(state, node.id, ip, &n.ports, n.alias.as_deref())
+            .await
+            .map_err(say)?;
+    }
+    if let Some(path) = &n.config_out {
+        let config = nodes::configuration_for(state, &node).await.map_err(say)?;
+        write_private(path, &serde_json::to_string_pretty(&config)?)?;
+    }
+    println!(
+        "{} node {} ({}, {})",
+        if created { "Created" } else { "Updated" },
+        node.id,
+        node.name,
+        node.fqdn
+    );
+    Ok(())
+}
+
+/// The file holds the node's token: only its owner may read it.
+fn write_private(path: &Path, text: &str) -> Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+async fn database_host_make(state: &AppState, h: DatabaseHostMake) -> Result<()> {
+    let node_id: Option<u32> = match &h.node {
+        Some(fqdn) => Some(
+            sqlx::query_scalar("SELECT id FROM nodes WHERE fqdn = ? ORDER BY id LIMIT 1")
+                .bind(fqdn.to_lowercase())
+                .fetch_optional(&state.db)
+                .await?
+                .with_context(|| format!("no node with the address {fqdn}"))?,
+        ),
+        None => None,
+    };
+    let mut host = crate::models::DatabaseHost {
+        id: 0,
+        name: h.name,
+        host: h.host,
+        port: h.port.into(),
+        username: h.username,
+        password: state.enc.encrypt(&h.password),
+        max_databases: None,
+        node_id,
+        created_at: None,
+        updated_at: None,
+    };
+    if !h.no_test {
+        crate::services::databases::connect_host(state, &host)
+            .await
+            .with_context(|| format!("connecting to {}:{}", host.host, host.port))?;
+    }
+    // Run again: a new password for the same host, not a second entry.
+    let existing: Option<u32> = sqlx::query_scalar(
+        "SELECT id FROM database_hosts WHERE host = ? AND port = ? AND username = ?",
+    )
+    .bind(&host.host)
+    .bind(host.port)
+    .bind(&host.username)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(id) = existing {
+        host.id = id;
+        sqlx::query("UPDATE database_hosts SET password = ?, node_id = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            .bind(&host.password)
+            .bind(host.node_id)
+            .bind(id)
+            .execute(&state.db)
+            .await?;
+    } else {
+        host.id = sqlx::query("INSERT INTO database_hosts (name, host, port, username, password, max_databases, node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            .bind(&host.name)
+            .bind(&host.host)
+            .bind(host.port)
+            .bind(&host.username)
+            .bind(&host.password)
+            .bind(host.node_id)
+            .execute(&state.db)
+            .await?
+            .last_insert_id() as u32;
+    }
+    println!(
+        "{} database host {} ({}, {}:{})",
+        if existing.is_some() {
+            "Updated"
+        } else {
+            "Created"
+        },
+        host.id,
+        host.name,
+        host.host,
+        host.port
     );
     Ok(())
 }

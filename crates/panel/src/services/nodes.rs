@@ -113,6 +113,105 @@ pub async fn configuration_for(state: &AppState, node: &Node) -> ApiResult<Value
     Ok(configuration(node, &token, mounts, &remote, local_port))
 }
 
+/// A node for the machine the panel runs on, as `ribbon node:make` creates it.
+pub struct LocalNode {
+    pub name: String,
+    pub fqdn: String,
+    pub scheme: String,
+    /// Port the panel and browsers use.
+    pub daemon_port: u16,
+    /// Port on 127.0.0.1 behind a tunnel or proxy on the same machine.
+    pub local_port: Option<u16>,
+    pub sftp_port: u16,
+    /// MiB
+    pub memory: i64,
+    /// MiB
+    pub disk: i64,
+}
+
+/// Create the node, or point an existing one (by uuid, else by address) at the
+/// new address. Limits and names an admin changed since stay as they are.
+/// Returns the node and whether it was created.
+pub async fn make_local(
+    state: &AppState,
+    uuid: Option<&str>,
+    n: &LocalNode,
+) -> anyhow::Result<(Node, bool)> {
+    let db = &state.db;
+    let found: Option<Node> = match uuid {
+        Some(u) => {
+            let node = sqlx::query_as("SELECT * FROM nodes WHERE uuid = ?")
+                .bind(u)
+                .fetch_optional(db)
+                .await?;
+            if node.is_none() {
+                anyhow::bail!(
+                    "this machine is already set up as a node ({u}) that this panel doesn't have"
+                );
+            }
+            node
+        }
+        None => {
+            sqlx::query_as("SELECT * FROM nodes WHERE fqdn = ? ORDER BY id LIMIT 1")
+                .bind(&n.fqdn)
+                .fetch_optional(db)
+                .await?
+        }
+    };
+    let proxied = n.local_port.is_some();
+    let (id, created) = if let Some(node) = found {
+        sqlx::query("UPDATE nodes SET fqdn = ?, scheme = ?, behind_proxy = ?, daemonListen = ?, daemonSFTP = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            .bind(&n.fqdn)
+            .bind(&n.scheme)
+            .bind(proxied as u8)
+            .bind(n.daemon_port)
+            .bind(n.sftp_port)
+            .bind(node.id)
+            .execute(db)
+            .await?;
+        (node.id, false)
+    } else {
+        super::locations::ensure_default(db).await?;
+        let location: Option<u32> =
+            sqlx::query_scalar("SELECT id FROM locations ORDER BY id LIMIT 1")
+                .fetch_optional(db)
+                .await?;
+        let location = match location {
+            Some(l) => l,
+            None => sqlx::query("INSERT INTO locations (short, `long`, created_at, updated_at) VALUES (?, NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+                .bind(super::locations::DEFAULT_SHORT)
+                .execute(db)
+                .await?
+                .last_insert_id() as u32,
+        };
+        let (token_id, token) = new_daemon_token(state);
+        let res = sqlx::query("INSERT INTO nodes (uuid, public, name, location_id, fqdn, scheme, behind_proxy, maintenance_mode, memory, memory_overallocate, disk, disk_overallocate, upload_size, daemon_token_id, daemon_token, daemonListen, daemonSFTP, daemonBase, created_at, updated_at) VALUES (?, 1, ?, ?, ?, ?, ?, 0, ?, 0, ?, 0, 100, ?, ?, ?, ?, '/var/lib/ribbon-wings/volumes', UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(&n.name)
+            .bind(location)
+            .bind(&n.fqdn)
+            .bind(&n.scheme)
+            .bind(proxied as u8)
+            .bind(n.memory)
+            .bind(n.disk)
+            .bind(token_id)
+            .bind(token)
+            .bind(n.daemon_port)
+            .bind(n.sftp_port)
+            .execute(db)
+            .await?;
+        (res.last_insert_id() as u32, true)
+    };
+    let node: Node = sqlx::query_as("SELECT * FROM nodes WHERE id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    set_local_port(db, &node, n.local_port)
+        .await
+        .map_err(|e| anyhow::anyhow!("saving the local port: {}", e.message()))?;
+    Ok((node, created))
+}
+
 /// A fresh daemon token pair: (token id, encrypted token).
 pub fn new_daemon_token(state: &AppState) -> (String, String) {
     let id = crate::crypto::random_string(DAEMON_TOKEN_ID_LENGTH);
