@@ -36,12 +36,15 @@ EMAIL=""
 SSL="auto"            # auto | yes | no
 WEBSERVER="nginx"     # nginx | none
 LISTEN="127.0.0.1:8100"
+LISTEN_GIVEN=0
 ADMIN_USER="admin"
 ADMIN_EMAIL=""
 ADMIN_PASSWORD=""
+ADMIN_GIVEN=0
 DB_NAME="panel"
 DB_USER="ribbon"
 DB_PASSWORD=""
+DB_GIVEN=0
 PANEL_URL=""
 TOKEN=""
 NODE_ID=""
@@ -158,13 +161,13 @@ while [ $# -gt 0 ]; do
     --email) EMAIL="$2"; shift ;;
     --ssl) SSL="$2"; shift ;;
     --webserver) WEBSERVER="$2"; shift ;;
-    --listen) LISTEN="$2"; shift ;;
-    --admin-user) ADMIN_USER="$2"; shift ;;
-    --admin-email) ADMIN_EMAIL="$2"; shift ;;
-    --admin-password) ADMIN_PASSWORD="$2"; shift ;;
-    --db-name) DB_NAME="$2"; shift ;;
-    --db-user) DB_USER="$2"; shift ;;
-    --db-password) DB_PASSWORD="$2"; shift ;;
+    --listen) LISTEN="$2"; LISTEN_GIVEN=1; shift ;;
+    --admin-user) ADMIN_USER="$2"; ADMIN_GIVEN=1; shift ;;
+    --admin-email) ADMIN_EMAIL="$2"; ADMIN_GIVEN=1; shift ;;
+    --admin-password) ADMIN_PASSWORD="$2"; ADMIN_GIVEN=1; shift ;;
+    --db-name) DB_NAME="$2"; DB_GIVEN=1; shift ;;
+    --db-user) DB_USER="$2"; DB_GIVEN=1; shift ;;
+    --db-password) DB_PASSWORD="$2"; DB_GIVEN=1; shift ;;
     --pterodactyl-dir) PTERO_DIR="$2"; shift ;;
     --panel-url) PANEL_URL="$2"; shift ;;
     --token) TOKEN="$2"; shift ;;
@@ -188,14 +191,19 @@ fi
 [ "$WIZARD" = 0 ] || has_tty || die "--wizard needs a terminal"
 [ "$(id -u)" -eq 0 ] || die "Run this as root (or put sudo in front of bash if you have it)."
 
+# A value from the panel's .env, empty when there is none.
+env_value() { # key
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tr -d '"' | tail -1
+}
+
 # Turns the options, given or picked in the wizard, into what the steps use.
 finish_options() {
   case "$CLOUDFLARE" in ''|dashboard|login|existing) ;; *) die "--cloudflare is dashboard, login or existing" ;; esac
   [ "$LAN" = 0 ] || [ "$LOCAL_ONLY" = 0 ] || die "--lan and --local-only don't go together"
   case "$PORT$NODE_PORT" in *[!0-9]*) die "--port and --node-port must be numbers" ;; esac
   # A panel that is already installed keeps its port, so a tunnel still finds it.
-  local kept=""
-  [ -f "$ENV_FILE" ] && kept="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | sed 's/.*://' | tail -1)"
+  local kept; kept="$(env_value RIBBON_LISTEN | sed 's/.*://')"
   if [ "$LOCAL_ONLY" = 1 ]; then
     WEBSERVER="none"; SSL="no"
     LISTEN="127.0.0.1:${PORT:-${kept:-auto}}"
@@ -219,7 +227,8 @@ finish_options() {
   [ -z "$CLOUDFLARE" ] || [ "$MODE_PANEL" = 0 ] || [ -n "$DOMAIN" ] || die "--cloudflare needs --domain"
   [ -n "$ADMIN_EMAIL" ] || ADMIN_EMAIL="${EMAIL:-admin@${DOMAIN:-localhost}}"
   if [ "$SSL" = "auto" ]; then
-    if [ -n "$EMAIL" ] && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
+    # Run again without --email, a panel on HTTPS stays on it.
+    if { [ -n "$EMAIL" ] || has_certificate "$DOMAIN"; } && [ "$WEBSERVER" = "nginx" ]; then SSL="yes"; else SSL="no"; fi
   fi
 }
 command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] || SKIP_SYSTEMD=1
@@ -555,9 +564,10 @@ get_certificate() {
 # It fills the database with the default eggs the first time, which takes a moment.
 wait_for_panel() {
   [ "$SKIP_SYSTEMD" = 0 ] || return 0
-  local i
+  local i host="${LISTEN%:*}"
+  case "$host" in 0.0.0.0|"[::]"|"") host=127.0.0.1 ;; esac
   for i in $(seq 60); do
-    if curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:${LISTEN##*:}/api/ribbon/config" 2>/dev/null; then ok "Panel running on http://$LISTEN"; return 0; fi
+    if curl -fsS -o /dev/null --max-time 3 "http://$host:${LISTEN##*:}/api/ribbon/config" 2>/dev/null; then ok "Panel running on http://$LISTEN"; return 0; fi
     sleep 1
   done
   warn "The panel isn't answering. Its last messages:"
@@ -568,10 +578,20 @@ wait_for_panel() {
 install_panel() {
   local scheme="http" url
   [ "$SSL" = yes ] && scheme="https"
-  install_mariadb
-  create_database
   fetch_binary ribbon
   mkdir -p /etc/ribbon
+  # Run again, the panel keeps the database it has: another name, or Pterodactyl's
+  # after a move, would otherwise be swapped for a new, empty one.
+  local keep_db=0 db_host; db_host="$(env_value DB_HOST)"
+  if [ "$DB_GIVEN" = 0 ] && [ -n "$(env_value DB_DATABASE)" ]; then
+    case "$db_host" in 127.*|localhost|::1|"") install_mariadb ;; esac
+    if "$BIN_DIR/ribbon" --env "$ENV_FILE" check >/dev/null 2>&1; then
+      keep_db=1; ok "Keeping the panel's database ($(env_value DB_DATABASE))"
+    elif [ "$db_host" != 127.0.0.1 ] || [ "$(env_value DB_DATABASE)" != "$DB_NAME" ] || [ "$(env_value DB_USERNAME)" != "$DB_USER" ]; then
+      die "The panel's database in $ENV_FILE doesn't answer. Check it with: ribbon --env $ENV_FILE check. For another one, use --db-name, --db-user and --db-password."
+    fi
+  fi
+  if [ "$keep_db" = 0 ]; then install_mariadb; create_database; fi
   # Behind a tunnel the public address is the tunnel's hostname, served over HTTPS.
   if [ "$LAN" = 0 ] && [ -n "$DOMAIN" ]; then
     url="$scheme://$DOMAIN"
@@ -579,8 +599,14 @@ install_panel() {
   else
     url="http://127.0.0.1"
   fi
-  "$BIN_DIR/ribbon" setup --path "$ENV_FILE" --url "$url" --listen "$LISTEN" \
-    --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" --db-password "$DB_PASSWORD" >/dev/null
+  if [ "$keep_db" = 1 ]; then
+    "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set APP_URL "$url" >/dev/null
+    "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set RIBBON_LISTEN "$LISTEN" >/dev/null
+  else
+    # In the environment, so other users don't see it in the process list.
+    RIBBON_DB_PASSWORD="$DB_PASSWORD" "$BIN_DIR/ribbon" setup --path "$ENV_FILE" --url "$url" --listen "$LISTEN" \
+      --db-host 127.0.0.1 --db-name "$DB_NAME" --db-user "$DB_USER" >/dev/null
+  fi
   # setup turns "auto" into a free port; read back what it picked.
   LISTEN="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | tail -1)"
   if [ "$LAN" = 1 ] || [ -z "$DOMAIN" ]; then
@@ -593,8 +619,11 @@ install_panel() {
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate
   [ -z "$ADMIN_PASSWORD" ] && ADMIN_PASSWORD="$(rand 20)"
   local made=1
-  "$BIN_DIR/ribbon" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
+  # A panel that has users needs no admin that nobody asked for.
+  if [ "$keep_db" = 1 ] && [ "$ADMIN_GIVEN" = 0 ] && "$BIN_DIR/ribbon" --env "$ENV_FILE" check 2>/dev/null | has '([1-9][0-9]* users)'; then made=0
+  else "$BIN_DIR/ribbon" --env "$ENV_FILE" user:make --email "$ADMIN_EMAIL" --username "$ADMIN_USER" \
     --password "$ADMIN_PASSWORD" --admin >/dev/null 2>&1 || { made=0; warn "Admin user not created (it may already exist)"; }
+  fi
   setup_nginx || true
   if [ "$SSL" = yes ] && ! has_certificate "$DOMAIN"; then
     # Without a certificate https:// wouldn't open at all.
@@ -618,19 +647,19 @@ install_panel() {
 # ---------------------------------------------------------------- migration
 # Pterodactyl's schedule:run line, wherever its guide or an install script put it.
 pterodactyl_cron() { # off|on
-  local u f edit tmp
-  if [ "$1" = off ]; then edit='s|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|'
-  else edit='s|^# disabled by ribbon: \(.*artisan schedule:run.*\)$|\1|'; fi
+  local u f edit tmp line
+  if [ "$1" = off ]; then line='^[^#].*artisan schedule:run'; edit='s|^\([^#].*artisan schedule:run.*\)$|# disabled by ribbon: \1|'
+  else line='^# disabled by ribbon: .*artisan schedule:run'; edit='s|^# disabled by ribbon: \(.*artisan schedule:run.*\)$|\1|'; fi
   tmp="$(mktemp)"
   for u in root www-data nginx apache pterodactyl; do
     id "$u" >/dev/null 2>&1 || continue
     crontab -u "$u" -l >"$tmp" 2>/dev/null || continue
-    has 'artisan schedule:run' <"$tmp" || continue
+    has "$line" <"$tmp" || continue
     sed "$edit" "$tmp" | crontab -u "$u" -
     ok "Turned $1 Pterodactyl's schedule:run cron job ($u's crontab)"
   done
   for f in /etc/crontab /etc/cron.d/*; do
-    [ -f "$f" ] && has 'artisan schedule:run' <"$f" || continue
+    [ -f "$f" ] && has "$line" <"$f" || continue
     # Written in place: cron ignores files whose owner or mode changed.
     sed "$edit" "$f" >"$tmp" && cat "$tmp" >"$f"
     ok "Turned $1 Pterodactyl's schedule:run cron job ($f)"
@@ -645,9 +674,19 @@ migrate_panel() {
     read -r -p "Ribbon will use the same database and stop Pterodactyl's queue worker and cron job. Continue? [y/N] " a
     [[ "$a" =~ ^[Yy] ]] || die "Cancelled"
   fi
+  # Run again after a move that worked: Ribbon is the panel now, with settings of its
+  # own. (One that didn't work leaves the service disabled.)
+  local moved=0 key
+  key="$(sed -n 's/^APP_KEY=//p' "$PTERO_DIR/.env" | tr -d "\"'" | tail -1)"
+  if [ -n "$key" ] && [ "$(env_value APP_KEY)" = "$key" ] && [ "$SKIP_SYSTEMD" = 0 ] && systemctl is-enabled --quiet ribbon 2>/dev/null; then moved=1; fi
   fetch_binary ribbon
   mkdir -p /etc/ribbon
-  "$BIN_DIR/ribbon" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
+  if [ "$moved" = 1 ]; then
+    ok "Ribbon already took over here: keeping $ENV_FILE"
+    [ "$LISTEN_GIVEN" = 0 ] || "$BIN_DIR/ribbon" --env "$ENV_FILE" env:set RIBBON_LISTEN "$LISTEN" >/dev/null
+  else
+    "$BIN_DIR/ribbon" import-pterodactyl --from "$PTERO_DIR" --to "$ENV_FILE" --listen "$LISTEN"
+  fi
   LISTEN="$(sed -n 's/^RIBBON_LISTEN=//p' "$ENV_FILE" | tr -d '"' | tail -1)"
   # Check the schema and connection before touching anything else.
   "$BIN_DIR/ribbon" --env "$ENV_FILE" migrate --no-seed
@@ -655,24 +694,32 @@ migrate_panel() {
   local had_queue=0
   if [ "$SKIP_SYSTEMD" = 0 ] && systemctl is-active --quiet pteroq; then had_queue=1; fi
   if [ "$SKIP_SYSTEMD" = 0 ]; then
-    systemctl disable --now pteroq >/dev/null 2>&1 && ok "Stopped pteroq.service" || true
+    systemctl disable --now pteroq >/dev/null 2>&1 || true
+    [ "$had_queue" = 0 ] || ok "Stopped pteroq.service"
   fi
   pterodactyl_cron off
   write_panel_unit
   svc_enable ribbon
   # Visitors still reach Pterodactyl here, so a panel that doesn't start costs nothing.
   if ! wait_for_panel; then
+    # Visitors come here since the first time, so there is nothing to give back.
+    [ "$moved" = 0 ] || die "Ribbon isn't answering. Pterodactyl stays off, since your website already goes to Ribbon: see journalctl -u ribbon -n 50. It keeps trying to start."
     systemctl disable --now ribbon >/dev/null 2>&1 || true
-    pterodactyl_cron on
     if [ "$had_queue" = 1 ]; then systemctl enable --now pteroq >/dev/null 2>&1 && ok "Started pteroq.service again" || true; fi
+    pterodactyl_cron on || warn "Couldn't turn Pterodactyl's cron job on again: check crontab -e"
     die "Ribbon didn't start, so Pterodactyl stays in charge: your website, queue worker and cron job are as before. Fix the problem above (journalctl -u ribbon -n 50) and run this again."
   fi
   allow_nginx_proxy
   # Point the existing nginx site at Ribbon, keeping a backup.
   local site=""
   for f in /etc/nginx/sites-available/pterodactyl.conf /etc/nginx/conf.d/pterodactyl.conf; do [ -f "$f" ] && site="$f"; done
-  if [ -n "$site" ]; then
-    cp "$site" "$site.pterodactyl-backup"
+  if [ -n "$site" ] && has -F "proxy_pass http://$LISTEN;" "$site"; then
+    ok "nginx already sends visitors to Ribbon ($site)"
+  elif [ -n "$site" ]; then
+    # The backup is Pterodactyl's own file: a later run must not put Ribbon's over it.
+    local before; before="$(mktemp)"
+    cat "$site" >"$before"
+    has 'proxy_pass http://' <"$site" && [ -f "$site.pterodactyl-backup" ] || cp "$site" "$site.pterodactyl-backup"
     python3 - "$site" "$LISTEN" <<'PY' || warn "Couldn't rewrite $site; point it at http://$LISTEN yourself"
 import re, sys
 path, listen = sys.argv[1], sys.argv[2]
@@ -689,7 +736,8 @@ s = re.sub(r"\n\s*index index\.html index\.htm index\.php;", "", s)
 open(path, "w").write(s)
 PY
     nginx -t >/dev/null 2>&1 && { [ "$SKIP_SYSTEMD" = 1 ] && nginx -s reload || systemctl reload nginx; ok "nginx now sends $site to Ribbon (backup: $site.pterodactyl-backup)"; } \
-      || { cp "$site.pterodactyl-backup" "$site"; warn "nginx rejected the new config, restored the original. Point it at http://$LISTEN yourself."; }
+      || { cat "$before" >"$site"; warn "nginx rejected the new config, restored the original. Point it at http://$LISTEN yourself."; }
+    rm -f "$before"
   else
     warn "No Pterodactyl nginx site found. Point your web server at http://$LISTEN"
   fi
@@ -1568,6 +1616,7 @@ wizard_panel() {
       ask ADMIN_EMAIL "Your email (for the admin account)" "admin@example.com" check_email
       ;;
   esac
+  ADMIN_GIVEN=1
   ask ADMIN_USER "Admin username" "$ADMIN_USER" check_user
   ask ADMIN_PASSWORD "Admin password (leave empty to get a strong one)" "" check_password
   if [ "$both" = 1 ]; then ask GAME_PORTS "Ports for game servers" "$GAME_PORTS" check_ports; GAME_PORTS="${GAME_PORTS// /}"; fi

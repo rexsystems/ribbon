@@ -271,11 +271,20 @@ PTERODACTYL_NGINX = """
 CRON = "* * * * * php /var/www/pterodactyl/artisan schedule:run >> /dev/null 2>&1"
 
 
+def web_user():
+    """Who the website runs as: some put Pterodactyl's cron job there."""
+    return "www-data" if sh("id www-data", check=False) else "nginx"
+
+
 def become_pterodactyl():
     """Turns a fresh Ribbon machine into what Pterodactyl's guide leaves behind:
     the same database and node, with its own .env, nginx site, worker and cron."""
     env = open("/etc/ribbon/.env").read()
     keep = [l for l in env.splitlines() if re.match(r"(APP_KEY|APP_URL|APP_NAME|DB_\w+)=", l)]
+    # With a database user of its own, as in the guide.
+    cli = "mariadb" if sh("command -v mariadb", check=False) else "mysql"
+    sh(f"""{cli} -uroot -e "CREATE USER pterodactyl@127.0.0.1 IDENTIFIED BY 'from-the-guide'; GRANT ALL ON panel.* TO pterodactyl@127.0.0.1 WITH GRANT OPTION" """)
+    keep = [l for l in keep if not re.match("DB_(USERNAME|PASSWORD)=", l)] + ["DB_USERNAME=pterodactyl", "DB_PASSWORD=from-the-guide"]
     sh("systemctl disable --now ribbon ribbon-wings ribbon-update.path; rm -rf /etc/ribbon /etc/systemd/system/ribbon*; systemctl daemon-reload", check=False)
     write("/var/www/pterodactyl/.env", "\n".join(keep) + "\n", 0o600)
     cfg = next(p for p in ("/etc/ribbon-wings/config.yml", "/etc/pterodactyl/config.yml") if os.path.exists(p))
@@ -301,6 +310,33 @@ def become_pterodactyl():
     sh("rm -f /etc/nginx/sites-enabled/default; systemctl restart nginx")
     write("/etc/cron.d/pterodactyl", CRON.replace("* php", "* root php") + "\n", 0o644)
     sh(f"echo '{CRON}' | crontab -u root -")
+    sh(f"(echo '# mine'; echo '5 4 * * * echo mine'; echo '{CRON}') | crontab -u {web_user()} -")
+
+
+def crons_on():
+    """How many places still run Pterodactyl's schedule."""
+    lines = sh(f"crontab -l; crontab -u {web_user()} -l; cat /etc/cron.d/pterodactyl").splitlines()
+    return sum("schedule:run" in l and not l.startswith("#") for l in lines)
+
+
+def install(binaries, *args):
+    r = subprocess.run(["bash", INSTALLER, *args, "--yes", "--binaries", binaries], text=True, capture_output=True, stdin=subprocess.DEVNULL)
+    print(r.stdout + r.stderr, flush=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def signs_in(url):
+    # A reloaded nginx or a restarting panel needs a moment.
+    for _ in range(20):
+        p = Panel(url)
+        try:
+            p.call("GET", "/sanctum/csrf-cookie")
+            if p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})[0] == 200:
+                return True
+        except OSError:
+            pass
+        time.sleep(1)
+    return False
 
 
 def main():
@@ -332,21 +368,19 @@ def main():
 
         step("Something else has the panel's port: Pterodactyl must stay as it was")
         squatter = subprocess.Popen([sys.executable, "-m", "http.server", "8100", "--bind", "127.0.0.1", "--directory", "/var/empty" if os.path.isdir("/var/empty") else "/mnt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        r = subprocess.run(["bash", INSTALLER, "--migrate-panel", "--yes", "--listen", "127.0.0.1:8100", "--binaries", o.binaries], text=True, capture_output=True)
-        out = r.stdout + r.stderr
-        check("it says the panel didn't start", r.returncode != 0 and "Pterodactyl stays in charge" in out and "Done." not in out, out)
+        code, out = install(o.binaries, "--migrate-panel", "--listen", "127.0.0.1:8100")
+        check("it says the panel didn't start", code != 0 and "Pterodactyl stays in charge" in out and "Done." not in out, out)
         check("nginx still serves Pterodactyl", open(site).read() == original)
         check("the queue worker runs", sh("systemctl is-active pteroq", check=False) == "active")
-        check("both cron jobs are on", sh("crontab -l") == CRON and open("/etc/cron.d/pterodactyl").read().startswith("* * * * * root php"), sh("crontab -l; cat /etc/cron.d/pterodactyl"))
+        check("the web user's other cron jobs are untouched", sh(f"crontab -u {web_user()} -l") == f"# mine\n5 4 * * * echo mine\n{CRON}")
+        check("all three cron jobs are on", crons_on() == 3 and sh("crontab -l") == CRON and open("/etc/cron.d/pterodactyl").read().startswith("* * * * * root php"), sh("crontab -l; cat /etc/cron.d/pterodactyl"))
         check("Ribbon isn't left running", sh("systemctl is-active ribbon", check=False) != "active")
         squatter.kill()
         squatter.wait()
 
         step("Now for real")
-        r = subprocess.run(["bash", INSTALLER, "--migrate-panel", "--migrate-node", "--yes", "--listen", "127.0.0.1:8100", "--binaries", o.binaries], text=True, capture_output=True)
-        out = r.stdout + r.stderr
-        print(out)
-        check("it finishes", r.returncode == 0 and "Done." in out)
+        code, out = install(o.binaries, "--migrate-panel", "--migrate-node", "--listen", "127.0.0.1:8100")
+        check("it finishes", code == 0 and "Done." in out)
         check("nginx sends visitors to Ribbon", "proxy_pass http://127.0.0.1:8100" in open(site).read() and "/api/ribbon" not in original)
         p = Panel("http://127.0.0.1")
         code, body = p.call("GET", "/api/ribbon/config")
@@ -354,11 +388,47 @@ def main():
         p.call("GET", "/sanctum/csrf-cookie")
         code, body = p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})
         check("the same users", code == 200, f"{code} {body}")
-        check("no cron job runs twice", "\n*" not in "\n" + sh("crontab -l") and "\n*" not in "\n" + open("/etc/cron.d/pterodactyl").read(), sh("crontab -l; cat /etc/cron.d/pterodactyl"))
+        check("no cron job runs twice", crons_on() == 0 and "\n5 4 * * * echo mine" in sh(f"crontab -u {web_user()} -l"), sh(f"crontab -l; crontab -u {web_user()} -l; cat /etc/cron.d/pterodactyl"))
         check("the old services are off", sh("systemctl is-active pteroq wings", check=False).split() == ["inactive", "inactive"])
         check("it says the node runs, once it does", "ribbon-wings is running" in out and sh("systemctl is-active ribbon-wings", check=False) == "active")
         check("it warns about the certificate", "The node's certificate ends on" in out)
         check("the node loads renewed certificates", os.access("/etc/letsencrypt/renewal-hooks/deploy/ribbon-wings.sh", os.X_OK))
+
+        step("Again, on a machine that already moved")
+        sh("ribbon --env /etc/ribbon/.env env:set APP_NAME 'My games'")
+        env, nginx = open("/etc/ribbon/.env").read(), open(site).read()
+        code, out = install(o.binaries, "--migrate-panel", "--migrate-node")
+        check("it finishes", code == 0 and "Done." in out)
+        check("Ribbon keeps its own settings", open("/etc/ribbon/.env").read() == env)
+        check("the nginx site stays as it was", open(site).read() == nginx)
+        check("the backup is still Pterodactyl's", open(site + ".pterodactyl-backup").read() == original)
+        check("cron stays off", crons_on() == 0)
+        check("both run", sh("systemctl is-active ribbon ribbon-wings", check=False).split() == ["active", "active"])
+
+        step("Again, on another port")
+        code, out = install(o.binaries, "--migrate-panel", "--listen", "127.0.0.1:8123")
+        check("nginx follows", code == 0 and "proxy_pass http://127.0.0.1:8123;" in open(site).read() and signs_in("http://127.0.0.1"))
+        check("the backup is still Pterodactyl's", open(site + ".pterodactyl-backup").read() == original)
+
+        step("Again, while the panel can't start: Pterodactyl must not wake up behind it")
+        sh("systemctl stop ribbon")
+        squatter = subprocess.Popen([sys.executable, "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", "/mnt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        code, out = install(o.binaries, "--migrate-panel")
+        squatter.kill()
+        squatter.wait()
+        check("it says so", code != 0 and "Pterodactyl stays off" in out)
+        check("no cron job and no queue worker", crons_on() == 0 and sh("systemctl is-active pteroq", check=False) != "active")
+        check("Ribbon is still the panel", sh("systemctl is-enabled ribbon", check=False) == "enabled")
+        check("and comes back by itself", signs_in("http://127.0.0.1"))
+
+        step("The normal install, over the one that moved")
+        code, out = install(o.binaries, "--panel", "--local-only", "--domain", PANEL)
+        env = open("/etc/ribbon/.env").read()
+        check("it finishes", code == 0)
+        check("the panel keeps its database, port and name", all(x in env for x in ("DB_USERNAME=pterodactyl", "RIBBON_LISTEN=127.0.0.1:8123", "My games")), env)
+        # Its address is https now, so signing in over http ends here: ask the database.
+        users = sh("ribbon --env /etc/ribbon/.env check")
+        check("and its users, with nobody added", "(1 users)" in users, users)
     elif o.scenario == "split":
         run_wizard(args, [("What do you want to install", "2"), ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON[:2], END[1]])
         ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")

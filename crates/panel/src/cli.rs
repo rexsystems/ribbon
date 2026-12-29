@@ -204,8 +204,9 @@ struct Setup {
     url: String,
     #[arg(long, default_value = "127.0.0.1:8100")]
     listen: String,
-    #[arg(long, default_value = "UTC")]
-    timezone: String,
+    /// Without it: the one already in the env file, else UTC.
+    #[arg(long)]
+    timezone: Option<String>,
     #[arg(long, default_value = "127.0.0.1")]
     db_host: String,
     #[arg(long, default_value_t = 3306)]
@@ -216,8 +217,9 @@ struct Setup {
     db_user: String,
     #[arg(long, env = "RIBBON_DB_PASSWORD")]
     db_password: String,
-    #[arg(long, default_value = "Ribbon")]
-    name: String,
+    /// Without it: the one already in the env file, else Ribbon.
+    #[arg(long)]
+    name: Option<String>,
 }
 
 pub fn run() -> Result<()> {
@@ -480,13 +482,18 @@ fn setup(s: Setup) -> Result<()> {
         .cloned()
         .filter(|k| !k.is_empty())
         .unwrap_or_else(new_app_key);
+    let or_kept = |given: Option<String>, key: &str, default: &str| {
+        given
+            .or_else(|| existing.get(key).filter(|v| !v.is_empty()).cloned())
+            .unwrap_or_else(|| default.into())
+    };
     config::update_env_file(
         &s.path,
         &[
-            ("APP_NAME", s.name),
+            ("APP_NAME", or_kept(s.name, "APP_NAME", "Ribbon")),
             ("APP_KEY", key),
             ("APP_URL", s.url.trim_end_matches('/').to_string()),
-            ("APP_TIMEZONE", s.timezone),
+            ("APP_TIMEZONE", or_kept(s.timezone, "APP_TIMEZONE", "UTC")),
             ("RIBBON_LISTEN", s.listen),
             ("DB_CONNECTION", "mysql".into()),
             ("DB_HOST", s.db_host),
@@ -766,6 +773,39 @@ mod tests {
         assert_eq!(env["AWS_BACKUPS_BUCKET"], "b");
         assert_eq!(env["RIBBON_LISTEN"], "127.0.0.1:8100");
         assert!(!env.contains_key("UNRELATED"));
+    }
+
+    #[test]
+    fn setup_again_keeps_what_it_is_not_told() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(".env");
+        let run = |name: Option<&str>| {
+            setup(Setup {
+                path: path.clone(),
+                url: "https://p.example.com".into(),
+                listen: "127.0.0.1:8100".into(),
+                timezone: None,
+                db_host: "127.0.0.1".into(),
+                db_port: 3306,
+                db_name: "panel".into(),
+                db_user: "ribbon".into(),
+                db_password: "x".into(),
+                name: name.map(String::from),
+            })
+            .unwrap();
+            config::parse_env(&std::fs::read_to_string(&path).unwrap())
+        };
+        let first = run(None);
+        assert_eq!(
+            (&*first["APP_NAME"], &*first["APP_TIMEZONE"]),
+            ("Ribbon", "UTC")
+        );
+        config::update_env_file(&path, &[("APP_TIMEZONE", "Europe/Bucharest".into())]).unwrap();
+        run(Some("My Games"));
+        let last = run(None);
+        assert_eq!(last["APP_NAME"], "My Games");
+        assert_eq!(last["APP_TIMEZONE"], "Europe/Bucharest");
+        assert_eq!(last["APP_KEY"], first["APP_KEY"]);
     }
 
     #[test]
