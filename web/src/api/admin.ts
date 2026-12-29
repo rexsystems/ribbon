@@ -216,6 +216,7 @@ export interface PanelSettings {
   mail_from_address: string;
   mail_from_name: string;
   eula_auto_accept: boolean;
+  startup_editing: 'off' | 'code' | 'all';
   allocation_auto_enabled: boolean;
   allocation_auto_start: number;
   allocation_auto_end: number;

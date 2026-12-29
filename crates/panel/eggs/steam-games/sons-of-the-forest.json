@@ -20,7 +20,7 @@
         "files": "{\r\n    \"serverconfig/dedicatedserver.cfg\": {\r\n        \"parser\": \"json\",\r\n        \"find\": {\r\n            \"ServerName\": \"{{server.build.env.SRV_NAME}}\",\r\n            \"SaveSlot\": \"{{server.build.env.SAVE_SLOT}}\"\r\n        }\r\n    }\r\n}",
         "startup": "{\r\n    \"done\": \"#DSL Dedicated server loaded.\"\r\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

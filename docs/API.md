@@ -57,7 +57,7 @@ can call them.
 | GET | `/api/application/update` | `{ "current", "commit", "arch", "repository", "check": { "current", "latest", "update_available", "release_url", "notes", "published_at", "checked_at", "error" }, "self_update": { "available", "reason" }, "commands": { "panel", "wings" }, "status": { "state", "message", "version", "updated_at" } }`. `check` is the last background check (every 6 hours) or null |
 | POST | `/api/application/update/check` | checks GitHub now, same body as above |
 | POST | `/api/application/update` | `{ "version": "v0.1.4" }` (optional, default newest). Queues a one-click update for `ribbon-update.service`; signed-in root admins only, not API keys. 409 when one-click updates aren't set up or an update is running |
-| GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "eula_auto_accept" (write `eula=true` to `eula.txt` before every start, for eggs with the `eula` feature), "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
+| GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "startup_editing" (`off`, `code` or `all`: which servers let their users change the startup command, default `code`, the language eggs), "eula_auto_accept" (write `eula=true` to `eula.txt` before every start, for eggs with the `eula` feature), "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
 | GET / PUT | `/api/application/theme` | `{ "look": {…} or null }`, the look made in Admin > Theme studio (null: default). Also in `GET /api/ribbon/config` |
 | POST | `/api/application/theme/images` | body is the image itself (PNG, JPEG, WebP, AVIF, GIF, SVG, up to 8 MiB), returns `{ "url" }`. Images no theme uses are removed after a day |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
@@ -81,3 +81,12 @@ can call them.
 | PATCH / DELETE | `/api/application/nests/{id}/eggs/{egg}/variables/{variable}` | |
 | POST | `/api/application/servers/{id}/transfer` | `{ "node_id", "allocation_id", "allocation_additional": [] }` |
 | POST | `/api/application/servers/{id}/mounts` | `{ "mount_id" }`, DELETE `/mounts/{mount}` |
+
+## Ribbon-only client routes
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| PUT | `/api/client/servers/{server}/startup/command` | `{ "startup": "node index.js" }`, null for the egg's own command. Needs `startup.update` and a server whose users may change it (`startup_editing` in the panel settings). Returns `{ "startup_command", "raw_startup_command" }` |
+
+`GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
+and `default_startup_command` to `meta` on those servers only.

@@ -8,7 +8,9 @@
     "name": "Go",
     "author": "parker@parkervcp.com",
     "description": "A generic golang egg that compiles the application and saves an executable\r\n\r\nMeant to be customized before it is used.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Debian": "ghcr.io/pelican-eggs/yolks:debian"
     },
@@ -16,7 +18,7 @@
     "startup": "./${EXECUTABLE}",
     "config": {
         "files": "[]",
-        "startup": "{\n    \"done\": \"change this part\"\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "[]",
         "stop": "^C"
     },

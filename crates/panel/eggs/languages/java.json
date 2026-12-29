@@ -8,7 +8,9 @@
     "name": "Java",
     "author": "sneaky@sneakyhub.com",
     "description": "Creates a container that runs java.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Java 8": "ghcr.io/pelican-eggs/yolks:java_8",
         "Java 11": "ghcr.io/pelican-eggs/yolks:java_11",
@@ -21,7 +23,7 @@
     "startup": "java -Dterminal.jline=false -Dterminal.ansi=true -jar {{JARFILE}}",
     "config": {
         "files": "[]",
-        "startup": "{\n    \"done\": \"change this text\"\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "[]",
         "stop": "^C"
     },

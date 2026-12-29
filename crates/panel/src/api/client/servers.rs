@@ -377,7 +377,70 @@ pub async fn startup(srv: Srv) -> ApiResult<Response> {
         "docker_images": egg.docker_images.map(|j| j.0).unwrap_or(Value::Null),
         "raw_startup_command": srv.server.startup,
     });
+    // Ribbon only, and only when true: other servers answer like Pterodactyl.
+    if crate::services::eggs::runs_code(&egg_of(st, &srv.server).await?) {
+        out["meta"]["runs_code"] = json!(true);
+    }
+    if command_editable(&srv).await? {
+        out["meta"]["startup_editable"] = json!(true);
+        out["meta"]["default_startup_command"] = json!(egg_of(st, &srv.server).await?.startup);
+    }
     Ok(ok(out))
+}
+
+/// `settings` key: who may change a server's startup command from the client
+/// area, "off", "code" (language eggs only, the default) or "all".
+pub const STARTUP_EDITING: &str = "ribbon:startup_editing";
+
+async fn command_editable(srv: &Srv) -> ApiResult<bool> {
+    let mode = crate::db::setting(&srv.state.db, STARTUP_EDITING).await?;
+    Ok(match mode.as_deref().unwrap_or("code") {
+        "all" => true,
+        "code" => crate::services::eggs::runs_code(&egg_of(&srv.state, &srv.server).await?),
+        _ => false,
+    })
+}
+
+/// Ribbon: change the startup command; null goes back to the egg's.
+pub async fn startup_command_update(srv: Srv, input: ClientInput) -> ApiResult<Response> {
+    srv.authorize("startup.update")?;
+    if !command_editable(&srv).await? {
+        return Err(bad_request(
+            "The startup command of this server can only be changed by an administrator.",
+        ));
+    }
+    Validation::new(&input.data)
+        .rules("startup", "present|nullable|string|max:4000")
+        .run_sync()?;
+    let st = &srv.state;
+    let new = match input.str("startup").filter(|s| !s.trim().is_empty()) {
+        // One line: it is passed to the container as a single command.
+        Some(s) => s.lines().map(str::trim).collect::<Vec<_>>().join(" "),
+        None => egg_of(st, &srv.server).await?.startup.unwrap_or_default(),
+    };
+    let old = srv.server.startup.clone();
+    if new != old {
+        sqlx::query("UPDATE servers SET startup = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            .bind(&new)
+            .bind(srv.server.id)
+            .execute(&st.db)
+            .await?;
+        srv.activity("server:startup.command")
+            .props(json!({ "old": old, "new": new }))
+            .log(st)
+            .await;
+    }
+    let mut server = srv.server.clone();
+    server.startup = new;
+    let vars = transform::variables_for(st, &[server.id])
+        .await?
+        .remove(&server.id)
+        .unwrap_or_default();
+    let primary = primary_allocation(st, &server).await?;
+    Ok(ok(json!({
+        "startup_command": transform::startup_command(&server, primary.as_ref(), &vars, false),
+        "raw_startup_command": server.startup,
+    })))
 }
 
 pub async fn startup_update(srv: Srv, input: ClientInput) -> ApiResult<Response> {

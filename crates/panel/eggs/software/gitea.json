@@ -18,7 +18,7 @@
         "files": "{\n    \"custom\\/app.ini\": {\n        \"parser\": \"file\",\n        \"find\": {\n            \"DISABLE_SSH\": \"DISABLE_SSH: {{server.build.env.DISABLE_SSH}}\",\n            \"SSH_PORT\": \"SSH_PORT: {{server.build.env.SSH_PORT}}\"\n        }\n    }\n}",
         "startup": "{\n    \"done\": \"Listen: \"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

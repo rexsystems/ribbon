@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
-import { startup as api, EggVariable } from '@/api/client';
+import { startup as api, EggVariable, StartupInfo } from '@/api/client';
 import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
-import { Alert, Badge, Button, ErrorBlock, Loading, PageHead, Panel, Select, Switch, CopyButton } from '@/components/ui';
+import { Alert, Badge, Button, ErrorBlock, Loading, PageHead, Panel, Select, Switch, Textarea, CopyButton } from '@/components/ui';
 
 function ruleOptions(rules: string): string[] | null {
   const r = rules.split('|').find((x) => x.startsWith('in:'));
@@ -31,11 +31,17 @@ export default function Startup() {
         <>
           <div class="grid-2" style={{ gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)' }}>
             <Panel title="Startup command">
-              <pre class="code startup-cmd">{info.startup_command}</pre>
-              <div class="row mt-sm">
-                <span class="faint xs grow">Variables are filled in when the server starts.</span>
-                <CopyButton text={info.startup_command} label="Copy command" />
-              </div>
+              {info.startup_editable && editable ? (
+                <CommandEditor id={id} info={info} onSaved={(r) => mutate((p) => ({ ...p!, ...r }))} />
+              ) : (
+                <>
+                  <pre class="code startup-cmd">{info.startup_command}</pre>
+                  <div class="row mt-sm">
+                    <span class="faint xs grow">Variables are filled in when the server starts.</span>
+                    <CopyButton text={info.startup_command} label="Copy command" />
+                  </div>
+                </>
+              )}
             </Panel>
             <Panel title="Docker image">
               {images.length && !customImage && can('startup.docker-image') ? (
@@ -88,6 +94,43 @@ export default function Startup() {
           {!info.variables.length ? <Alert kind="info">This egg has no configurable variables.</Alert> : null}
         </>
       ) : null}
+    </div>
+  );
+}
+
+function CommandEditor({ id, info, onSaved }: { id: string; info: StartupInfo; onSaved: (r: Pick<StartupInfo, 'startup_command' | 'raw_startup_command'>) => void }) {
+  const raw = info.raw_startup_command || '';
+  const [text, setText] = useState(raw);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setText(raw), [raw]);
+  const save = async (next: string | null) => {
+    setBusy(true);
+    setError('');
+    try {
+      onSaved(await api.setCommand(id, next));
+      toast('Startup command saved. Restart the server to use it.');
+    } catch (e: any) {
+      setError(e?.message || 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="stack-sm">
+      <Textarea aria-label="Startup command" mono rows={4} value={text} onValue={setText} error={error} help="Words in {{ }} are filled in from the variables below." />
+      <div class="row">
+        <CopyButton text={info.startup_command} label="Copy the filled in command" />
+        <span class="grow" />
+        {info.default_startup_command && raw !== info.default_startup_command ? (
+          <Button size="sm" disabled={busy} onClick={() => save(null)}>
+            Back to the default
+          </Button>
+        ) : null}
+        <Button size="sm" variant="primary" loading={busy} disabled={text === raw || !text.trim()} onClick={() => save(text)}>
+          Save
+        </Button>
+      </div>
     </div>
   );
 }

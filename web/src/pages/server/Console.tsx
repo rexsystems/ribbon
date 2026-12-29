@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
 import { useServer } from './context';
 import { EulaPrompt } from './EulaPrompt';
+import { AppPanel } from './AppPanel';
 import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
 import { isColor, look, textOn } from '@/lib/look';
@@ -231,6 +232,7 @@ export default function Console() {
           />
         </div>
       </div>
+      <AppPanel />
       <div class="grid-3 mt charts">
         <div class="panel">
           <div class="chart-title">CPU</div>

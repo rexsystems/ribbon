@@ -407,6 +407,26 @@ impl LibraryEgg {
     }
 }
 
+/// Whether an egg runs the user's own code (a language runtime) instead of a
+/// fixed program: it has the `code` feature, or is one of the bundled ones.
+pub fn runs_code(egg: &Egg) -> bool {
+    static BUNDLED: once_cell::sync::Lazy<HashSet<(String, String)>> =
+        once_cell::sync::Lazy::new(|| {
+            library()
+                .unwrap_or_default()
+                .iter()
+                .filter(|e| e.key.starts_with("languages/"))
+                .map(|e| (e.name().to_string(), e.author().to_string()))
+                .collect()
+        });
+    let feature = egg
+        .features
+        .as_ref()
+        .and_then(|f| f.0.as_array())
+        .is_some_and(|l| l.iter().any(|v| v == "code"));
+    feature || BUNDLED.contains(&(egg.name.clone(), egg.author.clone()))
+}
+
 /// Every bundled egg: the stock ones first, then nest by nest.
 pub fn library() -> Result<Vec<LibraryEgg>> {
     let rank = |key: &str| {
