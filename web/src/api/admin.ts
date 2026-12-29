@@ -333,6 +333,10 @@ export const updates = {
   start: (version?: string) => http.post<UpdateInfo>(`${A}/update`, version ? { version } : {}),
 };
 export const overview = () => http.get<any>(`${A}/overview`).then((r): Overview => r?.attributes ?? r);
+export const themeApi = {
+  save: (look: unknown) => http.put<{ look: unknown }>(`${A}/theme`, { look }).then((r) => r.look),
+  upload: (file: Blob) => http.post<{ url: string }>(`${A}/theme/images`, file, { timeout: 120000 }).then((r) => r.url),
+};
 export const settings = {
   get: () => http.get<any>(`${A}/settings`).then((r): PanelSettings => r?.attributes ?? r),
   update: (body: Partial<PanelSettings>) => http.patch<any>(`${A}/settings`, body).then((r): PanelSettings => r?.attributes ?? r),

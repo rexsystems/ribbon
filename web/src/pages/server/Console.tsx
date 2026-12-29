@@ -8,6 +8,7 @@ import { useServer } from './context';
 import { EulaPrompt } from './EulaPrompt';
 import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
+import { isColor, look, textOn } from '@/lib/look';
 import { useTitle } from '@/lib/hooks';
 import { bytes, ipPort, mb, pct, uptime } from '@/lib/format';
 import { Alert, Button, Meter, PageHead } from '@/components/ui';
@@ -17,13 +18,15 @@ import { Tween } from '@/lib/motion';
 
 const POINTS = 60;
 
-function termTheme() {
-  const css = getComputedStyle(document.documentElement);
+function termTheme(host: Element) {
+  const css = getComputedStyle(host);
   const v = (n: string) => css.getPropertyValue(n).trim();
-  const dark = theme.value === 'dark';
+  const bg = v('--term-bg');
+  // The console can have colors of its own, dark ones in the light theme too.
+  const dark = isColor(bg) ? textOn(bg) === '#ffffff' : theme.value === 'dark';
   return {
-    background: v('--term-bg'),
-    foreground: v('--text'),
+    background: bg,
+    foreground: v('--term-fg') || v('--text'),
     cursor: v('--text-2'),
     selectionBackground: dark ? 'rgba(240,138,62,0.28)' : 'rgba(204,93,20,0.18)',
     scrollbarSliderBackground: dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.12)',
@@ -65,7 +68,7 @@ export default function Console() {
   useEffect(() => {
     const term = new Terminal({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'),
-      fontSize: 13.5,
+      fontSize: look.peek().termSize,
       lineHeight: 1.25,
       scrollback: 5000,
       convertEol: true,
@@ -74,7 +77,7 @@ export default function Console() {
       cursorBlink: false,
       cursorInactiveStyle: 'none',
       allowProposedApi: true,
-      theme: termTheme(),
+      theme: termTheme(host.current!),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -106,8 +109,16 @@ export default function Console() {
     ];
     const stopTheme = effect(() => {
       theme.value;
+      const size = look.value.termSize;
       // wait for CSS variables of the new theme
-      requestAnimationFrame(() => (term.options.theme = termTheme()));
+      requestAnimationFrame(() => {
+        if (!host.current) return;
+        term.options.theme = termTheme(host.current);
+        if (term.options.fontSize !== size) {
+          term.options.fontSize = size;
+          doFit();
+        }
+      });
     });
     return () => {
       offs.forEach((f) => f());

@@ -7,6 +7,7 @@ import { toasts, dismiss } from '@/lib/toast';
 import { ago, cls, initials } from '@/lib/format';
 import { md5 } from '@/lib/md5';
 import { useEnterOn, usePageMotion } from '@/lib/motion';
+import { look } from '@/lib/look';
 import { serverIndex, loadServerIndex, powerStates, refreshPowerStates, nodeHealth, refreshNodeHealth, currentServer } from '@/lib/servers';
 import { Menu, Button } from './ui';
 import { Mark, Wordmark } from './Logo';
@@ -32,7 +33,34 @@ export function Brand({ size = 30 }: { size?: number }) {
   );
 }
 
+/** The message set in the theme studio, on top of every page until it is closed. */
+export function SiteNotice() {
+  const { notice, noticeKind, noticeLink } = look.value;
+  const [closed, setClosed] = useState(() => localStorage.getItem('rx-notice'));
+  if (!notice || closed === notice) return null;
+  const close = () => {
+    localStorage.setItem('rx-notice', notice);
+    setClosed(notice);
+  };
+  return (
+    <div class={cls('site-notice', noticeKind)} role="status">
+      <span>
+        {notice}{' '}
+        {noticeLink ? (
+          <a href={noticeLink} target="_blank" rel="noreferrer">
+            Read more
+          </a>
+        ) : null}
+      </span>
+      <Button size="sm" variant="ghost" icon aria-label="Dismiss" onClick={close}>
+        <X />
+      </Button>
+    </div>
+  );
+}
+
 export function ThemeToggle() {
+  if (look.value.mode !== 'any') return null;
   const dark = theme.value === 'dark';
   return (
     <Button variant="ghost" icon class="bar-btn theme-btn" aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} title={dark ? 'Light theme' : 'Dark theme'} onClick={toggleTheme}>
@@ -326,6 +354,7 @@ function AccountMenu() {
             </>
           ) : null}
           <hr />
+          {look.value.mode === 'any' ? (
           <button
             onClick={() => {
               close();
@@ -334,6 +363,7 @@ function AccountMenu() {
           >
             {theme.value === 'dark' ? <Sun /> : <Moon />} {theme.value === 'dark' ? 'Light theme' : 'Dark theme'}
           </button>
+          ) : null}
           <button onClick={signOut}>
             <LogOut /> Sign out
           </button>
@@ -366,6 +396,7 @@ export function TopBar() {
 
   return (
     <>
+      <SiteNotice />
       <header class="topbar">
         <div class="topbar-left">
           <Brand />

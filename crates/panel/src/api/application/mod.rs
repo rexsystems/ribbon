@@ -9,6 +9,7 @@ use crate::state::AppState;
 mod admin;
 pub mod common;
 mod locations;
+pub mod look;
 mod nests;
 mod nodes;
 pub mod rules;
@@ -106,6 +107,11 @@ pub fn routes() -> Router<AppState> {
         )
         // Ribbon admin additions
         .route("/overview", get(admin::overview))
+        .route("/theme", get(look::get).put(look::put))
+        .route(
+            "/theme/images",
+            post(look::upload).layer(axum::extract::DefaultBodyLimit::max(look::MAX_IMAGE)),
+        )
         .route("/update", get(admin::update_get).post(admin::update_start))
         .route("/update/check", post(admin::update_check))
         .route(

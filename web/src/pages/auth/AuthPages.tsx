@@ -7,8 +7,10 @@ import { auth } from '@/api/client';
 import { config, loadUser, setUserFromLogin } from '@/lib/store';
 import { recaptchaToken } from '@/lib/recaptcha';
 import { useTitle } from '@/lib/hooks';
+import { look } from '@/lib/look';
 
 function AuthFrame({ children }: { children: any }) {
+  const { loginTitle, loginText, footer } = look.value;
   return (
     <div class="auth-wrap">
       <div class="auth-corner">
@@ -19,12 +21,17 @@ function AuthFrame({ children }: { children: any }) {
           <Mark size={144} class="auth-mark" />
           <Wordmark />
         </div>
+        {loginTitle || loginText ? (
+          <div class="auth-intro">
+            {loginTitle ? <h1>{loginTitle}</h1> : null}
+            {loginText ? <p>{loginText}</p> : null}
+          </div>
+        ) : null}
         <div class="panel">
           <div class="panel-body">{children}</div>
         </div>
         <div class="auth-foot">
-          {config.value.name}
-          {config.value.version ? ` · v${config.value.version}` : ''}
+          {footer || `${config.value.name}${config.value.version ? ` · v${config.value.version}` : ''}`}
         </div>
       </div>
     </div>
