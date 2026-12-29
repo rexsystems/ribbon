@@ -166,7 +166,7 @@ export function NestView({ id }: { id: number }) {
         }
       >
         {!eggs.length ? (
-          <Empty title="No eggs in this nest">Import a Pterodactyl egg JSON file or create one from scratch.</Empty>
+          <Empty title="No eggs in this nest">Import an egg JSON file (Pterodactyl and Pelican eggs work) or create one from scratch.</Empty>
         ) : (
           <div class="table-wrap">
             <table class="table">

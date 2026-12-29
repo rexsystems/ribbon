@@ -501,7 +501,7 @@ function NodeConfiguration({ node }: { node: Node }) {
   return (
     <div class="stack">
       <div class="grid-2" style={{ gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)' }}>
-        <Panel title="Configuration file" sub="/etc/pterodactyl/config.yml on the node" actions={yaml ? <CopyButton text={yaml} label="Copy configuration" /> : null}>
+        <Panel title="Configuration file" sub="config.yml of ribbon-wings on the node" actions={yaml ? <CopyButton text={yaml} label="Copy configuration" /> : null}>
           <ErrorBlock error={error} retry={reload} />
           {loading && !data ? <Loading /> : <pre class="code">{yaml}</pre>}
         </Panel>

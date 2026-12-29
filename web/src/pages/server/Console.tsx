@@ -102,7 +102,8 @@ export default function Console() {
     // The line break goes in front of each line, not after it: an empty last row
     // would hold the text away from the command field.
     let empty = true;
-    const print = (l: string) => {
+    const print = (raw: string) => {
+      const l = rebrand(raw);
       term.write(empty ? l : `\r\n${l}`);
       empty = false;
     };
@@ -331,4 +332,14 @@ function CommandInput({ serverId, disabled, onSend, offline }: { serverId: strin
       />
     </div>
   );
+}
+
+/**
+ * The egg images print a `container@pterodactyl~` prompt, and stock Wings
+ * names itself in its messages. Shown as Ribbon here only: what the daemon
+ * reads (startup and crash detection) is untouched, and so is anything else
+ * a game prints.
+ */
+export function rebrand(line: string): string {
+  return line.replace(/container@pterodactyl~/g, 'container@ribbon~').replace(/\[Pterodactyl Daemon\]:/g, '[Ribbon Daemon]:');
 }

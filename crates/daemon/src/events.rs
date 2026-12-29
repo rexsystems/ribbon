@@ -119,7 +119,14 @@ impl Sink {
 
 /// Mimics `colorstring.Color("[yellow][bold][Name Daemon]:[default] msg")`.
 pub fn daemon_message(app_name: &str, msg: &str) -> String {
-    format!("\x1b[33m\x1b[1m[{app_name} Daemon]:\x1b[39m {msg}\x1b[0m")
+    // Wings' default name, still in most config.yml files, reads as Ribbon; a
+    // name someone chose stays.
+    let name = if app_name.is_empty() || app_name == "Pterodactyl" {
+        "Ribbon"
+    } else {
+        app_name
+    };
+    format!("\x1b[33m\x1b[1m[{name} Daemon]:\x1b[39m {msg}\x1b[0m")
 }
 
 /// Splits a byte stream into lines like Wings' ScanReader: lines are split on `\n`,
@@ -206,7 +213,7 @@ mod tests {
     fn daemon_message_format() {
         assert_eq!(
             daemon_message("Pterodactyl", "hi"),
-            "\x1b[33m\x1b[1m[Pterodactyl Daemon]:\x1b[39m hi\x1b[0m"
+            "\x1b[33m\x1b[1m[Ribbon Daemon]:\x1b[39m hi\x1b[0m"
         );
     }
 }

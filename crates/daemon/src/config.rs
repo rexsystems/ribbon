@@ -21,7 +21,7 @@ macro_rules! default_fn {
 }
 
 default_fn!(d_true, bool, true);
-default_fn!(d_app_name, String, "Pterodactyl".into());
+default_fn!(d_app_name, String, "Ribbon".into());
 default_fn!(d_api_host, String, "0.0.0.0".into());
 default_fn!(d_api_port, u16, 8080);
 default_fn!(d_upload_limit, i64, 100);
@@ -900,7 +900,7 @@ mod tests {
         assert_eq!(c.system.sftp.bind_port, 2022);
         assert_eq!(c.remote, "http://127.0.0.1:8090");
         // Defaults identical to Wings.
-        assert_eq!(c.app_name, "Pterodactyl");
+        assert_eq!(c.app_name, "Ribbon");
         assert_eq!(c.system.root_directory, "/var/lib/pterodactyl");
         assert_eq!(c.system.log_directory, "/var/log/pterodactyl");
         assert_eq!(c.system.backup_directory, "/var/lib/pterodactyl/backups");

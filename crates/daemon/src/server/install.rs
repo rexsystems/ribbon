@@ -302,7 +302,9 @@ impl Server {
         let _ = std::fs::create_dir_all(&log_dir);
         let path = log_dir.join(format!("{}.log", self.id()));
         let mut out = String::new();
-        out.push_str("Pterodactyl Server Installation Log\n\n|\n| Details\n| ------------------------------\n");
+        out.push_str(
+            "Ribbon Server Installation Log\n\n|\n| Details\n| ------------------------------\n",
+        );
         out.push_str(&format!("  Server UUID:          {}\n", self.id()));
         out.push_str(&format!(
             "  Container Image:      {}\n",

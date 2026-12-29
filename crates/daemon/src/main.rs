@@ -49,7 +49,7 @@ pub struct App {
 #[command(
     name = "ribbon-wings",
     version = ribbon_updater::VERSION,
-    about = "Ribbon node daemon (Pterodactyl Wings compatible)"
+    about = "Ribbon Wings, the node daemon of the Ribbon game server panel (works with Pterodactyl panels too)"
 )]
 struct Cli {
     /// Location of the configuration file.
