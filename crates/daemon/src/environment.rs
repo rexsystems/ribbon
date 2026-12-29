@@ -642,6 +642,11 @@ impl DockerEnvironment {
             Err(e) if is_not_found(&e) => {}
             Err(e) => anyhow::bail!("environment/docker: failed to inspect container: {e}"),
         }
+        // A task still trying to get the previous run's console back would see the
+        // container being replaced and report the server as offline.
+        if !self.is_attached() {
+            self.detach();
+        }
         self.set_state(ProcessState::Starting);
         let res: anyhow::Result<()> = async {
             self.on_before_start().await.map_err(|e| {
@@ -740,7 +745,7 @@ impl DockerEnvironment {
             if token.is_cancelled() {
                 return;
             }
-            if me.reattach().await {
+            if me.reattach(token).await {
                 return;
             }
             me.set_state(ProcessState::Offline);
@@ -751,38 +756,80 @@ impl DockerEnvironment {
     /// Boxed because it recurses through [`Self::attach`].
     fn reattach(
         self: &Arc<Self>,
+        token: CancellationToken,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + '_>> {
-        Box::pin(async move { self.reattach_inner().await })
+        Box::pin(async move { self.reattach_inner(token).await })
     }
 
-    async fn reattach_inner(self: &Arc<Self>) -> bool {
-        let running = matches!(self.is_running().await, Ok(true));
-        if !running {
-            return false;
-        }
-        let count = {
-            let mut r = self.reattach.lock();
-            if r.0.elapsed() > Duration::from_secs(300) {
-                *r = (Instant::now(), 0);
+    /// Runs when the console stream ends. Returns false when the container has
+    /// stopped, true when there's nothing left to do: attached again, or `token`
+    /// was cancelled because something else attached, started or detached.
+    ///
+    /// Losing the stream says nothing about the game server, so this never stops
+    /// it: it keeps trying, waiting longer each time, for as long as it runs.
+    async fn reattach_inner(self: &Arc<Self>, token: CancellationToken) -> bool {
+        const TIMEOUT: Duration = Duration::from_secs(30);
+        loop {
+            // None: Docker itself doesn't answer, so the container may well be running.
+            let mut running = self.running_within(TIMEOUT).await;
+            if token.is_cancelled() {
+                return true;
             }
-            r.1 += 1;
-            r.1
-        };
-        if count <= 3 {
-            tracing::warn!(container_id = %self.id, "lost the attached stream for a running container, attaching again");
-            match self.attach().await {
-                Ok(()) => return true,
-                Err(e) => {
-                    if matches!(self.is_running().await, Ok(false)) {
+            if running == Some(false) {
+                return false;
+            }
+            let count = {
+                let mut r = self.reattach.lock();
+                if r.0.elapsed() > Duration::from_secs(300) {
+                    r.1 = 0;
+                }
+                *r = (Instant::now(), r.1.saturating_add(1));
+                r.1
+            };
+            let delay = reattach_delay(count);
+            tracing::warn!(container_id = %self.id, attempt = count, ?delay, "lost the console of a running container, attaching again");
+            if !delay.is_zero() {
+                tokio::select! {
+                    _ = token.cancelled() => return true,
+                    _ = tokio::time::sleep(delay) => {}
+                }
+                running = self.running_within(TIMEOUT).await;
+                if token.is_cancelled() {
+                    return true;
+                }
+            }
+            match running {
+                Some(true) => {}
+                Some(false) => return false,
+                None => continue,
+            }
+            match tokio::time::timeout(TIMEOUT, self.attach()).await {
+                Ok(Ok(())) => {
+                    // Stopped in the meantime: that stream would stay open without
+                    // ever saying so.
+                    if self.running_within(TIMEOUT).await == Some(false) {
+                        self.detach();
                         return false;
                     }
-                    tracing::error!(container_id = %self.id, error = %e, "failed to attach to running container");
+                    return true;
+                }
+                Ok(Err(e)) => {
+                    tracing::error!(container_id = %self.id, error = %e, "failed to attach to running container")
+                }
+                Err(_) => {
+                    tracing::error!(container_id = %self.id, "timed out attaching to running container")
                 }
             }
         }
-        tracing::error!(container_id = %self.id, "unable to stay attached to running container, terminating it");
-        let _ = self.terminate("SIGKILL").await;
-        true
+    }
+
+    /// Whether the container runs, or None when Docker can't say.
+    async fn running_within(&self, timeout: Duration) -> Option<bool> {
+        match tokio::time::timeout(timeout, self.is_running()).await {
+            Ok(Ok(running)) => Some(running),
+            Ok(Err(e)) if is_not_found(&e) => Some(false),
+            Ok(Err(_)) | Err(_) => None,
+        }
     }
 
     async fn poll_resources(&self, token: CancellationToken) {
@@ -1007,6 +1054,15 @@ impl DockerEnvironment {
         if let Some(t) = self.attach_cancel.lock().take() {
             t.cancel();
         }
+    }
+}
+
+/// How long to wait before attempt `count` (from 1) to get a console back: the
+/// first three at once, then 1, 2, 4... seconds, at most 30.
+fn reattach_delay(count: u32) -> Duration {
+    match count {
+        0..=3 => Duration::ZERO,
+        n => Duration::from_secs(1 << (n - 4).min(5)).min(Duration::from_secs(30)),
     }
 }
 
@@ -1284,6 +1340,121 @@ pub async fn configure_docker(docker: &Docker, config: &SharedConfig) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reattach_waits_longer_each_time() {
+        let secs: Vec<u64> = (1..=12).map(|n| reattach_delay(n).as_secs()).collect();
+        assert_eq!(secs, [0, 0, 0, 1, 2, 4, 8, 16, 30, 30, 30, 30]);
+        assert_eq!(reattach_delay(u32::MAX).as_secs(), 30);
+    }
+
+    /// A Docker that closes every console stream right away, as a proxy or a
+    /// restarting Docker would. The container must be left alone.
+    #[tokio::test]
+    async fn losing_the_console_never_stops_the_server() {
+        use std::sync::atomic::AtomicUsize;
+        use tokio::io::AsyncReadExt;
+
+        #[derive(Default)]
+        struct Fake {
+            attaches: AtomicUsize,
+            stops: AtomicUsize,
+            exited: AtomicBool,
+            broken: AtomicBool,
+        }
+        let fake = Arc::new(Fake::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let f = fake.clone();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let f = f.clone();
+                tokio::spawn(async move {
+                    let mut req = Vec::new();
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let mut buf = [0u8; 4096];
+                        match sock.read(&mut buf).await {
+                            Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                            _ => return,
+                        }
+                    }
+                    let line = String::from_utf8_lossy(&req);
+                    let line = line.lines().next().unwrap_or_default().to_string();
+                    let json = |status: &str, body: String| {
+                        format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    };
+                    let res = if line.contains("/attach?") {
+                        f.attaches.fetch_add(1, Ordering::SeqCst);
+                        "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n".to_string()
+                    } else if line.contains("/kill") || line.contains("/stop") {
+                        f.stops.fetch_add(1, Ordering::SeqCst);
+                        json("200 OK", "{}".into())
+                    } else if f.broken.load(Ordering::SeqCst) {
+                        json("500 Internal Server Error", r#"{"message":"busy"}"#.into())
+                    } else if line.contains("/json") {
+                        let running = !f.exited.load(Ordering::SeqCst);
+                        json("200 OK", format!(r#"{{"State":{{"Running":{running}}}}}"#))
+                    } else {
+                        json("404 Not Found", r#"{"message":"no"}"#.into())
+                    };
+                    let _ = sock.write_all(res.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        let docker =
+            Docker::connect_with_http(&format!("tcp://{addr}"), 5, bollard::API_DEFAULT_VERSION)
+                .unwrap();
+        let (tx, _events) = mpsc::unbounded_channel();
+        let env = DockerEnvironment::new(
+            "server".into(),
+            docker,
+            SharedConfig::new(
+                Configuration::default(),
+                Default::default(),
+                "config.yml".into(),
+            ),
+            EnvSettings::default(),
+            tx,
+        );
+        env.set_state(ProcessState::Running);
+        env.attach().await.unwrap();
+
+        let wait = |what: &'static str, done: Box<dyn Fn() -> bool>| async move {
+            for _ in 0..200 {
+                if done() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            panic!("never happened: {what}");
+        };
+        // More than the three times that used to end in a SIGKILL.
+        let f = fake.clone();
+        wait(
+            "a fifth attempt",
+            Box::new(move || f.attaches.load(Ordering::SeqCst) >= 5),
+        )
+        .await;
+        assert_eq!(env.state(), ProcessState::Running);
+
+        // Docker not answering is no reason to call the server offline either.
+        fake.broken.store(true, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(env.state(), ProcessState::Running);
+        assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+
+        // The server really stopping still counts.
+        fake.exited.store(true, Ordering::SeqCst);
+        fake.broken.store(false, Ordering::SeqCst);
+        let e = env.clone();
+        wait(
+            "offline",
+            Box::new(move || e.state() == ProcessState::Offline),
+        )
+        .await;
+        assert_eq!(fake.stops.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn resources_match_wings_math() {
