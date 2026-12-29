@@ -90,7 +90,7 @@ can call them.
 | Method | Path | Notes |
 | --- | --- | --- |
 | PUT | `/api/client/servers/{server}/startup/command` | `{ "startup": "node index.js" }`, null for the egg's own command. Needs `startup.update` and a server whose users may change it (`startup_editing` in the panel settings). Returns `{ "startup_command", "raw_startup_command" }` |
-| GET | `/api/client?type=admin-all&include=owner` | For admins: each server also has `relationships.owner` (`id`, `uuid`, `username`, `email`, `name`). Servers come sorted by owner, your own first, and `filter[*]` also matches the owner's username and email. Ignored for everyone else |
+| GET | `/api/client?type=admin-all&include=owner` | For admins: each server also has `relationships.owner` (`id`, `uuid`, `username`, `email`, `name`). Servers come sorted by owner, your own first, and `filter[*]` also matches the owner's username, email and name. Ignored for everyone else |
 | GET | `/api/client/servers/{server}/console` | `{ "state", "lines": [] }`: the last 100 console lines, without a websocket. Needs `websocket.connect` |
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`

@@ -114,10 +114,9 @@ pub async fn index(
                 binds.push(v.clone());
                 binds.push(format!("%{v}%"));
                 if with_owner {
-                    where_sql.push_str(" OR servers.owner_id IN (SELECT id FROM users WHERE LOWER(username) LIKE ? OR LOWER(email) LIKE ?)");
+                    where_sql.push_str(" OR servers.owner_id IN (SELECT id FROM users WHERE LOWER(username) LIKE ? OR LOWER(email) LIKE ? OR LOWER(CONCAT_WS(' ', name_first, name_last)) LIKE ?)");
                     let owner = format!("%{}%", like_escape(&v.to_lowercase()));
-                    binds.push(owner.clone());
-                    binds.push(owner);
+                    binds.extend([owner.clone(), owner.clone(), owner]);
                 }
                 where_sql.push(')');
             }

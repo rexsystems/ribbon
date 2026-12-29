@@ -39,30 +39,45 @@ function primaryAddress(s: Server): string | null {
   return a ? ipPort(a.ip, a.port, a.ip_alias) : null;
 }
 
+/**
+ * The last answer for each server, when it came, and whether the newest try failed. Another view or
+ * an opened group starts from it: asking for 50 servers again on every click would run
+ * into the API's limit, and with it the whole panel.
+ */
+const POLL = 20000;
+const latest = new Map<string, { res: Resources | null; at: number; failed: boolean }>();
+
 function useResources(id: string, enabled: boolean) {
-  const [res, setRes] = useState<Resources | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState(() => latest.get(id));
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    const load = () =>
-      getResources(id)
-        .then((r) => {
-          if (!alive) return;
-          noteSample(id, r.resources);
-          setRes(r);
-          setFailed(false);
-          notePower(id, r.current_state);
-        })
-        .catch(() => alive && setFailed(true));
-    load();
-    const t = setInterval(() => document.visibilityState === 'visible' && load(), 20000);
+    const seen = latest.get(id);
+    setState(seen);
+    const note = (res: Resources | null) => {
+      if (res) {
+        noteSample(id, res.resources);
+        notePower(id, res.current_state);
+      }
+      const now = { res: res ?? latest.get(id)?.res ?? null, at: Date.now(), failed: !res };
+      latest.set(id, now);
+      if (alive) setState(now);
+    };
+    const load = () => getResources(id).then(note, () => note(null));
+    let t: ReturnType<typeof setTimeout>;
+    const next = (wait: number) => {
+      t = setTimeout(() => {
+        if (document.visibilityState === 'visible' || !latest.has(id)) load();
+        next(POLL);
+      }, wait);
+    };
+    next(seen ? Math.max(0, seen.at + POLL - Date.now()) : 0);
     return () => {
       alive = false;
-      clearInterval(t);
+      clearTimeout(t);
     };
   }, [id, enabled]);
-  return { res, failed };
+  return { res: state?.res ?? null, failed: !!state?.failed };
 }
 
 /** What every view shows about a server. */
@@ -320,6 +335,7 @@ export default function Dashboard() {
   const [all, setAll] = useState(() => localStorage.getItem('rx-show-all') === '1');
   const [view, setView] = useState(savedView);
   const [closed, setClosed] = useState(savedClosed);
+  const [closedIn, setClosedIn] = useState<{ q: string; keys: string[] }>({ q: '', keys: [] });
   const [query, setQuery] = useState(params.get('q') || '');
   const q = useDebounced(query.trim(), 300);
   const isAdmin = !!user.value?.admin;
@@ -327,12 +343,19 @@ export default function Dashboard() {
   const { data, error, loading, reload } = useApi(`servers:${type}:${q}:${page}`, () => listServers({ query: q, page, type, per_page: 50, include: type && 'owner' }));
 
   const groups = type && data ? byOwner(data.items) : null;
-  // A search shows what it found, also in groups you closed.
-  const isOpen = (g: Group) => !!q || !closed.includes(g.key);
+  // A search shows what it found, also in groups you closed. What you close then only counts for that search.
+  const shut = q ? (closedIn.q === q ? closedIn.keys : []) : closed;
+  const isOpen = (g: Group) => !shut.includes(g.key);
   const allOpen = !groups || groups.every(isOpen);
   const close = (keys: string[]) => {
+    if (q) return setClosedIn({ q, keys });
     setClosed(keys);
     localStorage.setItem('rx-owners-closed', JSON.stringify(keys));
+  };
+  /** Collapse all and Expand all: owners on other pages stay as they are. */
+  const closeAll = (yes: boolean) => {
+    const here = (groups || []).map((g) => g.key);
+    close([...shut.filter((k) => !here.includes(k)), ...(yes ? here : [])]);
   };
 
   const running = (data?.items || []).filter((s) => powerStates.value[s.identifier]?.state === 'running').length;
@@ -379,7 +402,15 @@ export default function Dashboard() {
                 </button>
               ))}
             </div>
-            <SearchInput value={query} onValue={(v) => setQuery(v)} placeholder={type ? 'Search servers or owners' : 'Search servers'} />
+            <SearchInput
+              value={query}
+              onValue={(v) => {
+                setQuery(v);
+                // What it finds starts on the first page.
+                if (page !== 1) navigate('/');
+              }}
+              placeholder={type ? 'Search servers or owners' : 'Search servers'}
+            />
             {isAdmin ? (
               <Switch
                 checked={all}
@@ -425,7 +456,7 @@ export default function Dashboard() {
             {groups.length > 1 && !q ? (
               <div class="srv-groups-bar">
                 <span class="faint">Grouped by owner</span>
-                <Button size="sm" variant="ghost" onClick={() => close(allOpen ? groups.map((g) => g.key) : [])}>
+                <Button size="sm" variant="ghost" onClick={() => closeAll(allOpen)}>
                   {allOpen ? 'Collapse all' : 'Expand all'}
                 </Button>
               </div>
@@ -436,7 +467,7 @@ export default function Dashboard() {
                 group={g}
                 view={view}
                 open={isOpen(g)}
-                onToggle={() => close(closed.includes(g.key) ? closed.filter((k) => k !== g.key) : [...closed, g.key])}
+                onToggle={() => close(isOpen(g) ? [...shut, g.key] : shut.filter((k) => k !== g.key))}
                 cut={(i === 0 && page > 1) || (i === groups.length - 1 && page < data.pagination.total_pages)}
               />
             ))}
