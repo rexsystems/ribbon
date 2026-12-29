@@ -8,6 +8,7 @@ mod config;
 mod crypto;
 mod db;
 mod error;
+mod extensions;
 mod fractal;
 mod jwt;
 mod mail;

@@ -21,6 +21,7 @@ pub fn router(state: AppState) -> Router {
         )
         .nest("/api/client", crate::api::client::routes())
         .merge(crate::web::routes())
+        .merge(crate::extensions::public_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::auth::resolve,

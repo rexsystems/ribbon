@@ -182,6 +182,9 @@ pub async fn view(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     .remove(0);
     out["meta"] =
         json!({ "is_server_owner": srv.is_owner(), "user_permissions": srv.permissions() });
+    if let Some(pages) = crate::extensions::pages(&srv.state, &srv.server).await {
+        out["meta"]["extensions"] = pages;
+    }
     Ok(ok(out))
 }
 

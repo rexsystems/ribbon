@@ -112,6 +112,7 @@ pub fn routes() -> Router<AppState> {
             "/settings",
             get(admin::settings_get).patch(admin::settings_update),
         )
+        .merge(crate::extensions::admin_routes())
         .route("/api-keys", get(admin::keys_index).post(admin::keys_store))
         .route("/api-keys/{identifier}", delete(admin::keys_delete))
         .route(

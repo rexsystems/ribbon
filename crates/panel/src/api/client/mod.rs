@@ -90,7 +90,8 @@ pub fn routes() -> Router<AppState> {
         .route("/startup/variable", put(servers::startup_update))
         .route("/settings/rename", post(servers::rename))
         .route("/settings/reinstall", post(servers::reinstall))
-        .route("/settings/docker-image", put(servers::docker_image));
+        .route("/settings/docker-image", put(servers::docker_image))
+        .merge(crate::extensions::server_routes());
 
     Router::new()
         .route("/", get(servers::index))
