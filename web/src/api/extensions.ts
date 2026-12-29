@@ -57,7 +57,18 @@ export interface Project {
   license: string;
   side: 'client' | 'server' | 'both' | 'either' | null;
   ai: 'assisted' | 'generated' | null;
+  requires_external: boolean;
   url: string;
+}
+export interface Dependency {
+  /** null when it isn't on a source this panel uses */
+  source: SourceId | null;
+  project_id: string | null;
+  version_id: string | null;
+  name: string | null;
+  required: boolean;
+  /** the author's link to a page outside the source */
+  link: string | null;
 }
 export interface Version {
   id: string;
@@ -69,7 +80,7 @@ export interface Version {
   published_at: string;
   downloads: number;
   file: { name: string; size: number } | null;
-  dependencies: { project_id: string | null; version_id: string | null; name: string | null; required: boolean }[];
+  dependencies: Dependency[];
   /** only for plugins and mods */
   fits?: boolean;
 }

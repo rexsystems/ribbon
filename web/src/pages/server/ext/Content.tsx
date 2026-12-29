@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { ArrowUp, Package, RefreshCw, Trash2 } from 'lucide-preact';
-import { ext, InstalledFile, KnownFile, ServerInfo, SourceId, SOURCE_NAMES, Version } from '@/api/extensions';
+import { Dependency, ext, InstalledFile, KnownFile, ServerInfo, SourceId, SOURCE_NAMES, Version } from '@/api/extensions';
 import { ApiState, useApi, useTitle } from '@/lib/hooks';
 import { bytes, plural } from '@/lib/format';
 import { toast } from '@/lib/toast';
@@ -9,7 +9,7 @@ import { Alert, Badge, Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormMo
 import { useServer } from '../context';
 import { Browse } from './Browse';
 import { ProjectPage, useVersions } from './ProjectPage';
-import { gameRange, Head, loaderLabel, ProjectIcon, runsOn, SourceTag, trackJob, useInfo } from './shared';
+import { DependencyLinks, gameRange, Head, isNamed, loaderLabel, ProjectIcon, runsOn, SourceTag, trackJob, useInfo } from './shared';
 
 type Target = { source: SourceId; project: { id: string; title: string }; version?: Version };
 type Known = { data: KnownFile[]; meta: { unavailable: string[] } };
@@ -27,7 +27,7 @@ export default function Content({ base, rest }: { base: string; rest: string[] }
 
   const i = info.data;
   if (!i) return <Head title={noun} error={info.error} reload={info.reload} />;
-  const modal = target ? <InstallModal target={target} info={i} files={files.data || []} known={known.data?.data || []} onClose={() => setTarget(null)} /> : null;
+  const modal = target ? <InstallModal base={base} target={target} info={i} files={files.data || []} known={known.data?.data || []} onClose={() => setTarget(null)} /> : null;
 
   const [first, second] = rest;
   if (second && (first === 'fetch' || first === 'modrinth'))
@@ -209,7 +209,7 @@ function Installed({ base, info, files, known, onUpdate }: { base: string; info:
   );
 }
 
-function InstallModal({ target, info, files, known, onClose }: { target: Target; info: ServerInfo; files: InstalledFile[]; known: KnownFile[]; onClose: () => void }) {
+function InstallModal({ base, target, info, files, known, onClose }: { base: string; target: Target; info: ServerInfo; files: InstalledFile[]; known: KnownFile[]; onClose: () => void }) {
   const { id, can } = useServer();
   const { source, project } = target;
   const versions = useVersions(id, 'content', source, project.id);
@@ -221,10 +221,12 @@ function InstallModal({ target, info, files, known, onClose }: { target: Target;
   const option = (x: Version) => ({ value: x.id, label: `${x.number}${x.channel === 'release' ? '' : ` (${x.channel})`}` });
   const fit = list.filter((x) => x.fits);
   const others = list.filter((x) => !x.fits);
-  const missing = (v?.dependencies || []).filter((d) => d.required && !known.some((k) => k.project === d.project_id));
+  const there = (d: Dependency) => known.some((k) => k.project === d.project_id) || (source === 'fetch' && files.some((f) => isNamed(f.file, d.name || '')));
+  const missing = (v?.dependencies || []).filter((d) => d.required && !there(d));
   const auto = missing.filter((d) => d.project_id || d.version_id);
-  const byHand = missing.filter((d) => !d.project_id && !d.version_id && !files.some((f) => f.file.toLowerCase().includes((d.name || '').toLowerCase())));
-  const names = byHand.map((d) => d.name).join(' and ');
+  const byHand = missing.filter((d) => !d.project_id && !d.version_id);
+  const them = byHand.length > 1 ? 'them' : 'it';
+  const from = (d: Dependency) => (d.source && d.source !== source ? ` from ${SOURCE_NAMES[d.source]}` : '');
   const same = !!v && have?.version_id === v.id;
   const blocked = !!have && !can('file.delete');
 
@@ -264,8 +266,12 @@ function InstallModal({ target, info, files, known, onClose }: { target: Target;
       ) : v?.fits === false ? (
         <Alert kind="warn">This version is for another loader or Minecraft version. It may not load.</Alert>
       ) : null}
-      {auto.length ? <Checkbox checked={deps} onChange={setDeps} label="Also install what it needs" desc={auto.map((d) => d.name || 'Another project').join(', ')} /> : null}
-      {byHand.length ? <Alert kind="warn">It also needs {names}. Fetch doesn't link to {byHand.length > 1 ? 'those' : 'it'}, so install {byHand.length > 1 ? 'them' : 'it'} yourself.</Alert> : null}
+      {auto.length ? <Checkbox checked={deps} onChange={setDeps} label="Also install what it needs" desc={auto.map((d) => (d.name || 'Another project') + from(d)).join(', ')} /> : null}
+      {byHand.length ? (
+        <Alert kind="warn">
+          It also needs <DependencyLinks base={base} items={byHand} />. The panel can't install {them} from {info.sources.content.map((s) => SOURCE_NAMES[s]).join(' or ')}, so add {them} yourself.
+        </Alert>
+      ) : null}
     </FormModal>
   );
 }

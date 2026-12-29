@@ -115,7 +115,7 @@ and the file's checksum, and lets the node download it.
 | GET / DELETE | `/job` | `file.read` / `file.create` | the running or last install `{ "job": { "id", "kind", "title", "status", "step", "done", "total", "error", "notes", "cancellable" } }`, or cancel it. One runs per server |
 | GET | `/content/search` | `file.read` | `source`, `q`, `type` (`plugin`, `mod`), `loader` (`auto` for what runs here), `version`, `sort`, `page` |
 | GET | `/content/{source}/{project}` | `file.read` | `{ "project", "body" }`, the description is Markdown |
-| GET | `/content/{source}/{project}/versions` | `file.read` | each with `fits`, and `meta.recommended` |
+| GET | `/content/{source}/{project}/versions` | `file.read` | each with `fits`, and `meta.recommended`. A dependency has `source` and `project_id` when the panel can install it, else maybe a `link` |
 | GET | `/content/installed` | `file.read` | jars in `/plugins` and `/mods` |
 | DELETE | `/content/installed` | `file.delete` | `{ "folder", "file" }` |
 | GET | `/content/updates` | `file.read`, `file.read-content` | installed files recognised by hash, with newer versions |

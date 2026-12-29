@@ -117,21 +117,25 @@ pub async fn versions(
     let loaders = info.software.loaders();
     let game = info.minecraft();
     let best = pick_version(&list, loaders, game);
-    let mut names: Vec<String> = list
-        .iter()
-        .flat_map(|v| v.dependencies.iter().filter_map(|d| d.project_id.clone()))
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .take(200)
-        .collect();
-    names.sort();
-    let titles: HashMap<String, String> = source
-        .projects(&names)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| (p.id, p.title))
-        .collect();
+    let allowed = enabled_sources(&srv.state, Ext::Content).await?;
+    let mut names: HashMap<Source, HashSet<String>> = HashMap::new();
+    for d in list.iter().flat_map(|v| &v.dependencies) {
+        if let Some((from, p)) = target(d, source, &allowed) {
+            names.entry(from).or_default().insert(p.to_string());
+        }
+    }
+    // Links can name a project by its slug, so both lead to the id and title.
+    let mut projects: HashMap<(Source, String), (String, String)> = HashMap::new();
+    for (from, ids) in names {
+        let mut ids: Vec<String> = ids.into_iter().collect();
+        ids.sort();
+        ids.truncate(200);
+        for p in from.projects(&ids).await.unwrap_or_default() {
+            let found = (p.id.clone(), p.title);
+            projects.insert((from, p.slug), found.clone());
+            projects.insert((from, p.id), found);
+        }
+    }
     let data: Vec<Value> = list
         .iter()
         .take(300)
@@ -139,8 +143,17 @@ pub async fn versions(
             let mut o = serde_json::to_value(v).unwrap_or_default();
             o["fits"] = json!(fits(v, loaders, game));
             for (i, d) in v.dependencies.iter().enumerate() {
-                if let Some(t) = d.project_id.as_ref().and_then(|p| titles.get(p)) {
-                    o["dependencies"][i]["name"] = json!(t);
+                let shown = &mut o["dependencies"][i];
+                let Some((from, p)) = target(d, source, &allowed) else {
+                    // Its source is off here, so only the link is of use.
+                    shown["source"] = Value::Null;
+                    shown["project_id"] = Value::Null;
+                    continue;
+                };
+                shown["source"] = json!(from);
+                if let Some((id, title)) = projects.get(&(from, p.to_string())) {
+                    shown["project_id"] = json!(id);
+                    shown["name"] = json!(title);
                 }
             }
             o
@@ -149,6 +162,13 @@ pub async fn versions(
     Ok(ok(
         json!({ "data": data, "meta": { "recommended": best.map(|v| &v.id) } }),
     ))
+}
+
+/// The project a dependency leads to, if it's on a source this panel uses.
+fn target<'a>(d: &'a Dependency, parent: Source, allowed: &[Source]) -> Option<(Source, &'a str)> {
+    let from = d.source.unwrap_or(parent);
+    let project = d.project_id.as_deref()?;
+    allowed.contains(&from).then_some((from, project))
 }
 
 async fn info(srv: &Srv) -> ApiResult<Info> {
@@ -500,6 +520,21 @@ async fn run_install(
     Ok(())
 }
 
+/// Whether a jar looks like it holds the plugin with this name: `Vault-1.7.jar` and
+/// `EssentialsX.jar` for Vault and Essentials, but not `Tablist.jar` for TAB.
+fn is_named(file: &str, name: &str) -> bool {
+    let (low, name) = (file.to_ascii_lowercase(), name.to_ascii_lowercase());
+    if name.is_empty() {
+        return false;
+    }
+    let found = low.match_indices(&name).any(|(at, _)| {
+        let before = file[..at].chars().next_back();
+        let after = file[at + name.len()..].chars().next();
+        !before.is_some_and(|c| c.is_alphanumeric()) && !after.is_some_and(|c| c.is_lowercase())
+    });
+    found
+}
+
 /// Add what the chosen versions require and isn't on the server yet.
 async fn add_dependencies(
     job: &Job,
@@ -533,26 +568,35 @@ async fn add_dependencies(
                 .map(|d| (i.source, i.title.clone(), d))
         })
         .collect();
-    while let Some((source, parent, dep)) = queue.pop() {
+    while let Some((parent_source, parent, dep)) = queue.pop() {
         job.check()?;
-        let version = match (&dep.project_id, &dep.version_id) {
-            (Some(p), _) if have.contains(p) => continue,
-            (Some(p), _) => {
-                let versions = source.versions(p).await?;
-                pick_version(&versions, info.software.loaders(), info.minecraft()).cloned()
+        let by_name = || {
+            dep.name
+                .as_ref()
+                .is_some_and(|n| list.iter().any(|(_, e)| is_named(&e.name, n)))
+        };
+        let (source, version) = match (target(&dep, parent_source, sources), &dep.version_id) {
+            (Some((_, p)), _) if have.contains(p) => continue,
+            // Fetch gives the name in the jar. A copy from somewhere else counts too:
+            // a second one would clash with it.
+            (Some(_), _) if parent_source == Source::Fetch && by_name() => continue,
+            (Some((from, p)), _) => {
+                let versions = match from.versions(p).await {
+                    Ok(v) => v,
+                    // The author's link may be out of date, that shouldn't stop the rest.
+                    Err(_) if dep.source.is_some() => vec![],
+                    Err(e) => return Err(e),
+                };
+                let fitting = pick_version(&versions, info.software.loaders(), info.minecraft());
+                (from, fitting.cloned())
             }
-            (None, Some(v)) => Some(source.version(v).await?.0),
-            // Fetch lists dependencies by name only, so the panel can't pick a project for them.
+            (None, Some(v)) => (parent_source, Some(parent_source.version(v).await?.0)),
             (None, None) => {
-                if let Some(name) = &dep.name {
-                    let there = list.iter().any(|(_, e)| {
-                        e.name
-                            .to_ascii_lowercase()
-                            .contains(&name.to_ascii_lowercase())
+                if let Some(name) = dep.name.as_ref().filter(|_| !by_name()) {
+                    job.note(match &dep.link {
+                        Some(link) => format!("{parent} also needs {name}. Get it from {link}"),
+                        None => format!("{parent} also needs {name}. Install it yourself."),
                     });
-                    if !there {
-                        job.note(format!("{parent} also needs {name}. Install it yourself."));
-                    }
                 }
                 continue;
             }
@@ -562,7 +606,9 @@ async fn add_dependencies(
             None => None,
         };
         let Some(version) = version.filter(|v| file_of(source, v, &["jar"]).is_ok()) else {
-            let name = title.unwrap_or_else(|| "another project".into());
+            let name = title
+                .or(dep.name)
+                .unwrap_or_else(|| "another project".into());
             job.note(format!(
                 "{parent} needs {name}, but no version of it fits this server."
             ));
@@ -604,6 +650,47 @@ mod tests {
         assert!(runs_from(Software::Paper, "plugins") && !runs_from(Software::Paper, "mods"));
         assert!(runs_from(Software::Fabric, "mods") && !runs_from(Software::Fabric, "plugins"));
         assert!(runs_from(Software::Unknown, "mods") && !runs_from(Software::Vanilla, "mods"));
+    }
+
+    #[test]
+    fn names_in_files() {
+        for (file, name) in [
+            ("Vault.jar", "Vault"),
+            ("vault-1.7.3.jar", "Vault"),
+            ("EssentialsX-2.21.jar", "Essentials"),
+            ("[Paper] PlaceholderAPI-2.11.jar", "placeholderapi"),
+        ] {
+            assert!(is_named(file, name), "{file}");
+        }
+        for (file, name) in [
+            ("Tablist.jar", "TAB"),
+            ("MyVault.jar", "Vault"),
+            ("a.jar", ""),
+        ] {
+            assert!(!is_named(file, name), "{file}");
+        }
+    }
+
+    #[test]
+    fn dependency_targets() {
+        let d = Dependency {
+            source: Some(Source::Modrinth),
+            project_id: Some("V".into()),
+            ..Default::default()
+        };
+        let both = [Source::Fetch, Source::Modrinth];
+        assert_eq!(
+            target(&d, Source::Fetch, &both),
+            Some((Source::Modrinth, "V"))
+        );
+        // Never from a source the admin left off.
+        assert_eq!(target(&d, Source::Fetch, &both[..1]), None);
+        let own = Dependency { source: None, ..d };
+        assert_eq!(
+            target(&own, Source::Fetch, &both[..1]),
+            Some((Source::Fetch, "V"))
+        );
+        assert_eq!(target(&Dependency::default(), Source::Fetch, &both), None);
     }
 
     #[test]

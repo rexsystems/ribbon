@@ -5,7 +5,7 @@ import { ext, Project, ServerInfo, SourceId, SOURCE_NAMES, Version } from '@/api
 import { useApi, useTitle } from '@/lib/hooks';
 import { ago, bytes, cls, dateTime } from '@/lib/format';
 import { Badge, Button, Empty, ErrorBlock, PageHead, Panel, SkeletonRows } from '@/components/ui';
-import { ChannelBadge, count, gameRange, loaderLabel, ProjectBadges, ProjectIcon, SourceTag } from './shared';
+import { ChannelBadge, count, DependencyLinks, gameRange, loaderLabel, ProjectBadges, ProjectIcon, SourceTag } from './shared';
 import { Markdown } from './Markdown';
 
 type Kind = 'content' | 'modpacks';
@@ -50,6 +50,10 @@ export function ProjectPage({ server, kind, source, id, back, info, onInstall, c
     );
   const p = data.project;
   const list = versions.data?.data || [];
+  const newest = list.find((v) => v.id === versions.data?.meta.recommended) || list[0];
+  const deps = (kind === 'content' && newest?.dependencies) || [];
+  const needs = deps.filter((d) => d.required);
+  const optional = deps.filter((d) => !d.required);
   const shown = all ? list : list.slice(0, 25);
   const fact = (label: string, value: ComponentChildren) => (
     <>
@@ -150,6 +154,8 @@ export function ProjectPage({ server, kind, source, id, back, info, onInstall, c
               {p.follows ? fact('Followers', count(p.follows)) : null}
               {fact('Updated', <span title={dateTime(p.updated_at)}>{ago(p.updated_at)}</span>)}
               {p.loaders.length ? fact('Loaders', p.loaders.map(loaderLabel).join(', ')) : null}
+              {needs.length ? fact('Needs', <DependencyLinks base={back.href} items={needs} />) : null}
+              {optional.length ? fact('Works with', <DependencyLinks base={back.href} items={optional} />) : null}
               {p.license ? fact('License', p.license.replace(/^LicenseRef-/, '').replace(/-/g, ' ')) : null}
             </dl>
             <a class="btn block mt" href={p.url} target="_blank" rel="noreferrer">

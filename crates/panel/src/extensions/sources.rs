@@ -12,6 +12,8 @@ use crate::error::{ApiError, ApiResult};
 
 const FETCH: &str = "https://fetch.rexsystems.me";
 const MODRINTH: &str = "https://api.modrinth.com/v2";
+/// The most hashes Fetch takes in one request.
+const FETCH_HASHES: usize = 200;
 const SHORT: Duration = Duration::from_secs(120);
 const LONG: Duration = Duration::from_secs(600);
 const MODRINTH_PLUGIN_LOADERS: &[&str] = &[
@@ -53,15 +55,21 @@ pub struct Project {
     pub side: Option<String>,
     /// Fetch labels work made with AI: assisted or generated.
     pub ai: Option<String>,
+    /// The newest release requires something that isn't on the source itself.
+    pub requires_external: bool,
     pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Dependency {
+    /// Where `project_id` is, when that isn't the site that lists the dependency.
+    pub source: Option<Source>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
     pub name: Option<String>,
     pub required: bool,
+    /// The author's link to a page outside the source.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -147,6 +155,36 @@ fn array<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[])
+}
+
+/// Fetch gives its own project, or a link from the author, or only a name.
+fn fetch_dependency(d: &Value) -> Dependency {
+    let own = opt(d, "project_id").filter(|p| valid_id(p));
+    let external = d.get("external").filter(|e| e.is_object());
+    let link = external
+        .and_then(|e| opt(e, "url"))
+        .and_then(|u| url::Url::parse(&u).ok())
+        .filter(|u| matches!(u.scheme(), "http" | "https"));
+    let modrinth = external
+        .filter(|e| own.is_none() && s(e, "source") == "modrinth")
+        .and_then(|e| opt(e, "id").or_else(|| modrinth_slug(link.as_ref()?)))
+        .filter(|p| valid_id(p));
+    Dependency {
+        source: modrinth.is_some().then_some(Source::Modrinth),
+        project_id: own.or(modrinth),
+        version_id: None,
+        name: opt(d, "name"),
+        required: d.get("required").and_then(Value::as_bool) == Some(true),
+        link: link.map(String::from),
+    }
+}
+
+/// The project in a link like `https://modrinth.com/plugin/vault`.
+fn modrinth_slug(link: &url::Url) -> Option<String> {
+    if !matches!(link.host_str(), Some("modrinth.com" | "www.modrinth.com")) {
+        return None;
+    }
+    link.path_segments()?.nth(1).map(String::from)
 }
 
 fn missing(source: Source) -> ApiError {
@@ -274,6 +312,7 @@ impl Source {
             license: s(p, "license"),
             side: opt(p, "side"),
             ai: opt(p, "ai").filter(|a| a != "none"),
+            requires_external: p.get("requires_external").and_then(Value::as_bool) == Some(true),
             id,
             slug,
             kind,
@@ -329,6 +368,7 @@ impl Source {
                 _ => None,
             },
             ai: None,
+            requires_external: false,
             id,
             slug,
             kind,
@@ -424,14 +464,7 @@ impl Source {
             }
         };
         let dependencies = match self {
-            Source::Fetch => array(v, "depends")
-                .iter()
-                .map(|d| Dependency {
-                    name: opt(d, "name"),
-                    required: d.get("required").and_then(Value::as_bool) == Some(true),
-                    ..Default::default()
-                })
-                .collect(),
+            Source::Fetch => array(v, "depends").iter().map(fetch_dependency).collect(),
             Source::Modrinth => array(v, "dependencies")
                 .iter()
                 .filter(|d| matches!(s(d, "dependency_type").as_str(), "required" | "optional"))
@@ -440,6 +473,7 @@ impl Source {
                     version_id: opt(d, "version_id"),
                     name: opt(d, "file_name"),
                     required: s(d, "dependency_type") == "required",
+                    ..Default::default()
                 })
                 .collect(),
         };
@@ -475,30 +509,15 @@ impl Source {
                 Ok(self.by_hash(&v))
             }
             Source::Fetch => {
-                use futures::StreamExt;
-                // /updates takes them all at once and tells which ones Fetch knows;
-                // only those are then asked for one by one.
-                let known: Vec<String> = self
-                    .updates(hashes, &[], None)
-                    .await?
-                    .into_iter()
-                    .map(|(h, _)| h)
-                    .collect();
-                let found: Vec<_> = futures::stream::iter(known)
-                    .map(|h| async move {
-                        let url = format!("{FETCH}/api/v1/file/{h}");
-                        let v = http::get_json(self.name(), &url, LONG).await;
-                        (h, v)
-                    })
-                    .buffer_unordered(6)
-                    .collect()
-                    .await;
                 let mut out = vec![];
-                for (h, v) in found {
-                    let Some(v) = v? else { continue };
-                    if let Some(ver) = self.parse_version(&v) {
-                        out.push((h, ver));
-                    }
+                for chunk in hashes.chunks(FETCH_HASHES) {
+                    let v = http::post_json(
+                        self.name(),
+                        &format!("{FETCH}/api/v1/files"),
+                        &json!({ "hashes": chunk }),
+                    )
+                    .await?;
+                    out.extend(self.by_hash(v.get("files").unwrap_or(&Value::Null)));
                 }
                 Ok(out)
             }
@@ -515,7 +534,7 @@ impl Source {
         if hashes.is_empty() {
             return Ok(vec![]);
         }
-        let mut body = json!({ "hashes": hashes });
+        let mut body = json!({});
         if !loaders.is_empty() {
             body["loaders"] = json!(loaders);
         }
@@ -529,8 +548,13 @@ impl Source {
                 format!("{MODRINTH}/version_files/update")
             }
         };
-        let v = http::post_json(self.name(), &url, &body).await?;
-        Ok(self.by_hash(&v))
+        let mut out = vec![];
+        for chunk in hashes.chunks(FETCH_HASHES) {
+            body["hashes"] = json!(chunk);
+            let v = http::post_json(self.name(), &url, &body).await?;
+            out.extend(self.by_hash(&v));
+        }
+        Ok(out)
     }
 
     fn by_hash(self, v: &Value) -> Vec<(String, Version)> {
@@ -714,6 +738,51 @@ mod tests {
         assert!(p.has_icon && p.ai.as_deref() == Some("assisted") && p.side.is_none());
         let evil = json!({"id":"e","icon":"http://169.254.169.254/"});
         assert!(!Source::Fetch.fetch_project(&evil).has_icon);
+    }
+
+    #[test]
+    fn fetch_dependency_targets() {
+        let dep = |project: Value, external: Value| {
+            fetch_dependency(
+                &json!({"name":"Vault","required":true,"project_id":project,"slug":null,"external":external}),
+            )
+        };
+        let own = dep(json!("9v"), Value::Null);
+        assert_eq!((own.source, own.project_id.as_deref()), (None, Some("9v")));
+        assert!(own.required && own.link.is_none());
+
+        let url = "https://modrinth.com/plugin/vault";
+        let by_id = dep(
+            Value::Null,
+            json!({"source":"modrinth","id":"AbC","url":url}),
+        );
+        assert_eq!(by_id.source, Some(Source::Modrinth));
+        assert_eq!(by_id.project_id.as_deref(), Some("AbC"));
+        assert_eq!(by_id.link.as_deref(), Some(url));
+        // Without an id the link itself names the project.
+        let by_link = dep(
+            Value::Null,
+            json!({"source":"modrinth","id":null,"url":url}),
+        );
+        assert_eq!(by_link.project_id.as_deref(), Some("vault"));
+        let elsewhere = dep(
+            Value::Null,
+            json!({"source":"modrinth","id":null,"url":"https://example.com/plugin/vault"}),
+        );
+        assert!(elsewhere.source.is_none() && elsewhere.project_id.is_none());
+
+        let github = dep(
+            Value::Null,
+            json!({"source":"github","id":"x","url":"https://github.com/a/b"}),
+        );
+        assert!(github.project_id.is_none() && github.link.is_some());
+        let script = dep(
+            Value::Null,
+            json!({"source":"web","id":null,"url":"javascript:alert(1)"}),
+        );
+        assert!(script.link.is_none());
+        let unknown = dep(Value::Null, Value::Null);
+        assert!(unknown.project_id.is_none() && unknown.link.is_none());
     }
 
     #[test]

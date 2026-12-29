@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import { Check, CircleAlert, Package, RotateCw, X } from 'lucide-preact';
-import { ext, Job, Project, SourceId, SOURCE_NAMES } from '@/api/extensions';
+import { Link } from 'wouter-preact';
+import { Dependency, ext, Job, Project, SourceId, SOURCE_NAMES } from '@/api/extensions';
 import { setPower } from '@/api/client';
 import { invalidate, useApi } from '@/lib/hooks';
 import { cls } from '@/lib/format';
@@ -198,9 +199,50 @@ export function ProjectBadges({ project }: { project: Project }) {
   return (
     <>
       {project.side === 'client' ? <Badge kind="warn">Players only</Badge> : null}
+      {project.requires_external ? (
+        <span title="It needs something that isn't on Fetch. You see what before you install.">
+          <Badge kind="warn">Extra download needed</Badge>
+        </span>
+      ) : null}
       {project.ai === 'generated' ? <Badge>Made with AI</Badge> : project.ai === 'assisted' ? <Badge>AI-assisted</Badge> : null}
     </>
   );
+}
+
+/** Dependency names, each leading to where it can be found: its page here, or the author's link. */
+export function DependencyLinks({ base, items }: { base: string; items: Dependency[] }) {
+  return (
+    <>
+      {items.map((d, n) => {
+        const name = d.name || 'Another project';
+        return (
+          <span key={`${d.project_id}:${d.name}`}>
+            {n ? ', ' : null}
+            {d.source && d.project_id ? (
+              <Link href={`${base}/${d.source}/${encodeURIComponent(d.project_id)}`}>{name}</Link>
+            ) : d.link ? (
+              <a href={d.link} title={d.link} target="_blank" rel="noreferrer noopener">
+                {name}
+              </a>
+            ) : (
+              name
+            )}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+/** Whether a jar looks like it holds the plugin with this name. The panel's `is_named` does the same. */
+export function isNamed(file: string, name: string): boolean {
+  if (!name) return false;
+  const low = file.toLowerCase();
+  const want = name.toLowerCase();
+  for (let at = low.indexOf(want); at >= 0; at = low.indexOf(want, at + 1)) {
+    if (!/[\p{L}\p{N}]/u.test(file[at - 1] || '') && !/\p{Ll}/u.test(file[at + want.length] || '')) return true;
+  }
+  return false;
 }
 
 export function ChannelBadge({ channel }: { channel: string }) {
