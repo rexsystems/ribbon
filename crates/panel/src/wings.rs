@@ -72,35 +72,6 @@ fn describe_status(status: u16, challenged: bool, cloudflare: bool, body: &str) 
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reasons_for_status() {
-        assert!(describe_status(403, true, true, "").contains("bot check"));
-        assert!(describe_status(
-            200,
-            false,
-            true,
-            "<script src=\"/cdn-cgi/challenge-platform/x\">"
-        )
-        .contains("bot check"));
-        assert!(describe_status(401, false, false, "").contains("token"));
-        assert!(describe_status(502, false, true, "").contains("Cloudflare couldn't reach"));
-        assert_eq!(
-            describe_status(500, false, false, ""),
-            "The daemon answered with HTTP 500."
-        );
-    }
-
-    #[test]
-    fn chains_are_short() {
-        assert!(short(&"x".repeat(1000)).len() <= 243);
-        assert_eq!(short(" a "), "a");
-    }
-}
-
 fn short(s: &str) -> String {
     let s = s.trim();
     if s.len() > 240 {
@@ -304,4 +275,33 @@ pub async fn node_by_id(state: &AppState, id: u32) -> ApiResult<Node> {
         .fetch_optional(&state.db)
         .await?
         .ok_or_else(ApiError::not_found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasons_for_status() {
+        assert!(describe_status(403, true, true, "").contains("bot check"));
+        assert!(describe_status(
+            200,
+            false,
+            true,
+            "<script src=\"/cdn-cgi/challenge-platform/x\">"
+        )
+        .contains("bot check"));
+        assert!(describe_status(401, false, false, "").contains("token"));
+        assert!(describe_status(502, false, true, "").contains("Cloudflare couldn't reach"));
+        assert_eq!(
+            describe_status(500, false, false, ""),
+            "The daemon answered with HTTP 500."
+        );
+    }
+
+    #[test]
+    fn chains_are_short() {
+        assert!(short(&"x".repeat(1000)).len() <= 243);
+        assert_eq!(short(" a "), "a");
+    }
 }

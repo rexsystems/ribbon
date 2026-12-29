@@ -25,7 +25,7 @@ reference when in doubt.
 cd web && npm ci && npm run build && cd ..   # the panel embeds the UI
 cargo build
 cargo fmt --all --check
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 

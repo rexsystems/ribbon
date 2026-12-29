@@ -33,9 +33,11 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all --check
       - name: cargo clippy
-        run: cargo clippy --workspace -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         run: cargo test --workspace
+      - name: Console and power actions on a real Docker
+        run: docker build -q -t ribbon-wings/yolk:test tests/e2e/yolk && cargo test -p ribbon-wings real_docker -- --ignored
 
   web:
     name: Web UI build
