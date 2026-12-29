@@ -197,7 +197,12 @@ export async function getServer(id: string): Promise<ServerWithMeta> {
   };
 }
 
-export const getResources = (id: string) => http.get<FractalItem<Resources>>(`${S(id)}/resources`).then((r) => r.attributes);
+export const getResources = (id: string) =>
+  http.get<FractalItem<Resources>>(`${S(id)}/resources`).then((r) => {
+    const a = r.attributes;
+    if (a?.resources && a.resources.disk_bytes < 0) a.resources.disk_bytes = 0;
+    return a;
+  });
 export const getWebsocket = (id: string) => http.get<{ data: { token: string; socket: string } }>(`${S(id)}/websocket`).then((r) => r.data);
 export const sendCommand = (id: string, command: string) => http.post(`${S(id)}/command`, { command });
 export const setPower = (id: string, signal: string) => http.post(`${S(id)}/power`, { signal });

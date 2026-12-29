@@ -42,6 +42,8 @@ fn describe_send_error(e: &reqwest::Error, chain: &str) -> String {
         "The panel's machine can't find this hostname (DNS). If you just created the DNS record, the machine may still have the old \"not found\" answer cached: wait a few minutes or restart systemd-resolved.".into()
     } else if c.contains("connection refused") {
         "The connection was refused: nothing listens on this address and port. Check that ribbon-wings is running and the port is right.".into()
+    } else if c.contains("connection reset") {
+        "The connection was closed as soon as it opened. A firewall or proxy in between may be blocking it.".into()
     } else if c.contains("corrupt message")
         || c.contains("wrong version number")
         || c.contains("http request to an https server")

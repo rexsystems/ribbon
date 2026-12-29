@@ -304,7 +304,7 @@ def ribbon_additions():
     smoke("eggs delete in use", "DELETE", "/nests/1/eggs/15", expect=400)
     smoke("eggs delete parent", "DELETE", "/nests/1/eggs/5", expect=400)
     smoke("nests delete in use", "DELETE", "/nests/1", expect=400)
-    smoke("node system offline", "GET", "/nodes/50/system", check_fn=lambda j: None if j == {"online": False} else "expected offline")
+    smoke("node system offline", "GET", "/nodes/50/system", check_fn=lambda j: None if j.get("online") is False and j.get("reason") and j.get("url", "").startswith("http") else f"expected offline with a reason, got {j}")
     smoke("node reset-token", "POST", "/nodes/50/reset-token", check_fn=lambda j: None if j["token_id"] != "fxtokenid0000050" and len(j["token"]) == 64 else "token not rotated")
     smoke("server transfer invalid", "POST", "/servers/50/transfer", {"node_id": 999, "allocation_id": 500}, expect=422)
     smoke("server transfer (daemon offline)", "POST", "/servers/50/transfer", {"node_id": 50, "allocation_id": 511, "allocation_additional": []}, expect=504)

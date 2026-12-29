@@ -170,6 +170,8 @@ impl Server {
                     ))
                 })?;
         }
+        // Count what changed while the server was stopped (SFTP, an install, by hand).
+        self.fs.mark_stale();
         tracing::info!(server = %self.id(), "completed server preflight, starting boot process...");
         Ok(())
     }

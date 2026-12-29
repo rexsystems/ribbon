@@ -69,6 +69,8 @@ impl Server {
         tracing::info!(server = %self.id(), "beginning installation process for server");
         let res = self.run_installer(&script).await;
         self.clear_installing();
+        // The installer wrote files the cached disk usage doesn't know about.
+        self.fs.mark_stale();
         if res.is_ok() {
             tracing::info!(server = %self.id(), "completed installation process for server");
         }

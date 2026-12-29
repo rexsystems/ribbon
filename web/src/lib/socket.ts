@@ -139,6 +139,8 @@ export class ServerSocket {
       case 'stats':
         try {
           const s = JSON.parse(args[0]) as Stats;
+          // A daemon's disk count can dip below zero for a moment (stock Wings too).
+          if (typeof s.disk_bytes === 'number' && s.disk_bytes < 0) s.disk_bytes = 0;
           this.stats.value = s;
           if (s.state) this.state.value = s.state;
         } catch {

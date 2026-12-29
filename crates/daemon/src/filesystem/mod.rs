@@ -199,18 +199,40 @@ impl Filesystem {
         limit <= 0 || self.cached_usage().saturating_add(size) <= limit
     }
 
+    /// Adds to the cached usage, never going below zero. Files the game writes
+    /// itself aren't in the count until the next walk, so freeing one of them
+    /// can subtract more than was counted: then the count is clamped and a new
+    /// walk is due right away. Clamping only ever counts more, never less, so it
+    /// can't let a write past the disk limit.
     fn add_usage(&self, delta: i64) -> i64 {
-        self.usage.fetch_add(delta, Ordering::Relaxed) + delta
+        let mut cur = self.usage.load(Ordering::Relaxed);
+        loop {
+            let want = cur.saturating_add(delta);
+            let next = want.max(0);
+            match self
+                .usage
+                .compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    if want < 0 {
+                        self.mark_stale();
+                    }
+                    return next;
+                }
+                Err(actual) => cur = actual,
+            }
+        }
     }
 
     /// Adjusts the cached usage (used by writers outside this module, e.g. SFTP).
     pub fn adjust_usage(&self, delta: i64) -> i64 {
-        let v = self.add_usage(delta);
-        if v < 0 {
-            self.usage.store(0, Ordering::Relaxed);
-            return 0;
-        }
-        v
+        self.add_usage(delta)
+    }
+
+    /// The next `disk_usage` walks the files again (after an install, a start,
+    /// or when the count turned out to be behind).
+    pub fn mark_stale(&self) {
+        *self.last_lookup.lock() = None;
     }
 
     fn reserve(&self, size: i64) -> FsResult<()> {
@@ -291,9 +313,10 @@ impl Filesystem {
             .directory_size(".")
             .unwrap_or_else(|_| self.cached_usage());
         *self.last_lookup.lock() = Some(Instant::now());
-        let reserved = *self.reserved.lock();
-        self.usage.store(size + reserved, Ordering::Relaxed);
-        size + reserved
+        let reserved = (*self.reserved.lock()).max(0);
+        let total = size.max(0) + reserved;
+        self.usage.store(total, Ordering::Relaxed);
+        total
     }
 
     /// Total size of regular files below `p`, counting hard links once.
@@ -975,6 +998,42 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let fs = Filesystem::new(tmp.path().join("root"), limit, &[], 150, 0, 0).unwrap();
         (tmp, fs)
+    }
+
+    #[test]
+    fn usage_never_goes_negative() {
+        let (_t, fs) = fs_with_limit(1 << 20);
+        // The game writes a file the daemon never saw: not in the cached count.
+        std::fs::write(fs.path().join("world.dat"), vec![7u8; 4096]).unwrap();
+        assert_eq!(fs.cached_usage(), 0);
+        // Overwritten through the daemon with a smaller file, then deleted.
+        fs.write_sync("world.dat", &[1u8; 100][..], 100, 0o644)
+            .unwrap();
+        assert!(
+            fs.cached_usage() >= 0,
+            "after overwrite: {}",
+            fs.cached_usage()
+        );
+        fs.delete("world.dat").unwrap();
+        assert!(
+            fs.cached_usage() >= 0,
+            "after delete: {}",
+            fs.cached_usage()
+        );
+        assert_eq!(fs.adjust_usage(-1_000_000), 0);
+        // The count was behind, so the next look walks the files again.
+        std::fs::write(fs.path().join("other.dat"), vec![1u8; 2048]).unwrap();
+        assert_eq!(fs.disk_usage(false), 2048);
+    }
+
+    #[test]
+    fn clamped_count_still_enforces_the_limit() {
+        let (_t, fs) = fs_with_limit(1000);
+        std::fs::write(fs.path().join("big.dat"), vec![0u8; 900]).unwrap();
+        fs.adjust_usage(-5000);
+        // A fresh walk sees the 900 bytes, so a 200 byte write doesn't fit.
+        assert_eq!(fs.disk_usage(false), 900);
+        assert!(fs.write_sync("x.bin", &[0u8; 200][..], 200, 0o644).is_err());
     }
 
     #[test]
