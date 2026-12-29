@@ -3,6 +3,7 @@ import { Link } from 'wouter-preact';
 import { updates, nodes as nodesApi, UpdateInfo } from '@/api/admin';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
+import { pageVersion } from '@/lib/store';
 import { Alert, Badge, Button, CodeBox, ConfirmModal, Empty, ErrorBlock, LinkButton, Loading, PageHead, Panel } from '@/components/ui';
 import { useNodeHealth } from './Overview';
 
@@ -74,8 +75,7 @@ export default function Updates() {
     return () => clearInterval(t);
   }, [busy]);
 
-  const startedFrom = d?.current;
-  const finished = st?.state === 'done' && st.version && startedFrom === st.version;
+  const finished = st?.state === 'done' && st.version && d?.current === st.version && !!pageVersion && pageVersion !== st.version;
 
   const check = async () => {
     setChecking(true);
@@ -120,8 +120,16 @@ export default function Updates() {
         </Alert>
       ) : null}
       {finished ? (
-        <Alert kind="ok" title={`Updated to ${st?.version}`}>
-          Reload the page to load the new interface. <Button size="sm" onClick={() => location.reload()}>Reload</Button>
+        <Alert
+          kind="ok"
+          title={`Updated to ${st?.version}`}
+          action={
+            <Button size="sm" onClick={() => location.reload()}>
+              Reload
+            </Button>
+          }
+        >
+          Reload the page to load the new interface.
         </Alert>
       ) : null}
 

@@ -66,10 +66,14 @@ export function forceMode(mode: string) {
   theme.value = t as Theme;
 }
 
+/** The panel version this page was loaded from; saving settings reads the config again, this stays. */
+export let pageVersion = '';
+
 export async function loadConfig() {
   try {
     const c = await http.get<Partial<SiteConfig>>('/api/ribbon/config');
     if (c && typeof c === 'object') {
+      pageVersion ||= c.version || '';
       config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
       // The icon set too, but not at any price: a slow download shows Lucide first.
       const icons = publishLook(c.look);
