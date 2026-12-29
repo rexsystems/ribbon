@@ -24,5 +24,10 @@ Parts that come from other projects:
   follow Laravel's English language files, Copyright (c) Taylor Otwell,
   released under the MIT License.
 
+- The optional icon sets in web/src/icons/ are made from Hugeicons free icons
+  (Copyright (c) 2025 Hugeicons), Pixelarticons (Copyright (c) 2019 Gerrit
+  Halfmann) and Phosphor Icons (Copyright (c) Phosphor Icons), all released
+  under the MIT License. See LICENSES/Icons-MIT.txt.
+
 Third-party Rust crates and npm packages keep their own licenses; see
 Cargo.lock and web/package-lock.json for the full list.

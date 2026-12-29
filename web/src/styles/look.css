@@ -109,6 +109,9 @@
 [data-button='outline'] .btn.primary { background: transparent; border-color: var(--accent); color: var(--accent); box-shadow: none; }
 [data-button='outline'] .btn.primary:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
 
+/* ---------- icons ---------- */
+[data-iconwidth]:not([data-icons]) svg.lucide, [data-iconwidth][data-icons='hugeicons'] svg.lucide { stroke-width: var(--icon-width); }
+
 /* ---------- branding ---------- */
 .brand-img { display: block; width: auto; max-width: 220px; object-fit: contain; }
 .site-notice { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 36px; padding: 7px 44px 7px 16px; position: relative; background: color-mix(in srgb, var(--tone) 14%, var(--chrome)); border-bottom: 1px solid color-mix(in srgb, var(--tone) 35%, var(--border)); font-size: var(--fs-sm); text-align: center; }
