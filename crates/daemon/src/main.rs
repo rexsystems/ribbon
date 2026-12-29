@@ -53,8 +53,10 @@ pub struct App {
 )]
 struct Cli {
     /// Location of the configuration file.
-    #[arg(long, global = true, default_value = config::DEFAULT_LOCATION)]
-    config: PathBuf,
+    /// Default: /etc/ribbon-wings/config.yml, or /etc/pterodactyl/config.yml on a
+    /// machine that has only that one (a Wings node or an older install).
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
     /// Run in debug mode.
     #[arg(long, global = true)]
     debug: bool,
@@ -167,7 +169,8 @@ enum Command {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let config_file = cli.config.take().unwrap_or_else(config::default_location);
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -181,7 +184,7 @@ fn main() {
                 println!("ribbon-wings v{VERSION}");
                 Ok(())
             }
-            Some(Command::Service { action }) => service(action, &cli.config),
+            Some(Command::Service { action }) => service(action, &config_file),
             Some(Command::Update {
                 check,
                 target,
@@ -213,7 +216,7 @@ fn main() {
                 allow_insecure,
                 listen,
             }) => {
-                let target = config_path.unwrap_or_else(|| cli.config.clone());
+                let target = config_path.unwrap_or_else(|| config_file.clone());
                 match listen.as_deref().map(parse_listen_flag).transpose() {
                     Ok(listen) => {
                         configure(
@@ -238,7 +241,7 @@ fn main() {
                 include_endpoints,
             }) => {
                 diagnostics(
-                    &cli.config,
+                    &config_file,
                     DiagnosticsOpts {
                         upload: if upload {
                             Some(true)
@@ -264,7 +267,7 @@ fn main() {
                     _ => None,
                 };
                 run(
-                    cli.config,
+                    config_file,
                     cli.debug,
                     cli.ignore_certificate_errors,
                     auto_tls,
@@ -881,7 +884,7 @@ async fn configure(
     let mut cfg = if target.exists() {
         Configuration::load(target)?
     } else {
-        Configuration::default()
+        Configuration::fresh()
     };
     // The panel gives a local address itself for nodes with a tunnel or proxy
     // on the same machine (Cloudflare Tunnel option in the node's settings).
@@ -991,9 +994,13 @@ fn unit_state() -> UnitState {
 /// require it.
 fn unit_text(exe: &Path, config: &Path, docker_unit: bool) -> String {
     let mut exec = exe.display().to_string();
-    if config != Path::new(config::DEFAULT_LOCATION) {
+    if config != config::default_location() {
         exec.push_str(&format!(" --config {}", config.display()));
     }
+    let workdir = config
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "/".into());
     let (after, requires) = if docker_unit {
         (
             "After=docker.service network-online.target",
@@ -1003,7 +1010,7 @@ fn unit_text(exe: &Path, config: &Path, docker_unit: bool) -> String {
         ("After=network-online.target", "")
     };
     format!(
-        "[Unit]\nDescription=Ribbon Wings node daemon (Ribbon)\n{after}\nWants=network-online.target\n{requires}\n[Service]\nUser=root\nWorkingDirectory=/etc/pterodactyl\nLimitNOFILE=4096\nPIDFile=/var/run/wings/daemon.pid\nExecStart={exec}\nRestart=on-failure\nStartLimitInterval=180\nStartLimitBurst=30\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\n"
+        "[Unit]\nDescription=Ribbon Wings node daemon (Ribbon)\n{after}\nWants=network-online.target\n{requires}\n[Service]\nUser=root\nWorkingDirectory={workdir}\nLimitNOFILE=4096\nPIDFile=/var/run/wings/daemon.pid\nExecStart={exec}\nRestart=on-failure\nStartLimitInterval=180\nStartLimitBurst=30\nRestartSec=5s\n\n[Install]\nWantedBy=multi-user.target\n"
     )
 }
 

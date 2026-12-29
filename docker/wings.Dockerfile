@@ -1,6 +1,9 @@
-# Ribbon Wings image. Run with the Docker socket and the Wings directories mounted:
-#   -v /var/run/docker.sock:/var/run/docker.sock -v /etc/pterodactyl:/etc/pterodactyl
-#   -v /var/lib/pterodactyl:/var/lib/pterodactyl -v /var/log/pterodactyl:/var/log/pterodactyl
+# Ribbon Wings image. Run with the Docker socket and the node's directories mounted:
+#   -v /var/run/docker.sock:/var/run/docker.sock -v /etc/ribbon-wings:/etc/ribbon-wings
+#   -v /var/lib/ribbon-wings:/var/lib/ribbon-wings -v /var/log/ribbon-wings:/var/log/ribbon-wings
+# A node that came from Wings mounts /etc/pterodactyl, /var/lib/pterodactyl and
+# /var/log/pterodactyl instead; ribbon-wings reads /etc/pterodactyl/config.yml
+# when there is no /etc/ribbon-wings/config.yml.
 FROM alpine:3.21
 ARG TARGETARCH
 ARG TARGETVARIANT

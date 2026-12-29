@@ -1186,7 +1186,10 @@ fn network_request(
             "com.docker.network.bridge.host_binding_ipv4",
             "0.0.0.0".to_string(),
         ),
-        ("com.docker.network.bridge.name", "pterodactyl0".to_string()),
+        (
+            "com.docker.network.bridge.name",
+            crate::config::bridge_name(&nw.name).to_string(),
+        ),
         ("com.docker.network.driver.mtu", nw.network_mtu.to_string()),
     ];
     bollard::models::NetworkCreateRequest {
@@ -1214,7 +1217,8 @@ pub async fn configure_docker(docker: &Docker, config: &SharedConfig) -> anyhow:
         Ok(n) => n.driver.unwrap_or_else(|| nw.driver.clone()),
         Err(e) if is_not_found(&e) => {
             tracing::info!(
-                "creating missing pterodactyl0 interface, this could take a few seconds..."
+                "creating missing {} interface, this could take a few seconds...",
+                crate::config::bridge_name(&nw.name)
             );
             if let Err(e) = docker.create_network(network_request(&nw, true)).await {
                 // Hosts with IPv6 disabled in the kernel cannot create a dual-stack bridge.

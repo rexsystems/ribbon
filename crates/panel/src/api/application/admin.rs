@@ -668,7 +668,7 @@ pub async fn hosts_delete(
 
 // ---------- mounts ----------
 
-const INVALID_SOURCES: &str = "/etc/pterodactyl,/var/lib/pterodactyl/volumes,/srv/daemon-data";
+const INVALID_SOURCES: &str = "/etc/pterodactyl,/var/lib/pterodactyl/volumes,/srv/daemon-data,/etc/ribbon-wings,/var/lib/ribbon-wings/volumes";
 const INVALID_TARGETS: &str = "/home/container";
 
 async fn find_mount(st: &AppState, id: &str) -> ApiResult<Mount> {

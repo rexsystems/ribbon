@@ -8,7 +8,7 @@
 #   bash install.sh --panel --local-only --domain panel.example.com   # behind Cloudflare Tunnel: 127.0.0.1 + free port, no nginx
 #   bash install.sh --node --panel-url https://panel.example.com --token ptla_xxx --node-id 1
 #   bash install.sh --migrate-panel            # existing Pterodactyl in /var/www/pterodactyl
-#   bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml
+#   bash install.sh --migrate-node             # replace Wings, same /etc/pterodactyl/config.yml and server files
 #   bash install.sh --update                   # update ribbon / ribbon-wings to the newest release
 #
 # Run with --help for every option.
@@ -514,6 +514,17 @@ install_docker() {
   [ "$SKIP_SYSTEMD" = 1 ] || systemctl enable --now docker >/dev/null 2>&1
 }
 
+# A new node keeps its configuration in /etc/ribbon-wings. A Wings node, or a
+# node installed before that, keeps /etc/pterodactyl: nothing is moved, and
+# ribbon-wings looks in the same two places in the same order.
+node_config() {
+  if [ -f /etc/ribbon-wings/config.yml ] || [ ! -f /etc/pterodactyl/config.yml ]; then
+    echo /etc/ribbon-wings/config.yml
+  else
+    echo /etc/pterodactyl/config.yml
+  fi
+}
+
 write_node_unit() {
   [ "$SKIP_SYSTEMD" = 1 ] && return
   # Docker from snap or elsewhere has no docker.service, and a unit that
@@ -533,7 +544,7 @@ $requires
 
 [Service]
 User=root
-WorkingDirectory=/etc/pterodactyl
+WorkingDirectory=$(dirname "$(node_config)")
 LimitNOFILE=4096
 PIDFile=/var/run/wings/daemon.pid
 ExecStart=$BIN_DIR/ribbon-wings
@@ -550,7 +561,8 @@ EOF
 install_node() {
   install_docker
   fetch_binary ribbon-wings
-  mkdir -p /etc/pterodactyl /var/run/wings
+  local cfg; cfg="$(node_config)"
+  mkdir -p "$(dirname "$cfg")" /var/run/wings
   if [ -n "$PANEL_URL" ] && [ -n "$TOKEN" ] && [ -n "$NODE_ID" ]; then
     local listen_args=()
     if [ "$LOCAL_ONLY" = 1 ]; then
@@ -568,13 +580,13 @@ install_node() {
       printf '  In the panel (node > Settings), set that FQDN and turn on "Cloudflare Tunnel, or a proxy on the node itself".\n'
       printf '  Keep the SFTP port (2022) and your game ports open: they do not go through the tunnel.\n\n'
     fi
-  elif [ -f /etc/pterodactyl/config.yml ]; then
-    ok "Keeping the existing /etc/pterodactyl/config.yml"
+  elif [ -f "$cfg" ]; then
+    ok "Keeping the existing $cfg"
   else
-    warn "No /etc/pterodactyl/config.yml yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
+    warn "No $cfg yet. Copy it from the panel (Admin > Nodes > Configuration) or rerun with --panel-url, --token and --node-id."
   fi
   write_node_unit
-  [ -f /etc/pterodactyl/config.yml ] && svc_enable ribbon-wings
+  [ -f "$(node_config)" ] && svc_enable ribbon-wings
   ok "Node installed"
 }
 

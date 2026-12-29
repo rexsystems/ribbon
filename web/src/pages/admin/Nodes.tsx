@@ -126,7 +126,7 @@ function toForm(n?: Node): NodeFormValues {
     behind_proxy: n?.behind_proxy ?? false,
     public: n?.public ?? true,
     maintenance_mode: n?.maintenance_mode ?? false,
-    daemon_base: n?.daemon_base ?? '/var/lib/pterodactyl/volumes',
+    daemon_base: n?.daemon_base ?? '/var/lib/ribbon-wings/volumes',
     memory: String(n?.memory ?? ''),
     memory_overallocate: String(n?.memory_overallocate ?? 0),
     disk: String(n?.disk ?? ''),

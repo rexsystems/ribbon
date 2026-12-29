@@ -10,7 +10,32 @@ use anyhow::{bail, Context, Result};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_LOCATION: &str = "/etc/pterodactyl/config.yml";
+/// Where a new node keeps its configuration.
+pub const DEFAULT_LOCATION: &str = "/etc/ribbon-wings/config.yml";
+/// Where Wings, and nodes installed before Ribbon used its own names, keep it.
+pub const LEGACY_LOCATION: &str = "/etc/pterodactyl/config.yml";
+
+/// The configuration file when none is given: Ribbon's own, or Wings' on a
+/// machine that has one, so existing nodes keep working with nothing moved.
+pub fn default_location() -> std::path::PathBuf {
+    let new = std::path::Path::new(DEFAULT_LOCATION);
+    let old = std::path::Path::new(LEGACY_LOCATION);
+    if !new.exists() && old.exists() {
+        old.to_path_buf()
+    } else {
+        new.to_path_buf()
+    }
+}
+
+/// The bridge interface for a Docker network: Wings' name for Wings' network,
+/// Ribbon's for Ribbon's.
+pub fn bridge_name(network: &str) -> &'static str {
+    if network == "pterodactyl_nw" {
+        "pterodactyl0"
+    } else {
+        "ribbon0"
+    }
+}
 
 macro_rules! default_fn {
     ($name:ident, $ty:ty, $val:expr) => {
@@ -99,6 +124,26 @@ pub struct Configuration {
     pub allowed_origins: Vec<String>,
     pub allow_cors_private_network: bool,
     pub ignore_panel_config_updates: bool,
+}
+
+impl Configuration {
+    /// A new node's configuration, with Ribbon's folders, user and network.
+    /// Keys missing from an existing file still get Wings' defaults (the serde
+    /// defaults), so a Wings config.yml reads exactly as before.
+    pub fn fresh() -> Self {
+        let mut c = Self::default();
+        let s = &mut c.system;
+        s.root_directory = "/var/lib/ribbon-wings".into();
+        s.log_directory = "/var/log/ribbon-wings".into();
+        s.data = "/var/lib/ribbon-wings/volumes".into();
+        s.archive_directory = "/var/lib/ribbon-wings/archives".into();
+        s.backup_directory = "/var/lib/ribbon-wings/backups".into();
+        s.tmp_directory = "/tmp/ribbon-wings".into();
+        s.username = "ribbon".into();
+        c.docker.network.name = "ribbon_nw".into();
+        c.docker.network.network_mode = "ribbon_nw".into();
+        c
+    }
 }
 
 impl Default for Configuration {
@@ -881,6 +926,22 @@ impl SharedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_nodes_get_ribbon_names_old_files_keep_wings_ones() {
+        let c = Configuration::fresh();
+        assert_eq!(c.system.root_directory, "/var/lib/ribbon-wings");
+        assert_eq!(c.system.data, "/var/lib/ribbon-wings/volumes");
+        assert_eq!(c.system.username, "ribbon");
+        assert_eq!(c.docker.network.name, "ribbon_nw");
+        assert_eq!(bridge_name(&c.docker.network.name), "ribbon0");
+        // A Wings config.yml with keys left out reads exactly as Wings does.
+        let old: Configuration = serde_yaml::from_str("uuid: x\ntoken_id: a\ntoken: b\n").unwrap();
+        assert_eq!(old.system.root_directory, "/var/lib/pterodactyl");
+        assert_eq!(old.system.username, "pterodactyl");
+        assert_eq!(old.docker.network.name, "pterodactyl_nw");
+        assert_eq!(bridge_name(&old.docker.network.name), "pterodactyl0");
+    }
 
     #[test]
     fn parses_panel_generated_config() {
