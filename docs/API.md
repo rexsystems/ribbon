@@ -60,8 +60,9 @@ can call them.
 | GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "startup_editing" (`off`, `code` or `all`: which servers let their users change the startup command, default `code`, the language eggs), "eula_auto_accept" (write `eula=true` to `eula.txt` before every start, for eggs with the `eula` feature), "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
 | GET / PUT | `/api/application/theme` | `{ "look": {…} or null }`, the look made in Admin > Theme studio (null: default). Also in `GET /api/ribbon/config` |
 | POST | `/api/application/theme/images` | body is the image itself (PNG, JPEG, WebP, AVIF, GIF, SVG, up to 8 MiB), returns `{ "url" }`. Images no theme uses are removed after a day |
-| GET | `/api/application/extensions` | the optional Minecraft extensions `{ "data": [{ "id", "name", "description", "enabled", "sources": { "fetch", "modrinth" } }] }`; `sources` only for the ones that search a site. Everything is off by default |
+| GET | `/api/application/extensions` | the optional Minecraft extensions `{ "data": [{ "id", "name", "description", "enabled", "sources": { "fetch", "modrinth" } }] }`; `sources` only for the ones that search a site. Everything is off by default. The AI assistant is in the list too, as `assistant` |
 | PATCH | `/api/application/extensions/{id}` | `{ "enabled": true, "sources": { "modrinth": true } }`, only what changes. Returns the same list |
+| GET / PATCH | `/api/application/assistant` | the assistant's settings `{ "enabled", "everyone", "own", "chatgpt_everyone", "mcp", "level_users", "level_admins" (`look`, `ask`, `edit`, `full`), "groups": ["console", …], "daily" }`; `choices` lists the groups |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
 | DELETE | `/api/application/api-keys/{identifier}` | |
 | POST / PATCH | `/api/application/nodes[/{id}]` | Pterodactyl's route with one extra optional field, `daemon_local_port` (1-65535, null removes it), for a node behind Cloudflare Tunnel or a proxy on the same machine. With `behind_proxy` on, the node's configuration then has `api.host` 127.0.0.1 and this port, while the panel and browsers keep using `daemon_listen` (443). Node objects include the field only when it is set |
@@ -89,9 +90,40 @@ can call them.
 | Method | Path | Notes |
 | --- | --- | --- |
 | PUT | `/api/client/servers/{server}/startup/command` | `{ "startup": "node index.js" }`, null for the egg's own command. Needs `startup.update` and a server whose users may change it (`startup_editing` in the panel settings). Returns `{ "startup_command", "raw_startup_command" }` |
+| GET | `/api/client/servers/{server}/console` | `{ "state", "lines": [] }`: the last 100 console lines, without a websocket. Needs `websocket.connect` |
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
 and `default_startup_command` to `meta` on those servers only.
+
+## Assistant (Ribbon only)
+
+Off until an admin turns it on under Extensions; until then everything below
+answers 403 and `GET /api/ribbon/config` has no `assistant` key (otherwise
+`everyone` or `admins`). Paths start with `/api/client/assistant`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/` | `{ "levels", "connections", "can_connect", "can_share", "chatgpt", "mcp" }` for the caller |
+| GET / POST | `/chats` | the caller's chats; POST `{ "text", "connection", "model", "level", "server" }` starts one |
+| GET / DELETE | `/chats/{chat}` | |
+| POST | `/chats/{chat}/messages` | same body as starting one. 409 while it is working |
+| POST | `/chats/{chat}/decide` | `{ "tool", "allow" }`, the answer to a call with status `asking` |
+| POST | `/chats/{chat}/stop` | |
+| GET | `/chats/{chat}/events` | server-sent events: `{ "t": "chat" \| "end", "chat" }` the whole chat, `{ "t": "turn", "at", "turn" }` one turn replaced, `{ "t": "text" \| "thought", "d" }` added to the last one |
+| POST | `/connections/check` | `{ "provider", "key", "url" }`, returns the models the key gives. `url` only for admins |
+| POST | `/connections` | the same with `name`, `models` and (admins) `shared`. The key is never returned |
+| PATCH / DELETE | `/connections/{id}` | `{ "name", "models", "shared" }`; GET `/connections/{id}/models` lists what it could offer |
+| POST | `/chatgpt/begin` `/chatgpt/finish` | Sign in with ChatGPT; finish takes the `address` the browser ended up at |
+
+`POST /mcp` is a Model Context Protocol server (streamable HTTP, answers as JSON)
+with the same tools, for a client API key in `Authorization: Bearer`. It has to be
+turned on in the assistant's settings.
+
+The assistant calls the panel's own API as the person, so permissions and the
+activity log work as if they had done it. Out of its reach at every level:
+accounts, API keys, panel and assistant settings, node tokens, websocket and
+download links. Chats are in a table of Ribbon's own, `ribbon_assistant_chats`,
+encrypted with `APP_KEY` like the keys in `settings::ribbon:assistant:*`.
 
 ## Extensions (Ribbon only)
 

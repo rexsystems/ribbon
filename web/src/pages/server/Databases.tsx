@@ -4,7 +4,7 @@ import { databases, Database } from '@/api/client';
 import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
-import { Button, CodeBox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Modal, PageHead, Panel } from '@/components/ui';
+import { Button, CodeBox, ConfirmModal, CopyText, Empty, ErrorBlock, FormModal, Input, Loading, Modal, PageHead, Panel } from '@/components/ui';
 
 export default function Databases() {
   const { id, data, can } = useServer();
@@ -57,7 +57,7 @@ export default function Databases() {
                     <td class="mono">{d.name}</td>
                     <td class="mono">{d.username}</td>
                     <td class="mono hide-sm">
-                      {d.host.address}:{d.host.port}
+                      <CopyText text={`${d.host.address}:${d.host.port}`} />
                     </td>
                     <td class="mono hide-sm">{d.connections_from}</td>
                     <td class="shrink">

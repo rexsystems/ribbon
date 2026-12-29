@@ -12,7 +12,7 @@ import { theme } from '@/lib/store';
 import { isColor, look, textOn } from '@/lib/look';
 import { useTitle } from '@/lib/hooks';
 import { bytes, ipPort, mb, pct, uptime } from '@/lib/format';
-import { Alert, Button, Meter, PageHead } from '@/components/ui';
+import { Alert, Button, CopyText, Meter, PageHead } from '@/components/ui';
 import { ServerStatus } from '@/components/status';
 import { AreaChart } from '@/components/Chart';
 import { Tween } from '@/lib/motion';
@@ -229,7 +229,7 @@ export default function Console() {
         </div>
         <div class="panel stat-side">
           <StatRow icon={Activity} label="Status" value={<ServerStatus status={s.status} state={socket.connected.value ? state : null} suspended={s.is_suspended} transferring={s.is_transferring} />} />
-          <StatRow icon={Globe} label="Address" value={alloc ? <span class="mono">{ipPort(alloc.ip, alloc.port, alloc.ip_alias)}</span> : '—'} />
+          <StatRow icon={Globe} label="Address" value={alloc ? <CopyText text={ipPort(alloc.ip, alloc.port, alloc.ip_alias)} /> : '—'} />
           <StatRow icon={Clock} label="Uptime" value={running && stats?.uptime ? uptime(stats.uptime) : state === 'offline' ? 'Offline' : '—'} />
           <StatRow icon={Cpu} label="CPU" value={running && stats ? <Tween value={stats.cpu_absolute} format={(n) => pct(n)} /> : '—'} limit={s.limits.cpu ? `${s.limits.cpu}%` : 'Unlimited'} meter={running && stats ? [stats.cpu_absolute, s.limits.cpu || 100] : undefined} />
           <StatRow icon={MemoryStick} label="Memory" value={running && stats ? <Tween value={stats.memory_bytes} format={(n) => bytes(n)} /> : '—'} limit={mb(s.limits.memory)} meter={running && stats && memLimit ? [stats.memory_bytes, memLimit] : undefined} />

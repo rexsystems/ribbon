@@ -49,6 +49,21 @@ function useId(prefix = 'f') {
   return ref.current;
 }
 
+/** The caption above a text field. It names the field for screen readers, but a
+ *  click on it isn't a click in the field. */
+export function FieldLabel({ for: id, children }: { for: string; children: ComponentChildren }) {
+  return (
+    <label
+      for={id}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('a, button')) e.preventDefault();
+      }}
+    >
+      {children}
+    </label>
+  );
+}
+
 interface FieldProps {
   label?: ComponentChildren;
   help?: ComponentChildren;
@@ -60,7 +75,7 @@ export function Field({ label, help, error, class: c, children }: FieldProps) {
   const id = useId();
   return (
     <div class={cls('field', c)}>
-      {label ? <label for={id}>{label}</label> : null}
+      {label ? <FieldLabel for={id}>{label}</FieldLabel> : null}
       {children(id)}
       {error ? <div class="err" role="alert">{error}</div> : help ? <div class="help">{help}</div> : null}
     </div>
@@ -567,6 +582,34 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
     >
       {done ? <Check /> : <Copy />}
     </Button>
+  );
+}
+/** Text that copies itself when clicked, also inside a row that is a link. */
+export function CopyText({ text, title = 'Copy address', children }: { text: string; title?: string; children?: ComponentChildren }) {
+  const [done, setDone] = useState(false);
+  const copy = async (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!(await copyText(text))) return;
+    setDone(true);
+    setTimeout(() => setDone(false), 1400);
+  };
+  return (
+    <span
+      class={cls('copy-text mono', done && 'done')}
+      role="button"
+      tabIndex={0}
+      title={done ? 'Copied' : title}
+      aria-label={`${title}: ${text}`}
+      onClick={copy}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') copy(e);
+      }}
+    >
+      {children ?? text}
+      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      <span class="sr-only" role="status">{done ? 'Copied' : ''}</span>
+    </span>
   );
 }
 export function CodeBox({ text, mask }: { text: string; mask?: boolean }) {

@@ -5,16 +5,16 @@ import { listServers, getResources, Server, Resources } from '@/api/client';
 import { useApi, useDebounced, useTitle } from '@/lib/hooks';
 import { user } from '@/lib/store';
 import { bytes, cls, ipPort, mb, pct } from '@/lib/format';
-import { Empty, ErrorBlock, Meter, PageHead, Pager, SearchInput, Switch } from '@/components/ui';
+import { CopyText, Empty, ErrorBlock, Meter, PageHead, Pager, SearchInput, Switch } from '@/components/ui';
 import { Tween } from '@/lib/motion';
 import { notePower, powerStates } from '@/lib/servers';
 import { stateKind } from '@/components/status';
 import { ServerStatus } from '@/components/status';
 
-function primaryAddress(s: Server): string {
+function primaryAddress(s: Server): string | null {
   const allocs = (s.relationships?.allocations?.data || []).map((d: any) => d.attributes);
   const a = allocs.find((x: any) => x.is_default) || allocs[0];
-  return a ? ipPort(a.ip, a.port, a.ip_alias) : '—';
+  return a ? ipPort(a.ip, a.port, a.ip_alias) : null;
 }
 
 function useResources(id: string, enabled: boolean) {
@@ -47,13 +47,14 @@ function ServerRow({ s }: { s: Server }) {
   const { res, failed } = useResources(s.identifier, !blocked);
   const r = res?.resources;
   const cpuLimit = s.limits.cpu;
+  const address = primaryAddress(s);
   const kind = blocked ? 'warn' : failed ? undefined : stateKind(res?.current_state);
   return (
     <Link href={`/server/${s.identifier}`} class={cls('srv-row', kind && `is-${kind}`)}>
       <div class="srv-main">
         <div class="srv-name truncate">{s.name}</div>
         <div class="srv-sub truncate">
-          <span class="mono">{primaryAddress(s)}</span>
+          {address ? <CopyText text={address} /> : <span class="mono">—</span>}
           <span class="faint"> · {s.node}</span>
           {s.description ? <span class="faint hide-sm"> · {s.description}</span> : null}
         </div>

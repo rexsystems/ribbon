@@ -299,6 +299,11 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: 0.45; c
 
 .pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-3); }
 
+.copy-text { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border-radius: 4px; cursor: pointer; transition: color var(--t) var(--ease); }
+.copy-text:hover, .copy-text.done { color: var(--accent); }
+.copy-text svg { width: 13px; height: 13px; flex: none; opacity: 0; transition: opacity var(--t) var(--ease); }
+.copy-text:hover svg, .copy-text:focus-visible svg, .copy-text.done svg { opacity: 1; }
+@media (hover: none) { .copy-text svg { opacity: 0.6; } }
 .codebox { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--r); font-family: var(--mono); font-size: 13px; min-width: 0; }
 .codebox > span { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 pre.code { margin: 0; padding: 14px; background: var(--input-bg); border: 1px solid var(--border); border-radius: var(--r); overflow: auto; font-size: 13px; line-height: 1.6; max-height: 480px; }

@@ -5,7 +5,7 @@ import { ext } from '@/api/extensions';
 import { useApi, useTitle } from '@/lib/hooks';
 import { plural } from '@/lib/format';
 import { toast } from '@/lib/toast';
-import { Button, Empty, ErrorBlock, Input, LinkButton, PageHead, Panel, SearchInput, Select, Switch } from '@/components/ui';
+import { Button, Empty, ErrorBlock, FieldLabel, Input, LinkButton, PageHead, Panel, SearchInput, Select, Switch } from '@/components/ui';
 import { useServer } from '../context';
 import { Head } from './shared';
 import { GROUPS, PROPS, Prop } from './properties-list';
@@ -107,7 +107,7 @@ export default function Properties() {
       return (
         <div class="full ext-motd-field" key={p.key}>
           <div class="field">
-            <label for="ext-motd">{label}</label>
+            <FieldLabel for="ext-motd">{label}</FieldLabel>
             <textarea id="ext-motd" class="textarea" rows={2} value={value} disabled={off} onInput={(e) => set(p.key, (e.target as HTMLTextAreaElement).value.split('\n').slice(0, 2).join('\n'))} />
             <div class="help">{help}</div>
           </div>

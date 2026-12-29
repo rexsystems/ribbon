@@ -3,6 +3,7 @@ import { Route, Switch, Redirect, useLocation } from 'wouter-preact';
 import { booted, loadConfig, loadUser, user } from '@/lib/store';
 import { setUnauthorizedHandler } from '@/lib/http';
 import { lazy } from '@/lib/lazy';
+import { assistantVisible, drawer } from '@/lib/assistant';
 import { TopBar, Toasts, SectionFade } from '@/components/Shell';
 import { Loading, Empty, LinkButton } from '@/components/ui';
 import { LoginPage, ForgotPasswordPage, ResetPasswordPage } from '@/pages/auth/AuthPages';
@@ -10,6 +11,7 @@ import Dashboard from '@/pages/Dashboard';
 
 const AccountRoutes = lazy(() => import('@/pages/account/AccountRoutes'));
 const ServerRoutes = lazy(() => import('@/pages/server/ServerRoutes'));
+const AssistantDrawer = lazy(() => import('@/components/assistant/Drawer'));
 const AdminRoutes = lazy(() => import('@/pages/admin/AdminRoutes'));
 
 export function NotFound() {
@@ -79,6 +81,7 @@ export function App() {
               <Route component={NotFound} />
             </Switch>
             </SectionFade>
+            {drawer.value && assistantVisible() ? <AssistantDrawer /> : null}
           </RequireAuth>
         </Route>
       </Switch>

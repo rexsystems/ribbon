@@ -24,6 +24,7 @@ pub fn routes() -> Router<AppState> {
     let server = Router::new()
         .route("/websocket", get(servers::websocket))
         .route("/resources", get(servers::resources))
+        .route("/console", get(servers::console))
         .route("/activity", get(servers::activity))
         .route("/command", post(servers::command))
         .route("/power", post(servers::power))
@@ -124,6 +125,7 @@ pub fn routes() -> Router<AppState> {
         .route("/account/ssh-keys/remove", post(account::ssh_key_delete))
         .route("/servers/{server}", get(servers::view))
         .nest("/servers/{server}", server)
+        .merge(crate::assistant::client_routes())
         .route_layer(middleware::from_fn(common::guard))
 }
 

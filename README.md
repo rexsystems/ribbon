@@ -45,37 +45,77 @@ Admin > Extensions: a plugin and mod installer and a modpack installer (from
 changer (Paper, Purpur, Folia, Fabric, Vanilla, Velocity), a form for
 `server.properties` and a player manager.
 
+An AI assistant, also off by default (Admin > Extensions): ask why a server
+crashed, have it change a config or install a plugin. It works through the
+panel's own API as the person asking, so it can't do more than they can, and each
+chat has a level: look only, ask before changes, ask before risky ones, or full
+access. An admin sets the highest level, what it may touch, and who may use it.
+It runs on an API key (Claude, OpenAI, Gemini, OpenRouter, Mistral, DeepSeek,
+Groq, xAI, or your own Ollama), shared by an admin or a person's own, or on a
+ChatGPT plan. Claude Code, Codex and other apps can use the same tools over MCP
+at `/mcp`, which is how to use a Claude plan with it.
+
 ## Install
 
-Fresh panel (Debian, Ubuntu, Fedora, Rocky, Alma; MariaDB, nginx and a Let's
-Encrypt certificate are set up for you). Run it as root; if you're a normal
-user with sudo, write `sudo bash` in place of `bash`:
+On a clean Debian, Ubuntu, Fedora, Rocky, Alma or RHEL server, as root (with sudo,
+write `sudo bash` in place of `bash`):
+
+```sh
+curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash
+```
+
+It asks what you want, shows what it's going to do, then does it:
+
+- **What**: the panel and a node on the same machine, only the panel, or only a
+  node. With both, the node is added to the panel, gets its game ports and starts.
+- **How people reach it**: your domain with a free HTTPS certificate, Cloudflare
+  Tunnel, only your own network (no domain), or a reverse proxy you already run.
+- **Which kind of tunnel**: from the Cloudflare dashboard (it says what to click,
+  you paste one command), or automatic (you sign in with a link and it makes the
+  tunnel and the DNS records). Either way it checks that both hostnames work.
+- **Databases for game servers**: MariaDB set up as a database host, with port 3306
+  closed to everyone but the panel and the game servers on that machine.
+
+Running it again is safe: it updates the address and keeps your data.
+
+### Without questions
+
+Everything on one machine:
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
-  | bash -s -- --panel --domain panel.example.com --email you@example.com
+  | bash -s -- --panel --node --database-host --domain panel.example.com --email you@example.com
 ```
 
-A node (installs Docker and Ribbon Wings, then pulls its config from the panel):
+Only the panel (MariaDB, nginx and a Let's Encrypt certificate): leave out `--node
+--database-host`. On your own network, without a domain: `--lan` in place of
+`--domain` and `--email`.
+
+A node on another machine (the panel shows this command, filled in, on the node's
+Configuration tab):
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
   | bash -s -- --node --panel-url https://panel.example.com --token ptla_... --node-id 1
 ```
 
-Behind Cloudflare Tunnel (or any proxy on the same machine): no nginx, no
-certificate, the panel only listens on `127.0.0.1` and a free port, and the
-installer prints the address to point the tunnel at:
+Behind Cloudflare Tunnel (no nginx, no certificate, everything listens on
+`127.0.0.1`), with a tunnel made in the dashboard. Point the panel's hostname at
+`http://127.0.0.1:8100` and the node's at `http://127.0.0.1:8080`:
 
 ```sh
 curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh \
-  | bash -s -- --panel --local-only --domain panel.example.com
+  | bash -s -- --panel --node --local-only --domain panel.example.com \
+      --node-domain node.example.com --tunnel-token eyJ...
 ```
 
-A node behind a tunnel: turn on **Cloudflare Tunnel, or a proxy on the node
-itself** in the node's settings. The panel and browsers then use port 443, the
-daemon listens on `127.0.0.1:8080` (or the port you pick), and the tunnel points
-there. SFTP and game ports don't go through the tunnel.
+Without `--tunnel-token` it leaves the tunnel or proxy to you and prints the
+address to point it at.
+
+A node behind a tunnel on another machine: turn on **Cloudflare Tunnel, or a proxy
+on the node itself** in the node's settings. The panel and browsers then use port
+443, the daemon listens on `127.0.0.1:8080` (or the port you pick), and the tunnel
+points there. SFTP and game ports don't go through the tunnel.
 
 `install.sh --help` lists every option. Downloads are checked against the
 release's `SHA256SUMS`. `--from-source` builds from this repository instead.
@@ -135,6 +175,8 @@ ribbon serve
 ribbon serve                  run the panel (default)
 ribbon migrate                create the schema on an empty database, add default eggs
 ribbon user:make              create a user (--admin for a root admin)
+ribbon node:make              add this machine as a node (used by the installer)
+ribbon database-host:make     add a database host (used by the installer)
 ribbon key:generate           write a new APP_KEY
 ribbon setup                  write /etc/ribbon/.env (used by the installer)
 ribbon import-pterodactyl     take over a Pterodactyl install's settings
@@ -164,9 +206,11 @@ Full documentation: https://docs.rexsystems.me/ribbon/
 | `crates/daemon` | Ribbon Wings: Docker (bollard), websocket console, SFTP (russh), backups, transfers |
 | `crates/updater` | Release checks and self-update shared by both binaries |
 | `web/` | Web UI: Preact + TypeScript, built into `web/dist` and embedded in the panel |
-| `installer/install.sh` | One-command installer and migration |
+| `installer/install.sh` | Install wizard, one-command installer and migration |
 | `tests/compat/` | Side-by-side checks against a real Pterodactyl (same requests, diffed JSON) |
 | `tests/e2e/` | Full stack run with only Ribbon: panel, two nodes, install, console, SFTP, backups, transfer |
+| `tests/assistant/` | Checks the AI assistant on a running panel, with a made-up AI service |
+| `tests/installer/` | Runs the install wizard on a clean machine and checks what it set up |
 | `docs/API.md` | API notes and the Ribbon-only admin endpoints |
 
 ## Build

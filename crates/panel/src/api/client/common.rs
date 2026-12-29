@@ -306,11 +306,17 @@ pub async fn guard(req: Request, next: axum::middleware::Next) -> Response {
     }
     let per = env_int(&state, "APP_API_CLIENT_RATELIMIT", 256).max(1) as u32;
     let period = 1u64;
-    if !state.limiter.hit(
-        &format!("api.client:{}", auth.user.uuid),
-        per,
-        Duration::from_secs(period * 60),
-    ) {
+    let internal = req
+        .extensions()
+        .get::<crate::assistant::Internal>()
+        .is_some();
+    if !internal
+        && !state.limiter.hit(
+            &format!("api.client:{}", auth.user.uuid),
+            per,
+            Duration::from_secs(period * 60),
+        )
+    {
         return err(429, "ThrottleRequestsException", "Too Many Attempts.").into_response();
     }
     let is_server_route = path.starts_with("/servers/");

@@ -5,7 +5,7 @@ export const SOURCE_NAMES: Record<SourceId, string> = { fetch: 'Fetch', modrinth
 
 // ---------- admin ----------
 export interface Extension {
-  id: 'content' | 'modpacks' | 'versions' | 'properties' | 'players';
+  id: 'content' | 'modpacks' | 'versions' | 'properties' | 'players' | 'assistant';
   name: string;
   description: string;
   enabled: boolean;

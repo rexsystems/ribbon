@@ -128,9 +128,11 @@ async fn site_config(State(state): State<AppState>) -> ApiResult<Json<Value>> {
         .unwrap_or_else(|| "en".into());
     let (enabled, site_key) = recaptcha_settings(&state).await?;
     let look = crate::api::application::look::current(&state).await?;
-    Ok(Json(
-        json!({ "look": look, "name": name, "locale": locale, "version": ribbon_updater::VERSION, "recaptcha": { "enabled": enabled, "site_key": site_key } }),
-    ))
+    let mut out = json!({ "look": look, "name": name, "locale": locale, "version": ribbon_updater::VERSION, "recaptcha": { "enabled": enabled, "site_key": site_key } });
+    if let Some(who) = crate::assistant::audience(&state).await {
+        out["assistant"] = json!(who);
+    }
+    Ok(Json(out))
 }
 
 async fn recaptcha_settings(state: &AppState) -> ApiResult<(bool, String)> {

@@ -4,7 +4,8 @@ import { network, Allocation } from '@/api/client';
 import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
-import { Badge, Button, ConfirmModal, CopyButton, Empty, ErrorBlock, Loading, PageHead, Panel } from '@/components/ui';
+import { ipPort } from '@/lib/format';
+import { Badge, Button, ConfirmModal, CopyText, Empty, ErrorBlock, Loading, PageHead, Panel } from '@/components/ui';
 
 export default function NetworkPage() {
   const { id, data, can, mutate: mutateServer } = useServer();
@@ -70,10 +71,7 @@ export default function NetworkPage() {
                 {list.map((a) => (
                   <tr key={a.id}>
                     <td>
-                      <div class="row">
-                        <span class="mono">{a.ip_alias || a.ip}</span>
-                        <CopyButton text={`${a.ip_alias || a.ip}:${a.port}`} label="Copy address" />
-                      </div>
+                      <CopyText text={ipPort(a.ip, a.port, a.ip_alias)}>{a.ip_alias || a.ip}</CopyText>
                       {a.ip_alias ? <div class="faint xs mono">{a.ip}</div> : null}
                     </td>
                     <td class="num mono">{a.port}</td>

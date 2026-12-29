@@ -8,6 +8,8 @@ export interface SiteConfig {
   version: string;
   recaptcha: { enabled: boolean; site_key: string };
   look?: unknown;
+  /** who sees the assistant; missing while it is off */
+  assistant?: 'everyone' | 'admins';
 }
 
 export interface User {
@@ -74,7 +76,7 @@ export async function loadConfig() {
     const c = await http.get<Partial<SiteConfig>>('/api/ribbon/config');
     if (c && typeof c === 'object') {
       pageVersion ||= c.version || '';
-      config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
+      config.value = { ...config.value, assistant: undefined, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
       // The icon set too, but not at any price: a slow download shows Lucide first.
       const icons = publishLook(c.look);
       forceMode(savedLook.peek().mode);

@@ -6,6 +6,7 @@ import Overview from './Overview';
 import PanelSettings from './PanelSettings';
 import Updates from './Updates';
 import Extensions from './Extensions';
+import Assistant from './Assistant';
 import ThemeStudio from './ThemeStudio';
 import ApiKeys from './ApiKeys';
 import { DatabaseHosts, Locations } from './Simple';
@@ -70,6 +71,7 @@ export default function AdminRoutes() {
           <Route path="/admin/api" component={ApiKeys} />
           <Route path="/admin/updates" component={Updates} />
           <Route path="/admin/extensions" component={Extensions} />
+          <Route path="/admin/assistant" component={Assistant} />
           <Route path="/admin/databases" component={DatabaseHosts} />
           <Route path="/admin/locations" component={Locations} />
           <Route path="/admin/nodes" component={NodesList} />

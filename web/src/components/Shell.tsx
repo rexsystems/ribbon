@@ -1,11 +1,12 @@
 import { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Link, useLocation, useRoute } from 'wouter-preact';
-import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check, CircleAlert, Info } from 'lucide-preact';
+import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check, CircleAlert, Info, Sparkles } from 'lucide-preact';
 import { config, theme, toggleTheme, user } from '@/lib/store';
 import { toasts, dismiss } from '@/lib/toast';
 import { ago, cls, initials } from '@/lib/format';
 import { md5 } from '@/lib/md5';
+import { assistantVisible, drawer, toggleDrawer } from '@/lib/assistant';
 import { useEnterOn, usePageMotion } from '@/lib/motion';
 import { look } from '@/lib/look';
 import { serverIndex, loadServerIndex, powerStates, refreshPowerStates, nodeHealth, refreshNodeHealth, currentServer } from '@/lib/servers';
@@ -434,6 +435,11 @@ export function TopBar() {
         <div class="topbar-right">
           <StatusCluster />
           <span class="topbar-sep" aria-hidden="true" />
+          {assistantVisible() ? (
+            <Button variant="ghost" icon class={cls('bar-btn', drawer.value && 'pressed')} aria-label="Assistant" title="Assistant" aria-expanded={drawer.value} onClick={() => toggleDrawer()}>
+              <Sparkles />
+            </Button>
+          ) : null}
           <ActivityMenu />
           <ThemeToggle />
           {u ? <AccountMenu /> : null}

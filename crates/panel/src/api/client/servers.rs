@@ -253,6 +253,26 @@ pub async fn resources(srv: Srv) -> ApiResult<Response> {
     Ok(ok(transform::stats(&data)))
 }
 
+/// Ribbon: the end of the console and the state right now, without a websocket.
+pub async fn console(srv: Srv) -> ApiResult<Response> {
+    if !srv.can("websocket.connect") {
+        return Err(unauthorized());
+    }
+    let base = format!("/api/servers/{}", srv.server.uuid);
+    let d = srv.daemon();
+    let logs = format!("{base}/logs?size=100");
+    let (state, log) = tokio::join!(
+        d.call_raw(Method::GET, &base, None),
+        d.call_raw(Method::GET, &logs, None)
+    );
+    let state = state.map_err(|f| f.into_api(false))?;
+    // No log yet when the server was never started.
+    let log = log.unwrap_or_default();
+    Ok(ok(
+        json!({ "state": state["state"], "lines": log["data"].as_array().cloned().unwrap_or_default() }),
+    ))
+}
+
 pub async fn activity(srv: Srv, OriginalUri(uri): OriginalUri) -> ApiResult<Response> {
     srv.authorize("activity.read")?;
     let mut extra = String::new();

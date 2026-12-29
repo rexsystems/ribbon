@@ -22,6 +22,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/client", crate::api::client::routes())
         .merge(crate::web::routes())
         .merge(crate::extensions::public_routes())
+        .merge(crate::assistant::public_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::auth::resolve,
@@ -85,6 +86,13 @@ async fn application_rate_limit(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    if req
+        .extensions()
+        .get::<crate::assistant::Internal>()
+        .is_some()
+    {
+        return next.run(req).await;
+    }
     let (parts, body) = req.into_parts();
     let key = match parts.extensions.get::<crate::auth::Auth>() {
         Some(a) => a.user.uuid.clone(),

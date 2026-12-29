@@ -2,6 +2,7 @@
 
 mod activity;
 mod api;
+mod assistant;
 mod auth;
 mod cli;
 mod config;

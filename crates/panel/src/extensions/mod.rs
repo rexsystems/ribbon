@@ -234,7 +234,15 @@ fn admin_json(c: &Config) -> Value {
 
 pub async fn admin_index(State(st): State<AppState>, auth: Auth) -> ApiResult<Response> {
     admin_only(&auth)?;
-    Ok(ok(admin_json(&config(&st).await?)))
+    list(&st).await
+}
+
+async fn list(st: &AppState) -> ApiResult<Response> {
+    let mut v = admin_json(&config(st).await?);
+    if let Some(a) = v["data"].as_array_mut() {
+        a.push(crate::assistant::card(st).await?);
+    }
+    Ok(ok(v))
 }
 
 pub async fn admin_update(
@@ -250,6 +258,17 @@ pub async fn admin_update(
         .is_some_and(|k| k.key_type == KEY_TYPE_APPLICATION && k.r_users & 2 == 0)
     {
         return Err(ApiError::forbidden());
+    }
+    if id == "assistant" {
+        let on = body.get("enabled").and_then(as_bool).ok_or_else(|| {
+            ApiError::field(
+                "enabled",
+                "boolean",
+                "The enabled field must be true or false.",
+            )
+        })?;
+        crate::assistant::switch(&st, on).await?;
+        return list(&st).await;
     }
     let ext = *ALL
         .iter()
@@ -277,7 +296,7 @@ pub async fn admin_update(
         crate::db::set_setting(&st.db, &key, Some(if on { "true" } else { "false" })).await?;
     }
     *CONFIG.write() = None;
-    Ok(ok(admin_json(&config(&st).await?)))
+    list(&st).await
 }
 
 // ---------------------------------------------------------------- shared server routes

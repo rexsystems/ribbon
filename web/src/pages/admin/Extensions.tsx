@@ -1,13 +1,14 @@
 import { useState } from 'preact/hooks';
-import { Blocks, Boxes, Layers, SlidersHorizontal, UsersRound } from 'lucide-preact';
+import { Blocks, Boxes, Layers, SlidersHorizontal, Sparkles, UsersRound } from 'lucide-preact';
 import { adminExtensions as api, Extension, SourceId } from '@/api/extensions';
 import { invalidate, useApi, useTitle } from '@/lib/hooks';
 import { cls } from '@/lib/format';
 import { toast } from '@/lib/toast';
-import { Alert, ErrorBlock, PageHead, Panel, SkeletonRows, Switch } from '@/components/ui';
+import { loadConfig } from '@/lib/store';
+import { Alert, ErrorBlock, LinkButton, PageHead, Panel, SkeletonRows, Switch } from '@/components/ui';
 import { SourceMark } from '@/pages/server/ext/shared';
 
-const ICONS: Record<Extension['id'], any> = { content: Blocks, modpacks: Boxes, versions: Layers, properties: SlidersHorizontal, players: UsersRound };
+const ICONS: Record<Extension['id'], any> = { content: Blocks, modpacks: Boxes, versions: Layers, properties: SlidersHorizontal, players: UsersRound, assistant: Sparkles };
 const SOURCES: { id: SourceId; name: string; text: Record<string, string> }[] = [
   { id: 'fetch', name: 'Fetch', text: { content: 'Plugins and mods from fetch.rexsystems.me.', modpacks: 'Modpacks from fetch.rexsystems.me.' } },
   { id: 'modrinth', name: 'Modrinth', text: { content: 'A large library of plugins and mods.', modpacks: 'A large library of modpacks.' } },
@@ -26,6 +27,8 @@ export default function Extensions() {
       mutate(await api.update(id, body));
       invalidate('server:');
       invalidate('ext:');
+      invalidate('admin:assistant');
+      if (id === 'assistant') await loadConfig();
     } catch (e) {
       toast.error(e);
       reload();
@@ -35,7 +38,7 @@ export default function Extensions() {
 
   return (
     <>
-      <PageHead title="Extensions" sub="Extra pages for Minecraft servers. Everything is off until you turn it on." />
+      <PageHead title="Extensions" sub="Extras for Minecraft servers, and an AI assistant. Everything is off until you turn it on." />
       {error && !data ? <ErrorBlock error={error} retry={reload} /> : null}
       {!data && !error ? (
         <Panel flush>
@@ -58,6 +61,11 @@ export default function Extensions() {
                   </div>
                   <Switch checked={e.enabled} disabled={busy === e.id} onChange={(enabled) => update(e.id, { enabled })} label={<span class="sr-only">{e.name}</span>} />
                 </div>
+                {e.enabled && e.id === 'assistant' ? (
+                  <div class="ext-card-body">
+                    <LinkButton href="/admin/assistant">Accounts, access and limits</LinkButton>
+                  </div>
+                ) : null}
                 {e.enabled && e.sources ? (
                   <div class="ext-card-body">
                     <div class="ext-card-label">Where to search</div>
@@ -79,7 +87,7 @@ export default function Extensions() {
           })}
         </div>
       ) : null}
-      {data ? <p class="faint xs mt">Servers get these pages in their menu, under Minecraft. Users need the matching file permissions, like in the file manager. The panel talks to these sites itself, your users' browsers don't.</p> : null}
+      {data ? <p class="faint xs mt">Servers get the Minecraft pages in their menu, under Minecraft. Users need the matching file permissions, like in the file manager. The panel talks to these sites itself, your users' browsers don't.</p> : null}
     </>
   );
 }

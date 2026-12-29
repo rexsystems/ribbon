@@ -5,6 +5,7 @@ import './styles/ui.css';
 import './styles/layout.css';
 import './styles/pages.css';
 import './styles/extensions.css';
+import './styles/assistant.css';
 import './styles/studio.css';
 import './styles/look.css';
 import { App } from './app';

@@ -4,6 +4,7 @@ import { useLocation } from 'wouter-preact';
 import {
   Search, Server as ServerIcon, LayoutGrid, User as UserIcon, KeyRound, Fingerprint, History, Terminal, Folder, Database, CalendarClock, Users, Archive,
   Network, Rocket, Settings as Cog, HardDrive, MapPin, FolderTree, Egg, Plus, Sun, Moon, LogOut, CornerDownLeft, LayoutDashboard, Blocks,
+  Sparkles,
 } from 'lucide-preact';
 import { serverIndex, loadServerIndex, powerStates } from '@/lib/servers';
 import { theme, toggleTheme, user } from '@/lib/store';
@@ -115,7 +116,7 @@ export function CommandPalette({ onSignOut }: { onSignOut: () => void }) {
         ['Overview', '/admin', LayoutDashboard], ['Panel settings', '/admin/settings', Cog], ['Application API', '/admin/api', KeyRound, 'keys'],
         ['Database hosts', '/admin/databases', Database], ['Locations', '/admin/locations', MapPin], ['Nodes', '/admin/nodes', HardDrive, 'wings daemon'],
         ['All servers', '/admin/servers', ServerIcon], ['Users', '/admin/users', Users], ['Mounts', '/admin/mounts', FolderTree], ['Nests and eggs', '/admin/nests', Egg],
-        ['Extensions', '/admin/extensions', Blocks, 'plugins mods modrinth fetch minecraft'], ['Create server', '/admin/servers/new', Plus, 'new add'], ['Create node', '/admin/nodes/new', Plus, 'new add'], ['Create user', '/admin/users/new', Plus, 'new add'],
+        ['Extensions', '/admin/extensions', Blocks, 'plugins mods modrinth fetch minecraft'], ['Assistant', '/admin/assistant', Sparkles, 'ai claude chatgpt openai agent'], ['Create server', '/admin/servers/new', Plus, 'new add'], ['Create node', '/admin/nodes/new', Plus, 'new add'], ['Create user', '/admin/users/new', Plus, 'new add'],
       ];
       for (const [label, href, icon, kw] of admin) out.push({ id: `adm:${href}`, group: 'Admin', label, icon, keywords: `admin ${kw || ''}`, run: go(href) });
     }

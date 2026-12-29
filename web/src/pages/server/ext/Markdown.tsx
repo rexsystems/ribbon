@@ -53,11 +53,12 @@ function plainHtml(text: string): string {
     .replace(/&(#39|[a-z]+);/gi, (m, e) => ENTITIES[e.toLowerCase()] ?? m);
 }
 
-export function Markdown({ text }: { text: string }) {
+/** `html={false}` for text that isn't meant to have HTML in it: <tags> stay as they are written. */
+export function Markdown({ text, html = true }: { text: string; html?: boolean }) {
   // Code is set aside first, so examples keep their tags.
   const blocks: string[] = [];
   const kept = text.replace(/\r/g, '').replace(/^ {0,3}(```|~~~)[^\n]*\n([\s\S]*?)(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, (_, __, code) => `\n\u0000${blocks.push(code) - 1}\u0000\n`);
-  const lines = plainHtml(kept).split('\n');
+  const lines = (html ? plainHtml(kept) : kept).split('\n');
   const out: ComponentChildren[] = [];
   let para: string[] = [];
   const flush = () => {
