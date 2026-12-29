@@ -68,6 +68,7 @@ can call them.
 | GET / POST | `/api/application/mounts` | `object: mount` `{ "id", "uuid", "name", "description", "source", "target", "read_only", "user_mountable" }` |
 | GET / PATCH / DELETE | `/api/application/mounts/{id}` | include `eggs,nodes,servers` |
 | POST / DELETE | `/api/application/mounts/{id}/eggs` `/nodes` | body `{ "eggs": [1,2] }` / `{ "nodes": [1] }` |
+| GET / POST | `/api/application/egg-library` | the eggs bundled with the panel `{ "data": [{ "key", "nest", "name", "author", "description", "installed" }] }`; POST `{ "eggs": ["languages/python"] }` adds them, returns `{ "added" }` |
 | POST | `/api/application/nests` | `{ "name", "description" }` |
 | PATCH / DELETE | `/api/application/nests/{id}` | |
 | POST | `/api/application/nests/{id}/eggs` | create from fields like the egg object |

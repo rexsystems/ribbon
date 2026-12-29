@@ -1,0 +1,92 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2025-06-25T15:25:55-07:00",
+    "name": "Muse",
+    "author": "red_thirten@yahoo.com",
+    "description": "Muse is a self-hosted Discord music bot that is made for small to medium-sized Discord servers/guilds.",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:nodejs_22": "ghcr.io/parkervcp/yolks:nodejs_22"
+    },
+    "file_denylist": [],
+    "startup": "yarn start",
+    "config": {
+        "files": "{\r\n    \".env\": {\r\n        \"parser\": \"file\",\r\n        \"find\": {\r\n            \"DISCORD_TOKEN\": \"DISCORD_TOKEN={{server.build.env.BOT_TOKEN}}\",\r\n            \"YOUTUBE_API_KEY\": \"YOUTUBE_API_KEY={{server.build.env.YOUTUBE_API_KEY}}\",\r\n            \"SPOTIFY_CLIENT_ID\": \"SPOTIFY_CLIENT_ID= {{server.build.env.SPOTIFY_CLIENT_ID}}\",\r\n            \"SPOTIFY_CLIENT_SECRET\": \"SPOTIFY_CLIENT_ID= {{server.build.env.SPOTIFY_CLIENT_SECRET}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \"Ready!\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n\n## File: Pterodactyl Muse Egg - egg-muse.json\n## Authors: David Wolfe (Red-Thirten), TubaApollo, parkervcp\n## Date: 2025/06/25\n## License: MIT License\n\nGITHUB_PACKAGE=\"museofficial/muse\"\n\napt update\napt install -y tar curl jq python3 build-essential\n\n## Muse Install\n[ ! -d /mnt/server ] && mkdir /mnt/server\ncd /mnt/server\necho -e \"\\nInstalling/Updating Muse...\\n\"\n\n# Remove all existing files/folders, except `data` folder\nfind . -mindepth 1 -depth ! -path './data' ! -path './data/*' -exec rm -rf {} +\n\n# Get download URL\nLATEST_JSON=$(curl --silent \"https://api.github.com/repos/${GITHUB_PACKAGE}/releases/latest\")\nRELEASES=$(curl --silent \"https://api.github.com/repos/${GITHUB_PACKAGE}/releases\")\n\nif [ -z \"${VERSION}\" ] || [ \"${VERSION}\" == \"latest\" ]; then\n    DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq -r .tarball_url)\nelse\n    VERSION_CHECK=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .tag_name')\n    if [ \"${VERSION}\" == \"${VERSION_CHECK}\" ]; then\n        DOWNLOAD_URL=$(echo ${RELEASES} | jq -r --arg VERSION \"${VERSION}\" '.[] | select(.tag_name==$VERSION) | .tarball_url')\n    else\n        echo -e \"Defaulting to latest release...\"\n        DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq -r .tarball_url)\n    fi\nfi\n\n# Download tarball & check for success\necho -e \"Downloading ${VERSION} from ${DOWNLOAD_URL}...\"\ncurl -Lo muse-${VERSION}.tar.gz ${DOWNLOAD_URL}\nif [[ ! -f muse-${VERSION}.tar.gz ]]; then\n    echo -e \"\\n\\nFailed to download ${VERSION} version of Muse!\"\n    echo -e \"\\tTry reinstalling the server again.\\n\"\n    exit 1\nfi\n\n# Extract & delete tarball\necho -e \"Extracting muse-${VERSION}.tar.gz...\"\ntar -xzvf muse-${VERSION}.tar.gz --strip-components=1\nrm muse-${VERSION}.tar.gz\n\n# Install dependencies & clean up\necho -e \"Installing dependencies...\"\nyarn install --prod || exit 1\ncp .env.example .env\necho -e \"Removing unneeded files...\"\nrm -rf .dockerignore Dockerfile .gitignore .github/ RELEASING.md\n\necho -e \"\\nMuse successfully installed!\"",
+            "container": "node:lts-bookworm-slim",
+            "entrypoint": "/bin/bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Discord Bot Token",
+            "description": "The token for your Discord bot. Learn how to obtain a token and configure your bot application properly here: https://jmusicbot.com/getting-a-bot-token/",
+            "env_variable": "DISCORD_TOKEN",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "YouTube API Key",
+            "description": "Can be acquired by creating a new project in Google's Developer Console (https://console.developers.google.com/), enabling the YouTube API, and creating an API key under credentials.",
+            "env_variable": "YOUTUBE_API_KEY",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Spotify Client ID",
+            "description": "Can be acquired at https://developer.spotify.com/dashboard/applications with 'Create a Client ID'.",
+            "env_variable": "SPOTIFY_CLIENT_ID",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Spotify Client Secret",
+            "description": "Can be acquired at https://developer.spotify.com/dashboard/applications with 'Create a Client ID'.",
+            "env_variable": "SPOTIFY_CLIENT_SECRET",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "[Advanced] Release Version Tag",
+            "description": "Which release (based on tag) to download from https://github.com/museofficial/muse/releases. To download the latest release version, \"latest\" can be used.",
+            "env_variable": "VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "[System] Force Headless Environment",
+            "description": "This should not be changed. It is used by the Egg to tell Ora (a dependency of Muse) that it is running in a Continuous Integration-like environment (ie. headless), which disables loading spinners that break the console output.",
+            "env_variable": "CI",
+            "default_value": "true",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string|in:true",
+            "field_type": "text"
+        }
+    ]
+}

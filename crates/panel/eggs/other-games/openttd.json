@@ -1,0 +1,72 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-10-21T19:12:22+00:00",
+    "name": "OpenTTD",
+    "author": "admin@justmyrandomstuff.com",
+    "description": "OpenTTD is an open source simulation game based upon the popular Microprose game \"Transport Tycoon Deluxe\", written by Chris Sawyer. It attempts to mimic the original game as closely as possible while extending it with new features.\r\n\r\nOpenTTD is modelled after the original Transport Tycoon game by Chris Sawyer and enhances the game experience dramatically. Many features were inspired by TTDPatch while others are original.",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:debian": "ghcr.io/parkervcp/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./openttd -D",
+    "config": {
+        "files": "{\r\n    \"openttd.cfg\": {\r\n        \"parser\": \"ini\",\r\n        \"find\": {\r\n            \"network.server_port\": \"{{server.build.default.port}}\",\r\n            \"network.server_name\": \"{{server.build.env.srv_name}}\",\r\n            \"network.lan_internet\": 0,\r\n            \"network.server_advertise\": \"{{server.build.env.srv_advertise}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\n    \"done\": \"Map generated, starting game\"\n}",
+        "logs": "{}",
+        "stop": "exit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/ash\napk add --no-cache xz curl tar unzip\n\nmkdir -p /mnt/server\ncd /mnt/server\n\necho -e \"\\ncurl -SsL -o openttd-linux.tar.xz https://cdn.openttd.org/openttd-releases/${OPENTTD_VERSION}/openttd-${OPENTTD_VERSION}-linux-generic-amd64.tar.xz\"\ncurl -SsL -o openttd-linux.tar.xz https://cdn.openttd.org/openttd-releases/${OPENTTD_VERSION}/openttd-${OPENTTD_VERSION}-linux-generic-amd64.tar.xz \n\necho -e \"\\nUnpacking tar\"\ntar -xf openttd-linux.tar.xz --strip-components=1\nrm openttd-linux.tar.xz\nchmod +x openttd\n\necho -e \"\\nRunning curl -sSL -o opengfx.zip https://cdn.openttd.org/opengfx-releases/${OPENGFX_VERSION}/opengfx-${OPENGFX_VERSION}-all.zip\"\ncurl -sSL -o opengfx.zip https://cdn.openttd.org/opengfx-releases/${OPENGFX_VERSION}/opengfx-${OPENGFX_VERSION}-all.zip\nunzip opengfx.zip \n\ntar --strip-components=1 -C baseset/ -xvf opengfx*.tar\nrm -fR open*zip open*tar open*gz\n\n[ -f /home/container/openttd.cfg  ] || curl https://raw.githubusercontent.com/parkervcp/eggs/master/game_eggs/tycoon_games/openttd/openttd.cfg > openttd.cfg\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "alpine:latest",
+            "entrypoint": "ash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Server Name",
+            "description": "The name shown in the serverlist",
+            "env_variable": "srv_name",
+            "default_value": "OpenTTD Server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        },
+        {
+            "name": "Show in masterlist?",
+            "description": "Show the server in the serverlist on the client, true or false",
+            "env_variable": "srv_advertise",
+            "default_value": "true",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:true,false",
+            "field_type": "text"
+        },
+        {
+            "name": "OpenTTD Version",
+            "description": "The version of OpenTTD i.e. 12.2",
+            "env_variable": "OPENTTD_VERSION",
+            "default_value": "13.0-RC2",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        },
+        {
+            "name": "OpenGFX Version",
+            "description": "The OpenGFX Version i.e. 7.1",
+            "env_variable": "OPENGFX_VERSION",
+            "default_value": "7.1",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        }
+    ]
+}

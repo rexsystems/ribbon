@@ -1,0 +1,42 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-01-01T20:48:51+00:00",
+    "name": "MinIO (S3 storage)",
+    "author": "accounts@bofanodes.io",
+    "description": "MinIO is a cloud storage server compatible with Amazon S3, released under Apache License v2. As an object store, MinIO can store unstructured data such as photos, videos, log files, backups and container images. The maximum size of an object is 5TB.",
+    "features": null,
+    "docker_images": {
+        "Debian": "ghcr.io/pelican-eggs/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./minio.sh",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Docs:\"\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\ncd /mnt/server\nARCH=$([[ \"$(uname -m)\" == \"x86_64\" ]] && echo \"amd64\" || echo \"arm64\")\nwget https://dl.min.io/server/minio/release/linux-${ARCH}/minio\nchmod +x minio\nmkdir data\nmkdir keys\n\nwget https://raw.githubusercontent.com/pelican-eggs/storage/refs/heads/main/minio/minio.sh\nchmod +x minio.sh\nexport MINIO_ACCESS_KEY=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)\necho $MINIO_ACCESS_KEY > keys/key.txt\nexport MINIO_SECRET_KEY=$(cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w 32 | head -n 1)\necho $MINIO_SECRET_KEY > keys/secret.txt\necho done",
+            "container": "ghcr.io/pelican-eggs/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Startup Type",
+            "description": "normal,rotate,update",
+            "env_variable": "STARTUP_TYPE",
+            "default_value": "normal",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:normal,rotate,update",
+            "field_type": "text"
+        }
+    ]
+}

@@ -14,6 +14,12 @@ Parts that come from other projects:
   Copyright (c) Dane Everitt and contributors, released under the MIT License.
   The full license text is in LICENSES/Pterodactyl-MIT.txt.
 
+- The other eggs in crates/panel/eggs/ (every file whose _comment names
+  github.com/pelican-eggs) come from the Pelican Eggs project, Copyright (c)
+  its contributors, released under the MIT License. They were converted to the
+  PTDL_v2 format and some were renamed; each file keeps its author.
+  See LICENSES/Pelican-Eggs-MIT.txt.
+
 - The validation messages in crates/panel/src/api/application/laravel_messages.json
   follow Laravel's English language files, Copyright (c) Taylor Otwell,
   released under the MIT License.

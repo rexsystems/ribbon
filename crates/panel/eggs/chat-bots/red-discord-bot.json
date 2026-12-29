@@ -1,0 +1,62 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T19:44:05+00:00",
+    "name": "Red (Discord bot)",
+    "author": "parker@parkervcp.com",
+    "description": "A multifunction Discord bot \r\n\r\nhttps://github.com/Cog-Creators/Red-DiscordBot",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:bot_red": "ghcr.io/parkervcp/yolks:bot_red"
+    },
+    "file_denylist": [],
+    "startup": "PATH=$PATH:/home/container/.local/bin redbot pelican --token {{TOKEN}} --prefix {{PREFIX}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"Invite URL:\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# red-discordbot install script\n\n## install deps\nmkdir -p /usr/share/man/man1\napt update\napt -y install git ca-certificates dnsutils iproute2 make build-essential libssl-dev zlib1g-dev libbz2-dev libreadline-dev libsqlite3-dev wget curl llvm libncurses5-dev xz-utils tk-dev libxml2-dev libxmlsec1-dev libffi-dev liblzma-dev libgdbm-dev uuid-dev git openjdk-17-jre-headless\n\n## config folder layouts\necho -e \"generating config folder layout\"\nmkdir -p /mnt/server/.config/{Red-DiscordBot,share}/ /mnt/server/.local/share/Red-DiscordBot/data/pelican/\ncd /mnt/server/\nln -s .local/share/Red-DiscordBot/data/pelican/ ./configs\n\n## install red\necho -e \"add container user to install\"\nln -s /mnt/server/ /home/container\nuseradd -m -d /home/container container\nchown -R container /mnt/server/\necho -e \"install red locally as user\"\npip install --upgrade pip\nsu - container -c 'pip install -U pip wheel'\nsu - container -c 'pip install -U Red-DiscordBot'\n\n## ensure the config is in place if it doesn't exist\nif [ ! -f /mnt/server/.config/Red-DiscordBot/config.json ]; then\n    curl https://raw.githubusercontent.com/parkervcp/eggs/master/bots/discord/redbot/config.json -o /mnt/server/.config/Red-DiscordBot/config.json\nfi\n\necho \"-------------------------------------------------------\"\necho \"Installation completed\"\necho \"-------------------------------------------------------\"",
+            "container": "python:3.11-slim",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Discord Bot Token",
+            "description": "Get your own token here - https://discordapp.com/developers/applications/",
+            "env_variable": "TOKEN",
+            "default_value": "GET_YOUR_OWN",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Command Prefix",
+            "description": "The prefix for commands from the bot.",
+            "env_variable": "PREFIX",
+            "default_value": ".",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Owner",
+            "description": "Owner of the Bot to use special commands",
+            "env_variable": "OWNER",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:30",
+            "field_type": "text"
+        }
+    ]
+}

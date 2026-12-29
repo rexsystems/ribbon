@@ -82,6 +82,7 @@ pub fn routes() -> Router<AppState> {
         )
         // Nests and eggs
         .route("/nests", get(nests::index).post(nests::store))
+        .route("/egg-library", get(nests::library).post(nests::library_add))
         .route(
             "/nests/{id}",
             get(nests::view).patch(nests::update).delete(nests::delete),

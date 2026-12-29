@@ -1,0 +1,42 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T00:16:55+00:00",
+    "name": "OpenArena",
+    "author": "parker@parkervcp.com",
+    "description": "OpenArena is a community-produced deathmatch FPS based on GPL idTech3 technology.\r\n\r\nhttp://www.openarena.ws/",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:debian": "ghcr.io/parkervcp/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./oa_ded.x86_64 +set net_port {{SERVER_PORT}} +map {{GAME_MAP}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"AAS initialized\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# dirty install script for openarena\n# will get updated more later\n\nif [ ! -d /mnt/server/ ]; then\n\tmkdir -p /mnt/server/\nfi\n\ncd /mnt/server/\n\nwget http://www.openarena.ws/request.php?4 -O openarena.zip\n\nunzip -o openarena.zip openarena-*/oa_ded.x86_64 openarena-*/missionpack/* openarena-*/baseoa/*\n\nmv -f openarena-*/* /mnt/server/\n\nrm -rf openarena-*/ openarena.zip\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Game Map",
+            "description": "The map to load when the server starts.\r\nSee here for all maps available by default - https://openarena.fandom.com/wiki/Maps",
+            "env_variable": "GAME_MAP",
+            "default_value": "aggressor",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        }
+    ]
+}

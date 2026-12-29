@@ -1,0 +1,82 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T00:17:36+00:00",
+    "name": "DDraceNetwork",
+    "author": "diedyesterdaywashere@gmail.com",
+    "description": "DDraceNetwork (DDNet) is an actively maintained version of DDRace, a Teeworlds modification with a unique cooperative gameplay.",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:debian": "ghcr.io/parkervcp/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./DDNet-Server",
+    "config": {
+        "files": "{\r\n    \"data/autoexec_server.cfg\": {\r\n        \"parser\": \"file\",\r\n        \"find\": {\r\n            \"sv_port\": \"sv_port {{server.build.default.port}}\",\r\n            \"sv_name\": \"sv_name \\\"{{server.build.env.SERVER_NAME}}\\\"\",\r\n            \"password\": \"password \\\"{{server.build.env.SERVER_PASSWORD}}\\\"\",\r\n            \"sv_map\": \"sv_map \\\"{{server.build.env.SERVER_MAP}}\\\"\",\r\n            \"sv_register\": \"sv_register {{server.build.env.SERVER_REGISTER}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \" server name is \"\r\n}",
+        "logs": "{}",
+        "stop": "^^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\napt update\napt -y install curl xz-utils tar\n\nif [ -z \"${VERSION}\" ] || [ \"${VERSION}\" == \"latest\" ]; then\n    A=$(curl -sSL https://ddnet.org/downloads/ | grep -io '<a href=['\"'\"'\"][^\"'\"'\"']*['\"'\"'\"]' | grep linux_x86_64.tar.xz | awk '{print $2}' |cut -c7- | sed 's/.$//' | head -1)\n    DOWNLOAD_URL=https://ddnet.org/downloads/${A}\nelse\n    A=$(curl -sSL https://ddnet.org/downloads/ | grep -io '<a href=['\"'\"'\"][^\"'\"'\"']*['\"'\"'\"]' | grep linux_x86_64.tar.xz | awk '{print $2}' |cut -c7- | sed 's/.$//' | grep -i ${VERSION})\n    DOWNLOAD_URL=https://ddnet.org/downloads/${A}\nfi\n\nmkdir -p /mnt/server\ncd /mnt/server\n\ncurl -sSL -o ddnet_linux_x86_64.tar.xz ${DOWNLOAD_URL}\ntar -xf ddnet_linux_x86_64.tar.xz --strip-components=1\nrm ddnet_linux_x86_64.tar.xz\n\ncd /mnt/server/data\nsed -i 's/#\\(sv_port [0-9]\\+\\)/\\1/' autoexec_server.cfg\n\ncd /mnt/server\necho \"# Check /data/autoexec_config.cfg for more info!\" >> myServerconfig.cfg\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Game Version",
+            "description": "Latest is the default, put \"nightly\" for beta, or enter the version number, for example \"17.0\".",
+            "env_variable": "VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        },
+        {
+            "name": "Server name",
+            "description": "The name of the server",
+            "env_variable": "SERVER_NAME",
+            "default_value": "My DDNet server",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Server password",
+            "description": "Password for joining the server, empty for no password",
+            "env_variable": "SERVER_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Server map",
+            "description": "Map to start server with",
+            "env_variable": "SERVER_MAP",
+            "default_value": "Tutorial",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Register server",
+            "description": "Register the server to the server list.\r\n0 is disabled\r\nipv4 is enabled listening ipv4",
+            "env_variable": "SERVER_REGISTER",
+            "default_value": "0",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|in:0,ipv4",
+            "field_type": "text"
+        }
+    ]
+}

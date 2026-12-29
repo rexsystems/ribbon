@@ -1,0 +1,52 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-01-01T21:42:31+00:00",
+    "name": "Go",
+    "author": "parker@parkervcp.com",
+    "description": "A generic golang egg that compiles the application and saves an executable\r\n\r\nMeant to be customized before it is used.",
+    "features": null,
+    "docker_images": {
+        "Debian": "ghcr.io/pelican-eggs/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./${EXECUTABLE}",
+    "config": {
+        "files": "[]",
+        "startup": "{\n    \"done\": \"change this part\"\n}",
+        "logs": "[]",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# golang generic package\n\n\nif [ ! -d /mnt/server/ ]; then\n    mkdir -p /mnt/server/\nfi\n\ngo get ${GO_PACKAGE}\n\ncd src/${GO_PACKAGE}\n\ngo get\n\ngo build\n\ncp -f ${EXECUTABLE} /mnt/server/",
+            "container": "golang:1.15-buster",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Executable",
+            "description": "This is the executable from the build.",
+            "env_variable": "EXECUTABLE",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": false,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Go Package",
+            "description": "Go package to get and build",
+            "env_variable": "GO_PACKAGE",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        }
+    ]
+}

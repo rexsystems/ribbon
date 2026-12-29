@@ -1,0 +1,69 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-01-03T18:56:30+00:00",
+    "name": "Code-Server",
+    "author": "mario.franze@gmail.com",
+    "description": "Run VS Code on any machine anywhere and access it in the browser.",
+    "features": null,
+    "docker_images": {
+        "Java 11": "ghcr.io/pelican-eggs/yolks:java_11",
+        "Java 17": "ghcr.io/pelican-eggs/yolks:java_17",
+        "Java 21": "ghcr.io/pelican-eggs/yolks:java_21",
+        ".net 6": "ghcr.io/pelican-eggs/yolks:dotnet_6",
+        ".net 7": "ghcr.io/pelican-eggs/yolks:dotnet_7",
+        ".net 8": "ghcr.io/pelican-eggs/yolks:dotnet_8",
+        "Mono": "ghcr.io/pelican-eggs/yolks:mono_latest",
+        "Erlang 26": "ghcr.io/pelican-eggs/yolks:erlang_26",
+        "Python 3.11": "ghcr.io/pelican-eggs/yolks:python_3.11",
+        "Python 3.12": "ghcr.io/pelican-eggs/yolks:python_3.12",
+        "Python 3.13": "ghcr.io/pelican-eggs/yolks:python_3.13",
+        "Bun": "ghcr.io/pelican-eggs/yolks:bun_latest",
+        "Dart": "ghcr.io/pelican-eggs/yolks:dart_stable",
+        "Go 1.23": "ghcr.io/pelican-eggs/yolks:go_1.23",
+        "Nodejs 22": "ghcr.io/pelican-eggs/yolks:nodejs_22",
+        "Nodejs 23": "ghcr.io/pelican-eggs/yolks:nodejs_23",
+        "Elixir": "ghcr.io/pelican-eggs/yolks:elixir_latest",
+        "Rust": "ghcr.io/pelican-eggs/yolks:rust_latest"
+    },
+    "file_denylist": [],
+    "startup": "sh .local/lib/code-server-{{VERSION}}/bin/code-server",
+    "config": {
+        "files": "{\n    \".config\\/code-server\\/config.yaml\": {\n        \"parser\": \"file\",\n        \"find\": {\n            \"password\": \"password: {{server.build.env.PASSWORD}}\",\n            \"bind-addr\": \"bind-addr: 0.0.0.0:{{server.build.default.port}}\"\n        }\n    }\n}",
+        "startup": "{\n    \"done\": \"HTTP server listening on\"\n}",
+        "logs": "{}",
+        "stop": "^^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n\nARCH=$([[ \"$(uname -m)\" == \"x86_64\" ]] && echo \"amd64\" || echo \"arm64\")\nMATCH=linux-${ARCH}\n# Create initial directories\nmkdir -p /mnt/server\ncd /mnt/server\n\necho ${ARCH}\necho ${MATCH}\n# Create needed directories\nmkdir -p /mnt/server/.local/lib /mnt/server/.local/bin /mnt/server/.config/code-server /mnt/server/projects\n\n# Change permission of projects directory so it can be accessed by code-server\nchmod 777 /mnt/server/projects\ntouch \"/mnt/server/projects/PLACE YOUR PROJECTS HERE\"\n\n# Check for available versions. Defaults to latest if no valid version is found.\nLATEST_JSON=$(curl --silent \"https://api.github.com/repos/coder/code-server/releases/latest\")\nRELEASES=$(curl --silent \"https://api.github.com/repos/coder/code-server/releases\")\n\nif [ -z \"${VERSION}\" ] || [ \"${VERSION}\" == \"latest\" ]; then\n    DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq .assets | jq -r .[].browser_download_url | grep -i ${MATCH})\nelse\n    VERSION_CHECK=$(echo ${RELEASES} | jq -r --arg VERSION \"v${VERSION}\" '.[] | select(.tag_name==$VERSION) | .tag_name')\n    if [ \"v${VERSION}\" == \"${VERSION_CHECK}\" ]; then\n        DOWNLOAD_URL=$(echo ${RELEASES} | jq -r --arg VERSION \"v${VERSION}\" '.[] | select(.tag_name==$VERSION) | .assets[].browser_download_url' | grep -i ${MATCH})\n    else\n        echo -e \"defaulting to latest release\"\n        DOWNLOAD_URL=$(echo ${LATEST_JSON} | jq .assets | jq -r .[].browser_download_url)\n    fi\nfi\n\n# Download the given Version and extract it\necho \"Downloading $DOWNLOAD_URL\"\ncurl -fL $DOWNLOAD_URL | tar -C /mnt/server/.local/lib -xz\nmv /mnt/server/.local/lib/code-server-*linux-${ARCH} /mnt/server/.local/lib/code-server-${VERSION}\n\nPATH=\"/mnt/server/.local/bin:$PATH\"\necho \"password: changeme\nbind-addr: 0.0.0.0\nauth: password\ncert: false\" > /mnt/server/.config/code-server/config.yaml\n\necho \"Install complete\"",
+            "container": "ghcr.io/pelican-eggs/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Password",
+            "description": "Password to login to your Code-Server instance",
+            "env_variable": "PASSWORD",
+            "default_value": "changeme",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:32",
+            "field_type": "text"
+        },
+        {
+            "name": "Version",
+            "description": "Version for (re)installation such as 3.9.3. Defaults to latest version if no valid version is provided",
+            "env_variable": "VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "string|max:20",
+            "field_type": "text"
+        }
+    ]
+}

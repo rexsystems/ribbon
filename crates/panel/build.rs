@@ -11,4 +11,5 @@ fn main() {
         .ok();
     }
     println!("cargo:rerun-if-changed=../../web/dist");
+    println!("cargo:rerun-if-changed=eggs");
 }

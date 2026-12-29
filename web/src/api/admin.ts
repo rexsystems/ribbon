@@ -262,6 +262,18 @@ export const servers = {
   resetDatabasePassword: (id: number, db: number) => http.post(`${A}/servers/${id}/databases/${db}/reset-password`),
   deleteDatabase: (id: number, db: number) => http.delete(`${A}/servers/${id}/databases/${db}`),
 };
+export interface LibraryEgg {
+  key: string;
+  nest: string;
+  name: string;
+  author: string;
+  description: string | null;
+  installed: boolean;
+}
+export const eggLibrary = {
+  list: () => http.get<{ data: LibraryEgg[] }>(`${A}/egg-library`).then((r) => r.data),
+  add: (eggs: string[]) => http.post<{ added: number }>(`${A}/egg-library`, { eggs }).then((r) => r.added),
+};
 export const nests = {
   ...resource<Nest>(`${A}/nests`),
   eggs: (nest: number, include = 'variables') => http.get<FractalList<Egg>>(`${A}/nests/${nest}/eggs`, { include }).then(items),

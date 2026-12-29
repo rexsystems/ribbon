@@ -561,6 +561,46 @@ pub async fn egg_import(
     ))
 }
 
+/// Ribbon: the eggs that come with the panel.
+pub async fn library(State(st): State<AppState>, auth: Auth) -> ApiResult<Response> {
+    acl(&auth, AppResource::Eggs, false)?;
+    let library = crate::services::eggs::library()?;
+    let have = crate::services::eggs::installed(&st.db, &library).await?;
+    let data: Vec<Value> = library
+        .iter()
+        .map(|e| {
+            json!({
+                "key": e.key, "nest": e.nest, "name": e.name(), "author": e.author(),
+                "description": e.egg.get("description"), "installed": have.contains(&e.key),
+            })
+        })
+        .collect();
+    Ok(ok(json!({ "data": data })))
+}
+
+/// Ribbon: add bundled eggs by key; ones the panel already has are skipped.
+pub async fn library_add(
+    State(st): State<AppState>,
+    auth: Auth,
+    Input(body): Input,
+) -> ApiResult<Response> {
+    acl(&auth, AppResource::Nests, true)?;
+    acl(&auth, AppResource::Eggs, true)?;
+    Validation::new(&body)
+        .rules("eggs", "required|array")
+        .rules("eggs.*", "string")
+        .run(&st.db)
+        .await?;
+    let keys: Vec<String> = body["eggs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    let added = crate::services::eggs::add_from_library(&st.db, &keys, &author(&st)).await?;
+    Ok(ok(json!({ "added": added })))
+}
+
 pub async fn egg_export(
     State(st): State<AppState>,
     auth: Auth,

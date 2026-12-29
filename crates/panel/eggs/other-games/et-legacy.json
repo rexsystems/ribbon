@@ -1,0 +1,62 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T00:17:36+00:00",
+    "name": "ET Legacy",
+    "author": "parker@parkervcp.com",
+    "description": "Welcome to Enemy Territory: Legacy, an open source project that aims to create a fully compatible client and server for the popular online FPS game Wolfenstein: Enemy Territory - whose gameplay is still considered unmatched by many, despite its great age.",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/steamcmd:debian": "ghcr.io/parkervcp/steamcmd:debian"
+    },
+    "file_denylist": [],
+    "startup": "./etlded +set net_port {{SERVER_PORT}} +map {{MAP}} +set omnibot_enable {{OMNIBOT}}  $(if [ \"${OMNIBOT}\" == \"1\" ]; then echo '+set omnibot_path \"./legacy/omni-bot\"'; fi) + exec etl_server.cfg",
+    "config": {
+        "files": "{\r\n    \"etmain/etl_server.cfg\": {\r\n        \"parser\": \"file\",\r\n        \"find\": {\r\n            \"//set net_ip \\\"\\\"\": \"set net_ip \\\"0.0.0.0\\\"\",\r\n            \"//set net_port \\\"27960\\\"\": \"set net_port \\\"{{server.build.default.port}}\\\"\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \"Game Initialization completed in\"\r\n}",
+        "logs": "{}",
+        "stop": "quit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n\ncd /mnt/server\n\necho \"Downloading $ET_VERSION bit ET Legacy version\"\n\nif [ $ET_VERSION == \"32\" ];then \n    DOWNLOAD_URL=$(curl -s https://www.etlegacy.com/download | grep \"i386 archive\" | grep -Eoi '<a [^>]+>' |  grep -Eo 'href=\"[^\\\"]+\"' |  grep -Eo '(http|https)://[^\"]+')\n    EXTENTION=i386\nelse\n    DOWNLOAD_URL=$(curl -s https://www.etlegacy.com/download | grep \"x86_64 archive\" | grep -Eoi '<a [^>]+>' |  grep -Eo 'href=\"[^\\\"]+\"' |  grep -Eo '(http|https)://[^\"]+')\n    EXTENTION=x86_64\nfi\n\necho \"Download URL: ${DOWNLOAD_URL}\"\ncurl -sSL -o etlegacy.tar.gz ${DOWNLOAD_URL}\n\necho \"Unpacking ET: Legacy\"\ntar xvf etlegacy.tar.gz --strip-components=1 \nrm etlegacy.tar.gz\n\n\nE_DOWNLOAD_URL=$(curl -s https://www.splashdamage.com/games/wolfenstein-enemy-territory/ | grep .x86_full | grep -Eoi '<a [^>]+>' |  grep -Eo 'href=\"[^\\\"]+\"' |  grep -Eo --color=never '(http|https)://[^\"]+')\n\necho \"Downloading latest enemy territory files from: ${E_DOWNLOAD_URL}\"\ncurl -sSL -o enemy_territory.zip ${E_DOWNLOAD_URL}\n\necho \"Unpacking enemy territory files\"\nunzip -o enemy_territory.zip\nrm enemy_territory.zip\n\necho \"Copying enemy territory assets\"\n./*.x86_keygen_V03.run --tar xvf ./etmain/\n#cp etmain/pak*.pk3 /mnt/server/etmain/\n\n# Create .etlegacy as the server doesn't correctly create it\nmkdir -p /mnt/server/.etlegacy\n\nrm *.run\n\nmv etlded.${EXTENTION} etlded\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "ET Legacy Version",
+            "description": "What version of the server to install. 32 or 64 bit version.",
+            "env_variable": "ET_VERSION",
+            "default_value": "64",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|in:32,64",
+            "field_type": "text"
+        },
+        {
+            "name": "Default Map",
+            "description": "The default map to use when starting the server.",
+            "env_variable": "MAP",
+            "default_value": "oasis",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:20",
+            "field_type": "text"
+        },
+        {
+            "name": "Enable Omnibot",
+            "description": "",
+            "env_variable": "OMNIBOT",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|boolean",
+            "field_type": "text"
+        }
+    ]
+}

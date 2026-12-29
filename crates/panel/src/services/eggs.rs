@@ -1,6 +1,8 @@
 //! Eggs: import/export in Pterodactyl's PTDL_v1/PTDL_v2 format, inheritance
 //! (`config_from`, `copy_script_from`) and seeding of the default nests.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::MySqlConnection;
@@ -342,31 +344,169 @@ pub async fn export(db: &Db, egg: &Egg) -> Result<Value> {
     }))
 }
 
-/// Default nests and eggs (Pterodactyl's stock eggs, MIT licensed).
-static DEFAULT_EGGS: &[(&str, &str, &str, &[&str])] = &[
-    ("Minecraft", "Minecraft - the classic game from Mojang. With support for Vanilla MC, Spigot, and many others!", "minecraft", &[
-        include_str!("../../eggs/minecraft/egg-bungeecord.json"),
-        include_str!("../../eggs/minecraft/egg-forge-minecraft.json"),
-        include_str!("../../eggs/minecraft/egg-sponge--sponge-vanilla.json"),
-        include_str!("../../eggs/minecraft/egg-vanilla-minecraft.json"),
-        include_str!("../../eggs/minecraft/egg-paper.json"),
-    ]),
-    ("Source Engine", "Includes support for most Source Dedicated Server games.", "source-engine", &[
-        include_str!("../../eggs/source-engine/egg-ark--survival-evolved.json"),
-        include_str!("../../eggs/source-engine/egg-custom-source-engine-game.json"),
-        include_str!("../../eggs/source-engine/egg-counter--strike--global-offensive.json"),
-        include_str!("../../eggs/source-engine/egg-insurgency.json"),
-        include_str!("../../eggs/source-engine/egg-garrys-mod.json"),
-        include_str!("../../eggs/source-engine/egg-team-fortress2.json"),
-    ]),
-    ("Voice Servers", "Voice servers such as Mumble and Teamspeak 3.", "voice-servers", &[
-        include_str!("../../eggs/voice-servers/egg-teamspeak3-server.json"),
-        include_str!("../../eggs/voice-servers/egg-mumble-server.json"),
-    ]),
-    ("Rust", "Rust - A game where you must fight to survive.", "rust", &[include_str!("../../eggs/rust/egg-rust.json")]),
+/// The bundled eggs, `<folder>/<file>.json`: Pterodactyl's stock eggs and a
+/// selection from github.com/pelican-eggs (both MIT, see NOTICE).
+#[derive(rust_embed::RustEmbed)]
+#[folder = "eggs"]
+#[include = "*.json"]
+struct EggFiles;
+
+/// Nests of the bundled eggs: folder, name, description. The first four are
+/// Pterodactyl's.
+const NESTS: &[(&str, &str, &str)] = &[
+    ("minecraft", "Minecraft", "Minecraft - the classic game from Mojang. With support for Vanilla MC, Spigot, and many others!"),
+    ("source-engine", "Source Engine", "Includes support for most Source Dedicated Server games."),
+    ("voice-servers", "Voice Servers", "Voice servers such as Mumble and Teamspeak 3."),
+    ("rust", "Rust", "Rust - A game where you must fight to survive."),
+    ("languages", "Languages", "Run your own code: Node.js, Python, Java, Go, Rust, Bun, Deno, C# and more. Also the place for a Discord bot you wrote yourself."),
+    ("chat-bots", "Bots", "Ready-made bots for Discord, Twitch and TeamSpeak."),
+    ("databases", "Databases", "MariaDB, PostgreSQL, MongoDB, Redis and other databases."),
+    ("software", "Software", "Self-hosted apps and services: Git, monitoring, storage and tools."),
+    ("steam-games", "Steam Games", "Dedicated servers installed through SteamCMD."),
+    ("other-games", "Other Games", "Dedicated servers for games outside Steam, GTA multiplayer mods included."),
 ];
 
-/// Seed default nests/eggs when the nests table is empty.
+/// Pterodactyl's stock eggs in its own order, seeded first so that a new
+/// panel gives them the ids they always had.
+const STOCK: &[&str] = &[
+    "minecraft/egg-bungeecord",
+    "minecraft/egg-forge-minecraft",
+    "minecraft/egg-sponge--sponge-vanilla",
+    "minecraft/egg-vanilla-minecraft",
+    "minecraft/egg-paper",
+    "source-engine/egg-ark--survival-evolved",
+    "source-engine/egg-custom-source-engine-game",
+    "source-engine/egg-counter--strike--global-offensive",
+    "source-engine/egg-insurgency",
+    "source-engine/egg-garrys-mod",
+    "source-engine/egg-team-fortress2",
+    "voice-servers/egg-teamspeak3-server",
+    "voice-servers/egg-mumble-server",
+    "rust/egg-rust",
+];
+
+/// A bundled egg.
+pub struct LibraryEgg {
+    /// `folder/file`, how the API names it.
+    pub key: String,
+    pub nest: &'static str,
+    pub nest_description: &'static str,
+    /// The export, ready for `import`.
+    pub egg: Value,
+}
+
+impl LibraryEgg {
+    fn text(&self, field: &str) -> &str {
+        self.egg.get(field).and_then(|v| v.as_str()).unwrap_or("")
+    }
+    pub fn name(&self) -> &str {
+        self.text("name")
+    }
+    pub fn author(&self) -> &str {
+        self.text("author")
+    }
+}
+
+/// Every bundled egg: the stock ones first, then nest by nest.
+pub fn library() -> Result<Vec<LibraryEgg>> {
+    let rank = |key: &str| {
+        let nest = key.split('/').next().unwrap_or("");
+        (
+            STOCK.iter().position(|k| *k == key).unwrap_or(STOCK.len()),
+            NESTS.iter().position(|(f, _, _)| *f == nest),
+        )
+    };
+    let mut keys: Vec<String> = EggFiles::iter()
+        .filter_map(|p| p.strip_suffix(".json").map(String::from))
+        .collect();
+    keys.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+    keys.into_iter()
+        .map(|key| {
+            let folder = key.split('/').next().unwrap_or("");
+            let (_, nest, nest_description) = NESTS
+                .iter()
+                .find(|(f, _, _)| *f == folder)
+                .ok_or_else(|| anyhow!("bundled egg {key} has no nest"))?;
+            let file = EggFiles::get(&format!("{key}.json"))
+                .ok_or_else(|| anyhow!("bundled egg {key} is missing"))?;
+            let raw: Value = serde_json::from_slice(&file.data)
+                .map_err(|e| anyhow!("bad bundled egg {key}: {e}"))?;
+            Ok(LibraryEgg {
+                egg: parse_export(&raw)?,
+                key,
+                nest,
+                nest_description,
+            })
+        })
+        .collect()
+}
+
+async fn create_nest(
+    conn: &mut MySqlConnection,
+    author: &str,
+    name: &str,
+    description: &str,
+) -> Result<u32> {
+    let res = sqlx::query("INSERT INTO nests (uuid, author, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(author)
+        .bind(name)
+        .bind(description)
+        .execute(&mut *conn)
+        .await?;
+    Ok(res.last_insert_id() as u32)
+}
+
+/// Whether the panel already has this egg (same name and author), by library key.
+pub async fn installed(db: &Db, library: &[LibraryEgg]) -> Result<HashSet<String>> {
+    let have: HashSet<(String, String)> = sqlx::query_as("SELECT name, author FROM eggs")
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(library
+        .iter()
+        .filter(|e| have.contains(&(e.name().to_string(), e.author().to_string())))
+        .map(|e| e.key.clone())
+        .collect())
+}
+
+/// Add bundled eggs to a running panel, each into the nest with its nest's
+/// name (created if there is none). Eggs the panel already has are skipped.
+pub async fn add_from_library(db: &Db, keys: &[String], author: &str) -> Result<usize> {
+    let library = library()?;
+    let have = installed(db, &library).await?;
+    let mut tx = db.begin().await?;
+    let mut nests: HashMap<&str, u32> = HashMap::new();
+    let mut count = 0;
+    for e in &library {
+        if !keys.contains(&e.key) || have.contains(&e.key) {
+            continue;
+        }
+        let nest_id = match nests.get(e.nest) {
+            Some(id) => *id,
+            None => {
+                let found: Option<u32> =
+                    sqlx::query_scalar("SELECT id FROM nests WHERE name = ? ORDER BY id LIMIT 1")
+                        .bind(e.nest)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                let id = match found {
+                    Some(id) => id,
+                    None => create_nest(&mut tx, author, e.nest, e.nest_description).await?,
+                };
+                nests.insert(e.nest, id);
+                id
+            }
+        };
+        import(&mut tx, nest_id, &e.egg).await?;
+        count += 1;
+    }
+    tx.commit().await?;
+    Ok(count)
+}
+
+/// Seed the bundled nests and eggs when the nests table is empty.
 pub async fn seed_defaults(db: &Db) -> Result<usize> {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nests")
         .fetch_one(db)
@@ -375,25 +515,17 @@ pub async fn seed_defaults(db: &Db) -> Result<usize> {
         return Ok(0);
     }
     let mut tx = db.begin().await?;
-    let mut count = 0;
-    for (name, desc, _, eggs) in DEFAULT_EGGS {
-        let res = sqlx::query("INSERT INTO nests (uuid, author, name, description, created_at, updated_at) VALUES (?, 'support@pterodactyl.io', ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())")
-            .bind(uuid::Uuid::new_v4().to_string())
-            .bind(name)
-            .bind(desc)
-            .execute(&mut *tx)
-            .await?;
-        let nest_id = res.last_insert_id() as u32;
-        for raw in eggs.iter() {
-            let v: Value =
-                serde_json::from_str(raw).map_err(|e| anyhow!("bad bundled egg: {e}"))?;
-            let parsed = parse_export(&v)?;
-            import(&mut tx, nest_id, &parsed).await?;
-            count += 1;
-        }
+    let mut nests: HashMap<&str, u32> = HashMap::new();
+    for (_, name, description) in NESTS {
+        let id = create_nest(&mut tx, "support@pterodactyl.io", name, description).await?;
+        nests.insert(name, id);
+    }
+    let library = library()?;
+    for e in &library {
+        import(&mut tx, nests[e.nest], &e.egg).await?;
     }
     tx.commit().await?;
-    Ok(count)
+    Ok(library.len())
 }
 
 #[cfg(test)]
@@ -401,11 +533,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_eggs_parse() {
-        for (_, _, _, eggs) in DEFAULT_EGGS {
-            for raw in eggs.iter() {
-                let v: Value = serde_json::from_str(raw).unwrap();
-                parse_export(&v).unwrap();
+    fn bundled_eggs() {
+        let library = library().unwrap();
+        // Stock eggs first, in Pterodactyl's order, so their ids don't move.
+        let first: Vec<&str> = library
+            .iter()
+            .take(STOCK.len())
+            .map(|e| e.key.as_str())
+            .collect();
+        assert_eq!(first, STOCK);
+        let mut seen = HashSet::new();
+        for e in &library {
+            let key = &e.key;
+            assert!(
+                seen.insert((e.nest, e.name().to_lowercase())),
+                "{key}: name used twice"
+            );
+            assert!(
+                e.name().len() <= 191 && !e.author().is_empty(),
+                "{key}: name or author"
+            );
+            assert!(
+                e.egg["startup"].as_str().is_some_and(|s| !s.is_empty()),
+                "{key}: startup"
+            );
+            let images = e.egg["docker_images"].as_object().unwrap();
+            assert!(!images.is_empty(), "{key}: images");
+            assert!(
+                images
+                    .values()
+                    .all(|i| i.as_str().is_some_and(|i| !i.is_empty())),
+                "{key}: images"
+            );
+            for part in ["files", "startup"] {
+                let text = json_text(e.egg.pointer(&format!("/config/{part}")));
+                let v: Value = serde_json::from_str(&text.unwrap()).unwrap();
+                assert!(
+                    v.is_object() || v.as_array().is_some_and(|a| a.is_empty()),
+                    "{key}: {part}"
+                );
+            }
+            for v in e.egg["variables"].as_array().unwrap() {
+                assert!(
+                    v["env_variable"].as_str().is_some_and(|x| !x.is_empty()),
+                    "{key}: variable"
+                );
             }
         }
     }

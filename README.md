@@ -33,6 +33,10 @@ the file manager (edit, upload, download, archive, pull from URL), SFTP, local
 and S3 backups with restore, schedules with tasks, activity logs, password
 reset mail, reCAPTCHA and the admin area.
 
+On top of that: a library of about 200 eggs (Minecraft, languages, Discord bots,
+databases, self-hosted apps, Steam and other games) that a new panel starts with
+and an existing one can pick from in Admin > Nests > Egg library.
+
 ## Install
 
 Fresh panel (Debian, Ubuntu, Fedora, Rocky, Alma; MariaDB, nginx and a Let's

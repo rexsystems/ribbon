@@ -1,0 +1,113 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T19:44:04+00:00",
+    "name": "PhantomBot",
+    "author": "mail@wuffy.eu",
+    "description": "PhantomBot is an actively developed open source interactive Twitch bot with a vibrant community that provides entertainment and moderation for your channel, allowing you to focus on what matters the most to you - your game and your viewers.",
+    "features": null,
+    "docker_images": {
+        "Java 16 [DEPRECATED]": "ghcr.io/parkervcp/yolks:java_16",
+        "Java 19": "ghcr.io/parkervcp/yolks:java_19"
+    },
+    "file_denylist": [],
+    "startup": "java --add-opens java.base/java.lang=ALL-UNNAMED -Djava.security.policy=config/security -Dinteractive -Xms1m -Dfile.encoding=UTF-8 -jar PhantomBot.jar",
+    "config": {
+        "files": "{\r\n    \"config/botlogin.txt\": {\r\n        \"parser\": \"properties\",\r\n        \"find\": {\r\n            \"baseport\": \"{{server.build.default.port}}\",\r\n            \"channel\": \"{{server.build.env.CHANNEL_NAME}}\",\r\n            \"owner\": \"{{server.build.env.CHANNEL_OWNER}}\",\r\n            \"paneluser\": \"{{server.build.env.WEBPANEL_USERNAME}}\",\r\n            \"panelpassword\": \"{{server.build.env.WEBPANEL_PASSWORD}}\",\r\n            \"user\": \"{{server.build.env.BOT_TWITCH_USERNAME}}\",\r\n            \"youtubekey\": \"{{server.build.env.YOUTUBE_API_KEY}}\",\r\n            \"discord_token\": \"{{server.build.env.DISCORD_BOT_TOKEN}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \"Joined \"\r\n}",
+        "logs": "{}",
+        "stop": "exit"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# PhantomBot Installation Script\n#\n# Server Files: /mnt/server\napt update\napt -y --no-install-recommends install curl wget ca-certificates unzip\n\ncd /tmp\n\n# Fetching latest github release\nif [ -z \"${RELEASE_VERSION}\" ] || [ \"${RELEASE_VERSION}\" == \"master\" ]; then\n        echo -e \"Using latest Github Master version\"\n        DOWNLOAD_URL=https://raw.githubusercontent.com/PhantomBot/nightly-build/master/PhantomBot-nightly-lin.zip\nelse\n    if [ -z \"${RELEASE_VERSION}\" ] || [ \"${RELEASE_VERSION}\" == \"latest\" ]; then\n        echo -e \"Using latest release version\"\n        RELEASE_VERSION=$(curl -s \"https://api.github.com/repos/PhantomBot/PhantomBot/releases/latest\" | grep -e '\"tag_name\"' | sed -E 's/.*\"([^\"]+)\".*/\\1/' | sed 's/^.//')\n    fi\n    DOWNLOAD_URL=https://github.com/PhantomBot/PhantomBot/releases/download/v${RELEASE_VERSION}/PhantomBot-${RELEASE_VERSION}-lin.zip\n    echo -e \"${DOWNLOAD_URL}\"\nfi\n\n# Download files\ncd /mnt/server\nwget ${DOWNLOAD_URL} -O PhantomBot.zip\n\n# Unzip files and delete the archive\nunzip -o PhantomBot.zip\nrm PhantomBot.zip\n\n# Move unzipped files into the server folder and delete the folder \ncp -f -r ./PhantomBot-*/* /mnt/server/\nrm -rf PhantomBot-*/\n\n# Creating default config\nif [ ! -f /mnt/server/config/botlogin.txt ]; then\n    echo -e \"Creating config/botlogin.txt\"\n    cat << EOF > /mnt/server/config/botlogin.txt\n    #PhantomBot Configuration File\n    #\n    # Here is a list wiht all config values:\n    # https://community.phantom.bot/t/settings-for-botlogin-txt/78\n    #\n    apioauth=\n    baseport=\n    channel=\n    oauth=\n    owner=\n    panelpassword=\n    paneluser=\n    user=\n    youtubekey=\n    discord_token=\nEOF\nfi\necho \"install finished\"",
+            "container": "ghcr.io/parkervcp/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Version",
+            "description": "latest = Latest Stable\r\nmaster = latest Github\r\n3.9.0.7 = Latest known working with Java 16",
+            "env_variable": "RELEASE_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:9",
+            "field_type": "text"
+        },
+        {
+            "name": "Twitch Channel Name",
+            "description": "Enter the Twitch channel name where the bot will connect to",
+            "env_variable": "CHANNEL_NAME",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:26",
+            "field_type": "text"
+        },
+        {
+            "name": "Channel Owner",
+            "description": "",
+            "env_variable": "CHANNEL_OWNER",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:26",
+            "field_type": "text"
+        },
+        {
+            "name": "Bot Twitch Username",
+            "description": "Please enter the bot's Twitch username",
+            "env_variable": "BOT_TWITCH_USERNAME",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:26",
+            "field_type": "text"
+        },
+        {
+            "name": "Webpanel Username",
+            "description": "Please enter a custom username for the web panel",
+            "env_variable": "WEBPANEL_USERNAME",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:64",
+            "field_type": "text"
+        },
+        {
+            "name": "Webpanel Password",
+            "description": "Please enter a custom password for the web panel",
+            "env_variable": "WEBPANEL_PASSWORD",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:2000",
+            "field_type": "text"
+        },
+        {
+            "name": "Youtube API Key",
+            "description": "https://phantombot.dev/guides/#guide=content/integrations/youtubesetup",
+            "env_variable": "YOUTUBE_API_KEY",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "max:128",
+            "field_type": "text"
+        },
+        {
+            "name": "Discord Bot Token",
+            "description": "https://phantombot.dev/guides/#guide=content/integrations/discordintegrationsetup",
+            "env_variable": "DISCORD_BOT_TOKEN",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "max:128",
+            "field_type": "text"
+        }
+    ]
+}

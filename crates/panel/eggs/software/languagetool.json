@@ -1,0 +1,42 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-01-03T18:57:13+00:00",
+    "name": "LanguageTool",
+    "author": "thomasruhl@live.de",
+    "description": "This egg installs a LanguageTool server\r\n\r\nLanguageTool is an Open Source proofreading software for English, French, German, Polish, Russian, and more than 20 other languages. It finds many errors that a simple spell checker cannot find.\r\n\r\nView https://languagetool.org for more information.",
+    "features": null,
+    "docker_images": {
+        "Java_17": "ghcr.io/pelican-eggs/yolks:java_17"
+    },
+    "file_denylist": [],
+    "startup": "java -cp languagetool-server.jar org.languagetool.server.HTTPServer --port {{SERVER_PORT}} --allow-origin --public --config config.properties",
+    "config": {
+        "files": "{\n    \"config.properties\": {\n        \"parser\": \"properties\",\n        \"find\": {\n            \"languageModel\": \"models\\/\"\n        }\n    }\n}",
+        "startup": "{\n    \"done\": \"Server started\"\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/ash\napk add --no-cache unzip # to make shure the unzipper is working properly\nmkdir -p /mnt/server\nmkdir -p /mnt/server/models\ntouch config.properties\n\n# if TRAIN_MODELS has content install them\nif [ -n TRAIN_MODELS ]; then\n\n    content=$(curl -L https://languagetool.org/download/ngram-data/)\n\n    links=$(echo \"$content\" | grep -o '<a href=\"[^\"]*\\.zip\">' | sed 's/<a href=\"//' | sed 's/\">//')\n    echo $links\n\n    cd /mnt/server/models\n    for model in $TRAIN_MODELS; do\n        echo \"$model\"\n        for link in $links; do\n            # echo \"    $link\"\n            if [[ $link == *\"-$model-\"* ]]; then\n                fullLink=\"https://languagetool.org/download/ngram-data/$link\"\n                echo \"Downloading $fullLink\"\n                echo \"this could take some while\"\n                curl $fullLink --output $model.zip\n                echo \"unziping $model.zip\"\n                unzip $model.zip\n                rm $model.zip\n            fi\n        done\n    done\nfi\n\n# main languagetool install\ncd /mnt/server\n\necho \"downloading languagetool\"\ncurl https://languagetool.org/download/LanguageTool-stable.zip --output download.zip\necho unziping\nunzip download.zip\necho moving files\n\ncp -r LanguageTool-*/* .\n\nrm -rf LanguageTool-*\nrm download.zip -rf\n\necho Finished install",
+            "container": "ghcr.io/pelican-eggs/installers:alpine",
+            "entrypoint": "ash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Include traindata",
+            "description": "This uses many gigabytes of disk space. \r\n\r\nSeparate each value with spaces. For example, \"de en\". \r\n\r\nView all available models at https://languagetool.org/download/ngram-data/",
+            "env_variable": "TRAIN_MODELS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string",
+            "field_type": "text"
+        }
+    ]
+}

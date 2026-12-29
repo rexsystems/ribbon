@@ -1,0 +1,62 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-01-03T18:58:04+00:00",
+    "name": "Uptime Kuma",
+    "author": "eggs@goover.dev",
+    "description": "Uptime Kuma is an easy-to-use self-hosted monitoring tool.",
+    "features": null,
+    "docker_images": {
+        "Uptimekuma": "ghcr.io/pelican-eggs/apps:uptimekuma"
+    },
+    "file_denylist": [],
+    "startup": "if [[ -d .git ]] && [[ {{AUTO_UPDATE}} == \"1\" ]]; then npm run setup; fi; /usr/local/bin/node /home/container/server/server.js --port={{SERVER_PORT}}",
+    "config": {
+        "files": "{}",
+        "startup": "{\n    \"done\": \"Listening on\"\n}",
+        "logs": "{}",
+        "stop": "^^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/ash\n# Uptime Kuma App Installation Script\n#\n# Server Files: /mnt/server\napk update\napk add --no-cache git curl jq file unzip make gcc g++ python3 python3-dev libtool\napk add --no-cache git-lfs --repository=https://dl-cdn.alpinelinux.org/alpine/latest-stable/community\n\n## npm update to latest\necho -e \"Updating npm to latest....\\n\"\nif [ -d \"/mnt/server/node_modules\" ]; then\n    rm -fR /mnt/server/node_modules\n    npm cache verify\nfi\nnpm install -g npm@latest\n\n## Uptime Kuma install & update\nmkdir -p /mnt/server\ncd /mnt/server\ngit config --global --add safe.directory /mnt/server\n\nif [ -d .git ]; then\n    echo -e \"Updating Uptime Kuma....\\n \"\n    npm run setup\nelse\n    echo -e \"Download and installing Uptime Kuma...\\n\"   \n    git clone https://github.com/louislam/uptime-kuma.git .\n    npm run setup\nfi\n\n## only create dir, when .git is present to prevent errors\nif [ -d .git ]; then\n    mkdir -p /mnt/server/data\nfi\n\nif [ ! -f \"/mnt/server/data/kuma.db\" ]; then\n    cp /mnt/server/db/kuma.db /mnt/server/data/kuma.db\nfi\n\n## install end\necho -e \"-----------------------------------------\"\necho -e \"Installation completed...\"\necho -e \"-----------------------------------------\"\nexit 0",
+            "container": "node:18-alpine",
+            "entrypoint": "ash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Auto Update",
+            "description": "",
+            "env_variable": "AUTO_UPDATE",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|boolean",
+            "field_type": "text"
+        },
+        {
+            "name": "Git Repo Address",
+            "description": "GitHub Repo to clone\r\n\r\nI.E. https://github.com/parkervcp/repo_name",
+            "env_variable": "GIT_ADDRESS",
+            "default_value": "https://github.com/louislam/uptime-kuma",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "nullable|string",
+            "field_type": "text"
+        },
+        {
+            "name": "JS file",
+            "description": "The file that starts the app",
+            "env_variable": "JS_FILE",
+            "default_value": "server/server.js",
+            "user_viewable": false,
+            "user_editable": false,
+            "rules": "required|string",
+            "field_type": "text"
+        }
+    ]
+}

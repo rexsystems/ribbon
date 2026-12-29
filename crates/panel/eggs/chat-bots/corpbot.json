@@ -1,0 +1,52 @@
+{
+    "_comment": "From github.com/pelican-eggs (MIT), see NOTICE",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2024-06-01T19:44:10+00:00",
+    "name": "CorpBot",
+    "author": "parker@parkervcp.com",
+    "description": "A very clumsy python bot for discord \r\n\r\nhttps://github.com/corpnewt/CorpBot.py",
+    "features": null,
+    "docker_images": {
+        "ghcr.io/parkervcp/yolks:python_3.8": "ghcr.io/parkervcp/yolks:python_3.8"
+    },
+    "file_denylist": [],
+    "startup": "/usr/local/bin/python Main.py",
+    "config": {
+        "files": "{\r\n    \"settings_dict.json\": {\r\n        \"parser\": \"json\",\r\n        \"find\": {\r\n            \"token\": \"{{server.build.env.TOKEN}}\",\r\n            \"prefix\": \"{{server.build.env.PREFIX}}\"\r\n        }\r\n    }\r\n}",
+        "startup": "{\r\n    \"done\": \"Logged in as\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\n# CoprBot Install Script\n#\n## create dir is it doesn't exist\nif [ ! -d /mnt/server/ ]; then\n    mkdir /mnt/server/\nfi\n\n## move to directory\ncd /mnt/server/\n\n## install deps\napt update\napt install -y git gcc curl\n\n## git clone \ngit clone https://github.com/corpnewt/CorpBot.py.git .\n\n## Modify Install.py to work properly in egg format\nmv Install.py Install.py.orig\nsed -n '/press enter to exit/q;p' Install.py.orig > Install.py\nsed -i 's/\"-U\"/\"-U\", \"--target\", \"\\/mnt\\/server\\/\"/g' Install.py\n\n## run Install.py script\npython Install.py\n\n## get config during install\nif [ ! -f /mnt/server/settings_dict.json ]; then\n    curl https://raw.githubusercontent.com/parkervcp/eggs/master/bots/discord/corpbot/settings_dict.json -o settings_dict.json\nfi\n\n\n## install end\necho \"-----------------------------------------\"\necho \"Installation completed...\"\necho \"-----------------------------------------\"",
+            "container": "python:3.8-slim-bookworm",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "Discord Bot Token",
+            "description": "Get your own token here - https://discordapp.com/developers/applications/",
+            "env_variable": "TOKEN",
+            "default_value": "GET_YOUR_OWN",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        },
+        {
+            "name": "Command Prefix",
+            "description": "The prefix for commands from the bot.",
+            "env_variable": "PREFIX",
+            "default_value": ".",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string",
+            "field_type": "text"
+        }
+    ]
+}

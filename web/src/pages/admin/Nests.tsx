@@ -8,6 +8,7 @@ import { ApiError } from '@/lib/http';
 import { toast } from '@/lib/toast';
 import { Alert, Badge, Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, PageHead, Panel, Tabs, Textarea } from '@/components/ui';
 import { LazyCodeEditor } from '@/components/LazyCodeEditor';
+import { EggLibrary } from './EggLibrary';
 
 // ---------- nests ----------
 export function NestsList() {
@@ -15,6 +16,7 @@ export function NestsList() {
   const [, navigate] = useLocation();
   const { data, error, loading, reload } = useApi('admin:nests:list', () => api.all({ include: 'eggs,servers' }));
   const [open, setOpen] = useState(false);
+  const [library, setLibrary] = useState(false);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   return (
@@ -23,11 +25,17 @@ export function NestsList() {
         title="Nests"
         sub="Nests group eggs, the templates that define how a game server is installed and started. Pterodactyl eggs (PTDL_v1 and PTDL_v2) import as is."
         actions={
-          <Button variant="primary" onClick={() => (setName(''), setDesc(''), setOpen(true))}>
-            <Plus /> New nest
-          </Button>
+          <>
+            <Button onClick={() => setLibrary(true)}>
+              <EggIcon /> Egg library
+            </Button>
+            <Button variant="primary" onClick={() => (setName(''), setDesc(''), setOpen(true))}>
+              <Plus /> New nest
+            </Button>
+          </>
         }
       />
+      <EggLibrary open={library} onClose={() => setLibrary(false)} />
       <ErrorBlock error={error} retry={reload} />
       <Panel flush>
         {loading && !data ? (
