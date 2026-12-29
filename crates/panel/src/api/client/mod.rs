@@ -15,7 +15,7 @@ mod files;
 pub mod hashids;
 mod network;
 mod schedules;
-mod servers;
+pub mod servers;
 pub mod sshkey;
 mod subusers;
 mod transform;
@@ -88,6 +88,7 @@ pub fn routes() -> Router<AppState> {
         .route("/backups/{backup}/restore", post(backups::restore))
         .route("/startup", get(servers::startup))
         .route("/startup/variable", put(servers::startup_update))
+        .route("/startup/command", put(servers::startup_command_update))
         .route("/settings/rename", post(servers::rename))
         .route("/settings/reinstall", post(servers::reinstall))
         .route("/settings/docker-image", put(servers::docker_image))

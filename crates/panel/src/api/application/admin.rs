@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::common::*;
 use super::rules::{Rule, Validation};
 use super::transform::{one, render_db_hosts, render_mounts, Inc};
+use crate::api::client::servers::STARTUP_EDITING;
 use crate::auth::{AppResource, Auth, KEY_TYPE_APPLICATION};
 use crate::db::{set_setting, setting};
 use crate::error::{as_bool, as_i64, ApiError, ApiResult};
@@ -170,6 +171,7 @@ async fn read_settings(st: &AppState) -> ApiResult<Value> {
         "mail_encryption": get("mail:mailers:smtp:encryption").await?.unwrap_or_else(|| st.config.mail.encryption.clone()),
         "mail_username": get("mail:mailers:smtp:username").await?.unwrap_or_else(|| st.config.mail.username.clone()),
         "mail_driver": st.config.mail.mailer,
+        "startup_editing": get(STARTUP_EDITING).await?.unwrap_or_else(|| "code".into()),
         "eula_auto_accept": get(EULA_SETTING).await?.as_deref() == Some("true"),
         "allocation_auto_enabled": truthy_str(&alloc_enabled),
         "client_allocations_enabled": truthy_str(&alloc_enabled),
@@ -219,6 +221,7 @@ pub async fn settings_update(
         .rules("mail_username", "sometimes|nullable|string|max:191")
         .rules("mail_password", "sometimes|nullable|string|max:191")
         .rules("eula_auto_accept", "sometimes|boolean")
+        .rules("startup_editing", "sometimes|required|in:off,code,all")
         .rules("allocation_auto_enabled", "sometimes|boolean")
         .rules("client_allocations_enabled", "sometimes|boolean")
         .rules(
@@ -261,6 +264,7 @@ pub async fn settings_update(
         ("mail_username", "mail:mailers:smtp:username", 0),
         ("mail_password", "mail:mailers:smtp:password", 2),
         ("eula_auto_accept", EULA_SETTING, 1),
+        ("startup_editing", STARTUP_EDITING, 0),
         (
             "client_allocations_enabled",
             "pterodactyl:client_features:allocations:enabled",

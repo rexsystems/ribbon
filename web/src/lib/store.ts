@@ -1,11 +1,13 @@
 import { signal, effect } from '@preact/signals';
 import { http } from './http';
+import { publishLook, savedLook } from './look';
 
 export interface SiteConfig {
   name: string;
   locale: string;
   version: string;
   recaptcha: { enabled: boolean; site_key: string };
+  look?: unknown;
 }
 
 export interface User {
@@ -45,16 +47,33 @@ export function toggleTheme() {
 try {
   const mq = matchMedia('(prefers-color-scheme: light)');
   mq.addEventListener('change', (e) => {
-    if (!localStorage.getItem('rx-theme')) theme.value = e.matches ? 'light' : 'dark';
+    const mode = savedLook.peek().mode;
+    if (mode === 'system' || (mode === 'any' && !localStorage.getItem('rx-theme'))) theme.value = e.matches ? 'light' : 'dark';
   });
 } catch {
   /* old browsers */
 }
 
+/** A look can fix the panel to one theme; 'any' leaves the choice to each user. */
+export function forceMode(mode: string) {
+  let t: string | null = mode;
+  try {
+    if (mode === 'any') t = localStorage.getItem('rx-theme');
+  } catch {
+    /* private mode */
+  }
+  if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  theme.value = t as Theme;
+}
+
 export async function loadConfig() {
   try {
     const c = await http.get<Partial<SiteConfig>>('/api/ribbon/config');
-    if (c && typeof c === 'object') config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
+    if (c && typeof c === 'object') {
+      config.value = { ...config.value, ...c, recaptcha: { ...config.value.recaptcha, ...(c.recaptcha || {}) } };
+      publishLook(c.look);
+      forceMode(savedLook.peek().mode);
+    }
   } catch {
     /* backend without the Ribbon config route (e.g. stock Pterodactyl): keep defaults */
   }

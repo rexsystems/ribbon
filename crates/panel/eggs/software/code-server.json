@@ -35,7 +35,7 @@
         "files": "{\n    \".config\\/code-server\\/config.yaml\": {\n        \"parser\": \"file\",\n        \"find\": {\n            \"password\": \"password: {{server.build.env.PASSWORD}}\",\n            \"bind-addr\": \"bind-addr: 0.0.0.0:{{server.build.default.port}}\"\n        }\n    }\n}",
         "startup": "{\n    \"done\": \"HTTP server listening on\"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

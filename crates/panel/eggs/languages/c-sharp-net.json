@@ -8,7 +8,9 @@
     "name": "C# (.NET)",
     "author": "josdekurk@gmail.com",
     "description": "A generic C# (dotnet) egg that runs your C# project.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Dotnet_10": "ghcr.io/pelican-eggs/yolks:dotnet_10",
         "Dotnet_9": "ghcr.io/pelican-eggs/yolks:dotnet_9",
@@ -23,7 +25,7 @@
     "startup": "if [[ -d .git ]] && [[ {{AUTO_UPDATE}} == \"1\" ]]; then git pull; fi; cd {{PROJECT_DIR}}; dotnet restore; dotnet run --project {{PROJECT_FILE}}",
     "config": {
         "files": "{}",
-        "startup": "{\n    \"done\": [\n        \"change this text 1\",\n        \"change this text 2\"\n    ]\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "{}",
         "stop": "^C"
     },

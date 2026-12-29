@@ -40,6 +40,10 @@ pub fn routes() -> Router<AppState> {
             get(static_files).post(reset_password),
         )
         .route("/api/ribbon/config", get(site_config))
+        .route(
+            "/api/ribbon/theme/{name}",
+            get(crate::api::application::look::image),
+        )
         .route("/install.sh", get(install_script))
 }
 
@@ -123,8 +127,9 @@ async fn site_config(State(state): State<AppState>) -> ApiResult<Json<Value>> {
         .await?
         .unwrap_or_else(|| "en".into());
     let (enabled, site_key) = recaptcha_settings(&state).await?;
+    let look = crate::api::application::look::current(&state).await?;
     Ok(Json(
-        json!({ "name": name, "locale": locale, "version": ribbon_updater::VERSION, "recaptcha": { "enabled": enabled, "site_key": site_key } }),
+        json!({ "look": look, "name": name, "locale": locale, "version": ribbon_updater::VERSION, "recaptcha": { "enabled": enabled, "site_key": site_key } }),
     ))
 }
 

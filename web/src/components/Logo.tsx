@@ -1,5 +1,6 @@
 import { config } from '@/lib/store';
 import { cls } from '@/lib/format';
+import { look } from '@/lib/look';
 
 // The Ribbon mark: one ribbon band folded into an R, with swallowtail ends.
 // Drawn on a 512 grid. Colours come from --mark-* variables so it follows the theme;
@@ -12,6 +13,8 @@ const LEG = 'M238 268H310L401 384L356 381L343 424Z';
 const PLACE = 'translate(256 256) scale(1.06) translate(-268 -260)';
 
 export function Mark({ size = 28, mono, badge, class: c, title }: { size?: number; mono?: boolean; badge?: boolean; class?: string; title?: string }) {
+  const l = look.value;
+  if (l.logo && !mono && !badge) return <img class={cls('brand-img', c)} src={l.logo} alt={title || ''} style={{ height: size > 60 ? Math.min(size, l.logoSize * 3) : l.logoSize }} />;
   const band = mono ? 'currentColor' : 'var(--mark)';
   const fold = mono ? 'currentColor' : 'var(--mark-fold)';
   const tail = mono ? 'currentColor' : 'var(--mark-tail)';
@@ -30,5 +33,6 @@ export function Mark({ size = 28, mono, badge, class: c, title }: { size?: numbe
 }
 
 export function Wordmark({ class: c }: { class?: string }) {
+  if (look.value.logo && look.value.hideName) return null;
   return <span class={cls('wordmark', c)}>{config.value.name || 'Ribbon'}</span>;
 }

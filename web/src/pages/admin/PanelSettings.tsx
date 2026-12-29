@@ -16,6 +16,7 @@ const empty: Settings = {
   mail_from_address: '',
   mail_from_name: '',
   eula_auto_accept: false,
+  startup_editing: 'code',
   allocation_auto_enabled: false,
   allocation_auto_start: 25565,
   allocation_auto_end: 25665,
@@ -103,6 +104,21 @@ export default function PanelSettings() {
                 <Input label="Site key" value={v.recaptcha_site_key} onValue={f.set('recaptcha_site_key')} mono error={f.errors.recaptcha_site_key} />
                 <Input label="Secret key" type="password" value={v.recaptcha_secret_key || ''} onValue={f.set('recaptcha_secret_key')} mono placeholder="Unchanged" autoComplete="off" error={f.errors.recaptcha_secret_key} />
               </div>
+            </div>
+          </Panel>
+          <Panel title="Startup command" sub="Who may change how a server starts, besides administrators.">
+            <div class="form-grid">
+              <Select
+                aria-label="Startup command"
+                value={v.startup_editing}
+                onValue={(x) => f.set('startup_editing')(x as Settings['startup_editing'])}
+                options={[
+                  { value: 'code', label: 'Users of language servers' },
+                  { value: 'all', label: 'Users of every server' },
+                  { value: 'off', label: 'Administrators only' },
+                ]}
+                help="Language servers (Node.js, Python...) run the user's own code anyway. Users need the startup.update permission. The command only ever runs inside the server's container."
+              />
             </div>
           </Panel>
           <Panel title="Minecraft" sub="Applies to every server whose egg has the eula feature, each time it starts.">

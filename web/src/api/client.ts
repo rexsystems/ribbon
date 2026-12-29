@@ -298,6 +298,10 @@ export interface StartupInfo {
   variables: EggVariable[];
   startup_command: string;
   raw_startup_command?: string;
+  /** Ribbon only: the egg runs the user's own code. */
+  runs_code?: boolean;
+  startup_editable?: boolean;
+  default_startup_command?: string | null;
   docker_images: Record<string, string>;
 }
 export const startup = {
@@ -307,11 +311,15 @@ export const startup = {
         variables: items(r),
         startup_command: r.meta?.startup_command ?? '',
         raw_startup_command: r.meta?.raw_startup_command,
+        runs_code: r.meta?.runs_code,
+        startup_editable: r.meta?.startup_editable,
+        default_startup_command: r.meta?.default_startup_command,
         docker_images: r.meta?.docker_images || {},
       })
     ),
   setVariable: (id: string, key: string, value: string) =>
     http.put<FractalItem<EggVariable>>(`${S(id)}/startup/variable`, { key, value }).then((r) => ({ variable: r.attributes, startup: r.meta?.startup_command as string | undefined })),
+  setCommand: (id: string, startup: string | null) => http.put<{ startup_command: string; raw_startup_command: string }>(`${S(id)}/startup/command`, { startup }),
   setImage: (id: string, docker_image: string) => http.put(`${S(id)}/settings/docker-image`, { docker_image }),
   rename: (id: string, name: string, description?: string) => http.post(`${S(id)}/settings/rename`, { name, description }),
   reinstall: (id: string) => http.post(`${S(id)}/settings/reinstall`),

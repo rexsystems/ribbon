@@ -8,7 +8,9 @@
     "name": "Lua (Luvit)",
     "author": "parker@parkervcp.com",
     "description": "A generic luvit egg This will clone a git repo. It defaults to master if no branch is specified.\r\n\r\nSupports the discordia lua framework.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Debian": "ghcr.io/pelican-eggs/yolks:debian"
     },
@@ -16,9 +18,9 @@
     "startup": "./luvit {{LUA_FILE}}",
     "config": {
         "files": "[]",
-        "startup": "{\n    \"done\": \"change me\"\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "[]",
-        "stop": "^c"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

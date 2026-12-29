@@ -18,7 +18,7 @@
         "files": "{}",
         "startup": "{\n    \"done\": \"Actix runtime found; starting in Actix runtime\"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

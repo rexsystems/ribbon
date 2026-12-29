@@ -6,8 +6,10 @@ import '@xterm/xterm/css/xterm.css';
 import { Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
 import { useServer } from './context';
 import { EulaPrompt } from './EulaPrompt';
+import { AppPanel } from './AppPanel';
 import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
+import { isColor, look, textOn } from '@/lib/look';
 import { useTitle } from '@/lib/hooks';
 import { bytes, ipPort, mb, pct, uptime } from '@/lib/format';
 import { Alert, Button, Meter, PageHead } from '@/components/ui';
@@ -16,14 +18,18 @@ import { AreaChart } from '@/components/Chart';
 import { Tween } from '@/lib/motion';
 
 const POINTS = 60;
+/** The console is output only: commands are typed in the field below it. */
+const HIDE_CURSOR = '\x1b[?25l';
 
-function termTheme() {
-  const css = getComputedStyle(document.documentElement);
+function termTheme(host: Element) {
+  const css = getComputedStyle(host);
   const v = (n: string) => css.getPropertyValue(n).trim();
-  const dark = theme.value === 'dark';
+  const bg = v('--term-bg');
+  // The console can have colors of its own, dark ones in the light theme too.
+  const dark = isColor(bg) ? textOn(bg) === '#ffffff' : theme.value === 'dark';
   return {
-    background: v('--term-bg'),
-    foreground: v('--text'),
+    background: bg,
+    foreground: v('--term-fg') || v('--text'),
     cursor: v('--text-2'),
     selectionBackground: dark ? 'rgba(240,138,62,0.28)' : 'rgba(204,93,20,0.18)',
     scrollbarSliderBackground: dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.12)',
@@ -54,6 +60,7 @@ export default function Console() {
   useTitle(`${s.name} · Console`);
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const printRef = useRef<((line: string) => void) | null>(null);
   const [cpu, setCpu] = useState<number[]>([]);
   const [mem, setMem] = useState<number[]>([]);
   const [rx, setRx] = useState<number[]>([]);
@@ -65,7 +72,7 @@ export default function Console() {
   useEffect(() => {
     const term = new Terminal({
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'),
-      fontSize: 13.5,
+      fontSize: look.peek().termSize,
       lineHeight: 1.25,
       scrollback: 5000,
       convertEol: true,
@@ -74,13 +81,13 @@ export default function Console() {
       cursorBlink: false,
       cursorInactiveStyle: 'none',
       allowProposedApi: true,
-      theme: termTheme(),
+      theme: termTheme(host.current!),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host.current!);
     termRef.current = term;
-    term.write('\x1b[?25l'); // output only: commands are typed in the field below
+    term.write(HIDE_CURSOR);
     const doFit = () => {
       try {
         fit.fit();
@@ -92,22 +99,43 @@ export default function Console() {
     const ro = new ResizeObserver(doFit);
     ro.observe(host.current!);
 
-    for (const l of socket.lines) term.writeln(l);
+    // The line break goes in front of each line, not after it: an empty last row
+    // would hold the text away from the command field.
+    let empty = true;
+    const print = (l: string) => {
+      term.write(empty ? l : `\r\n${l}`);
+      empty = false;
+    };
+    const clear = () => {
+      term.reset();
+      term.write(HIDE_CURSOR);
+      empty = true;
+    };
+    printRef.current = print;
+    for (const l of socket.lines) print(l);
     const offs = [
-      socket.on('reset', () => term.clear()),
-      socket.on('console output', (...ls) => ls.forEach((l) => term.writeln(l))),
-      socket.on('install output', (...ls) => ls.forEach((l) => term.writeln(`\x1b[2m${l}\x1b[0m`))),
-      socket.on('transfer logs', (...ls) => ls.forEach((l) => term.writeln(`\x1b[2m${l}\x1b[0m`))),
-      socket.on('daemon message', (...ls) => ls.forEach((l) => term.writeln(`\x1b[1;33m[daemon]\x1b[0m ${l}`))),
-      socket.on('daemon error', (...ls) => ls.forEach((l) => term.writeln(`\x1b[1;31m[daemon]\x1b[0m ${l}`))),
-      socket.on('install started', () => term.writeln('\x1b[1;34m[install]\x1b[0m Installation started')),
-      socket.on('install completed', () => term.writeln('\x1b[1;34m[install]\x1b[0m Installation completed')),
-      socket.on('status', (st) => term.writeln(`\x1b[2m[status] Server marked as ${st}\x1b[0m`)),
+      socket.on('reset', clear),
+      socket.on('console output', (...ls) => ls.forEach((l) => print(l))),
+      socket.on('install output', (...ls) => ls.forEach((l) => print(`\x1b[2m${l}\x1b[0m`))),
+      socket.on('transfer logs', (...ls) => ls.forEach((l) => print(`\x1b[2m${l}\x1b[0m`))),
+      socket.on('daemon message', (...ls) => ls.forEach((l) => print(`\x1b[1;33m[daemon]\x1b[0m ${l}`))),
+      socket.on('daemon error', (...ls) => ls.forEach((l) => print(`\x1b[1;31m[daemon]\x1b[0m ${l}`))),
+      socket.on('install started', () => print('\x1b[1;34m[install]\x1b[0m Installation started')),
+      socket.on('install completed', () => print('\x1b[1;34m[install]\x1b[0m Installation completed')),
+      socket.on('status', (st) => print(`\x1b[2m[status] Server marked as ${st}\x1b[0m`)),
     ];
     const stopTheme = effect(() => {
       theme.value;
+      const size = look.value.termSize;
       // wait for CSS variables of the new theme
-      requestAnimationFrame(() => (term.options.theme = termTheme()));
+      requestAnimationFrame(() => {
+        if (!host.current) return;
+        term.options.theme = termTheme(host.current);
+        if (term.options.fontSize !== size) {
+          term.options.fontSize = size;
+          doFit();
+        }
+      });
     });
     return () => {
       offs.forEach((f) => f());
@@ -151,7 +179,7 @@ export default function Console() {
   const blocked = s.is_suspended || s.status === 'installing' || s.is_transferring;
 
   const power = (sig: 'start' | 'stop' | 'restart' | 'kill') => {
-    if (!socket.power(sig)) termRef.current?.writeln('\x1b[1;31m[ribbon]\x1b[0m Not connected to the node.');
+    if (!socket.power(sig)) printRef.current?.('\x1b[1;31m[ribbon]\x1b[0m Not connected to the node.');
   };
 
   return (
@@ -220,6 +248,7 @@ export default function Console() {
           />
         </div>
       </div>
+      <AppPanel />
       <div class="grid-3 mt charts">
         <div class="panel">
           <div class="chart-title">CPU</div>

@@ -16,7 +16,7 @@
     "startup": "python b3_run.py",
     "config": {
         "files": "{}",
-        "startup": "{\r\n    \"done\": \"No idea what to put here\"\r\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "{}",
         "stop": "^C"
     },

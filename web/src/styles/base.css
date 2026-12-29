@@ -6,7 +6,8 @@
   --r-lg: 12px;
   --h: 38px;
   --h-sm: 30px;
-  --topbar: 60px;
+  --bar: 60px;
+  --topbar: var(--bar);
   --sidebar: 248px;
   --fs-xs: 12.5px;
   --fs-sm: 14px;

@@ -18,7 +18,7 @@
         "files": "{}",
         "startup": "{\n    \"done\": \"Listening on\"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

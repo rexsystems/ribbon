@@ -8,7 +8,9 @@
     "name": "Rust (language)",
     "author": "ethan@ethancoward.dev",
     "description": "Creates a container that runs rust with cargo.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Rust latest": "ghcr.io/pelican-eggs/yolks:rust_latest",
         "Rust 1.60": "ghcr.io/pelican-eggs/yolks:rust_1.60",
@@ -18,7 +20,7 @@
     "startup": "if [[ -d .git ]] && [[ {{AUTO_UPDATE}} == \"1\" ]]; then git pull; fi; cargo run --release",
     "config": {
         "files": "[]",
-        "startup": "{\n    \"done\": [\n        \"change this part\"\n    ]\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "[]",
         "stop": "^C"
     },

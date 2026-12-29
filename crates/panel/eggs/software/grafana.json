@@ -18,7 +18,7 @@
         "files": "{\n    \"conf\\/defaults.ini\": {\n        \"parser\": \"ini\",\n        \"find\": {\n            \"server.http_port\": \"{{server.build.default.port}}\"\n        }\n    }\n}",
         "startup": "{\n    \"done\": \"HTTP Server Listen\"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {

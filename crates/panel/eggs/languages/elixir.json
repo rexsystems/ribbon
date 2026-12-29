@@ -8,7 +8,9 @@
     "name": "Elixir",
     "author": "mravox@proton.me",
     "description": "Elixir is a functional, concurrent, high-level general-purpose programming language that runs on the\nBEAM virtual machine, which is also used to implement the Erlang programming language.",
-    "features": null,
+    "features": [
+        "code"
+    ],
     "docker_images": {
         "Elixir Latest": "ghcr.io/pelican-eggs/yolks:elixir_latest",
         "Elixir 1.15": "ghcr.io/pelican-eggs/yolks:elixir_1.15",
@@ -20,7 +22,7 @@
     "startup": "if [[ -d .git ]] && [[ {{AUTO_UPDATE}} == \"1\" ]]; then git pull; fi; mix deps.get; mix run --no-halt",
     "config": {
         "files": "[]",
-        "startup": "{\n    \"done\": [\n        \"change this text 1\",\n        \"change this text 2\"\n    ]\n}",
+        "startup": "{\n    \"done\": \"regex:.\"\n}",
         "logs": "[]",
         "stop": "^C"
     },

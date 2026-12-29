@@ -216,6 +216,7 @@ export interface PanelSettings {
   mail_from_address: string;
   mail_from_name: string;
   eula_auto_accept: boolean;
+  startup_editing: 'off' | 'code' | 'all';
   allocation_auto_enabled: boolean;
   allocation_auto_start: number;
   allocation_auto_end: number;
@@ -333,6 +334,10 @@ export const updates = {
   start: (version?: string) => http.post<UpdateInfo>(`${A}/update`, version ? { version } : {}),
 };
 export const overview = () => http.get<any>(`${A}/overview`).then((r): Overview => r?.attributes ?? r);
+export const themeApi = {
+  save: (look: unknown) => http.put<{ look: unknown }>(`${A}/theme`, { look }).then((r) => r.look),
+  upload: (file: Blob) => http.post<{ url: string }>(`${A}/theme/images`, file, { timeout: 120000 }).then((r) => r.url),
+};
 export const settings = {
   get: () => http.get<any>(`${A}/settings`).then((r): PanelSettings => r?.attributes ?? r),
   update: (body: Partial<PanelSettings>) => http.patch<any>(`${A}/settings`, body).then((r): PanelSettings => r?.attributes ?? r),

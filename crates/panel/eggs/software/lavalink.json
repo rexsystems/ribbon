@@ -18,7 +18,7 @@
         "files": "{\n    \"application.yml\": {\n        \"parser\": \"yml\",\n        \"find\": {\n            \"server.address\": \"0.0.0.0\",\n            \"server.port\": \"{{server.build.default.port}}\"\n        }\n    }\n}",
         "startup": "{\n    \"done\": \"Started Launcher in \"\n}",
         "logs": "{}",
-        "stop": "^^C"
+        "stop": "^C"
     },
     "scripts": {
         "installation": {
