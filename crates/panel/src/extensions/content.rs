@@ -115,7 +115,7 @@ pub async fn versions(
     let info = info(&srv).await?;
     let list = source.versions(&project).await?;
     let loaders = info.software.loaders();
-    let game = info.game_version.as_deref();
+    let game = info.minecraft();
     let best = pick_version(&list, loaders, game);
     let mut names: Vec<String> = list
         .iter()
@@ -268,9 +268,7 @@ async fn identify(
             let current = source.identify(&ask).await?;
             let known: Vec<String> = current.iter().map(|(h, _)| h.clone()).collect();
             let loaders = info.software.loaders();
-            let newer = source
-                .updates(&known, loaders, info.game_version.as_deref())
-                .await?;
+            let newer = source.updates(&known, loaders, info.minecraft()).await?;
             let ids: Vec<String> = current.iter().map(|(_, v)| v.project_id.clone()).collect();
             Ok::<_, ApiError>((current, newer, source.projects(&ids).await?))
         }
@@ -292,7 +290,7 @@ async fn identify(
                 let all = source.versions(&version.project_id).await;
                 update = all.ok().and_then(|mut l| {
                     l.retain(|v| channel_rank(&v.channel) <= channel_rank(&version.channel));
-                    let game = info.game_version.as_deref();
+                    let game = info.minecraft();
                     pick_version(&l, info.software.loaders(), game).cloned()
                 });
             }
@@ -541,12 +539,7 @@ async fn add_dependencies(
             (Some(p), _) if have.contains(p) => continue,
             (Some(p), _) => {
                 let versions = source.versions(p).await?;
-                pick_version(
-                    &versions,
-                    info.software.loaders(),
-                    info.game_version.as_deref(),
-                )
-                .cloned()
+                pick_version(&versions, info.software.loaders(), info.minecraft()).cloned()
             }
             (None, Some(v)) => Some(source.version(v).await?.0),
             // Fetch lists dependencies by name only, so the panel can't pick a project for them.

@@ -519,7 +519,7 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         None => format!("{} {version}", software.label()),
     };
     let files = Files::of(&srv);
-    let (server_id, name) = (srv.server.id, title.clone());
+    let (server_id, egg, name) = (srv.server.id, srv.server.egg_id, title.clone());
     let new_image = image.clone();
     let snap = jobs::start(
         &srv.server.uuid,
@@ -527,7 +527,8 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         title.clone(),
         false,
         move |job| async move {
-            let done = run_install(&job, &files, software, &version, dl, &jar, &name).await?;
+            let mut done = run_install(&job, &files, software, &version, dl, &jar, &name).await?;
+            done.egg = egg;
             minecraft::remember(&files.state, &files.uuid, &done).await?;
             if let Some((image, java)) = new_image {
                 switch_image(&files, server_id, &image).await?;
@@ -579,6 +580,7 @@ async fn run_install(
         build: dl.build,
         jar: jar.to_string(),
         size,
+        egg: 0,
     })
 }
 

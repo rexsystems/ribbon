@@ -161,14 +161,25 @@ pub struct Installed {
     pub build: Option<String>,
     pub jar: String,
     pub size: u64,
+    /// The egg back then: another egg means another kind of server.
+    pub egg: u32,
 }
 
 const JAR_KEY: &str = "ribbon:ext:jar:";
 
-pub async fn remembered(state: &AppState, uuid: &str) -> ApiResult<Option<Installed>> {
-    Ok(crate::db::setting(&state.db, &format!("{JAR_KEY}{uuid}"))
-        .await?
-        .and_then(|v| serde_json::from_str(&v).ok()))
+async fn remembered(state: &AppState, server: &Server) -> ApiResult<Option<Installed>> {
+    Ok(
+        crate::db::setting(&state.db, &format!("{JAR_KEY}{}", server.uuid))
+            .await?
+            .and_then(|v| serde_json::from_str::<Installed>(&v).ok())
+            .filter(|i| i.egg == server.egg_id),
+    )
+}
+
+/// What a jar or log says only counts while it matches the egg: a proxy's egg
+/// doesn't start a Paper server, whatever is left in the folder.
+fn agrees(egg: Software, found: Software) -> bool {
+    egg == Unknown || egg.is_proxy() == found.is_proxy()
 }
 
 pub async fn remember(state: &AppState, uuid: &str, jar: &Installed) -> anyhow::Result<()> {
@@ -205,7 +216,7 @@ pub async fn quick(state: &AppState, server: &Server) -> ApiResult<Option<Softwa
     let Some(sw) = from_egg(&egg.name, features.as_ref(), &server.startup) else {
         return Ok(None);
     };
-    Ok(Some(match remembered(state, &server.uuid).await? {
+    Ok(Some(match remembered(state, server).await? {
         Some(i) => i.software,
         None => sw,
     }))
@@ -273,6 +284,16 @@ pub struct Info {
     pub vars: Vec<(String, String)>,
 }
 
+impl Info {
+    /// The Minecraft version plugins and mods have to support. A proxy takes
+    /// players from any, and has a version number of its own.
+    pub fn minecraft(&self) -> Option<&str> {
+        self.game_version
+            .as_deref()
+            .filter(|_| !self.software.is_proxy())
+    }
+}
+
 /// The full picture, asking the node for the jar and the last log.
 pub async fn detect(srv: &Srv) -> ApiResult<Option<Info>> {
     let (egg, features) = egg_of(&srv.state, &srv.server).await?;
@@ -289,23 +310,32 @@ pub async fn detect(srv: &Srv) -> ApiResult<Option<Info>> {
         vars,
     };
     let node = node::Files::of(srv);
-    if let Some(i) = remembered(&srv.state, &srv.server.uuid).await? {
+    if let Some(i) = remembered(&srv.state, &srv.server).await? {
         if Some(&i.jar) == info.jar.as_ref() {
-            let same = node
-                .list("/")
-                .await?
+            let root = node.list("/").await?;
+            if root
                 .iter()
-                .any(|f| f.is_file && f.name == i.jar && f.size == i.size);
-            if same {
+                .any(|f| f.is_file && f.name == i.jar && f.size == i.size)
+            {
                 info.software = i.software;
                 info.game_version = Some(i.version);
                 info.build = i.build;
                 return Ok(Some(info));
             }
+            // Replaced since, by a reinstall or by hand.
+            let key = format!("{JAR_KEY}{}", srv.server.uuid);
+            crate::db::set_setting(&srv.state.db, &key, None).await?;
         }
     }
     if let Some(log) = node.read_head("/logs/latest.log", 64 << 10).await? {
-        let (sw, ver) = from_log(&String::from_utf8_lossy(&log));
+        let (sw, mut ver) = from_log(&String::from_utf8_lossy(&log));
+        let sw = match sw {
+            Some(s) if !agrees(guess, s) => {
+                ver = None;
+                None
+            }
+            s => s,
+        };
         if let Some(sw) = sw {
             info.software = sw;
         } else if ver.is_some() && info.software == Unknown {
@@ -437,6 +467,26 @@ mod tests {
         assert_eq!(pick("ghcr.io/x:java_21", None, "1.16.5"), Some(16));
         assert_eq!(pick("custom/image:latest", Some(21), "1.21.4"), None);
         assert_eq!(pick("ghcr.io/x:java_21", Some(30), "27.1"), None);
+    }
+
+    #[test]
+    fn proxies_have_no_minecraft_version() {
+        let info = |software| Info {
+            software,
+            game_version: Some("4.4.1".into()),
+            build: None,
+            jar: None,
+            vars: vec![],
+        };
+        assert_eq!(info(Velocity).minecraft(), None);
+        assert_eq!(info(Paper).minecraft(), Some("4.4.1"));
+    }
+
+    #[test]
+    fn the_egg_decides_proxy_or_server() {
+        assert!(agrees(Paper, Fabric) && agrees(Velocity, Waterfall));
+        assert!(!agrees(Velocity, Paper) && !agrees(Paper, Velocity));
+        assert!(agrees(Unknown, Velocity));
     }
 
     #[test]

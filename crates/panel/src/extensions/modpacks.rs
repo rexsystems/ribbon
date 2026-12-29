@@ -490,6 +490,7 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         clean_mods: input.boolean("clean_mods"),
         optional: input.boolean("optional"),
         loader: input.boolean("loader"),
+        egg: srv.server.egg_id,
     };
     let files = Files::of(&srv);
     let id = v.id.clone();
@@ -529,6 +530,7 @@ struct Options {
     clean_mods: bool,
     optional: bool,
     loader: bool,
+    egg: u32,
 }
 
 async fn clear_staging(files: &Files) {
@@ -640,6 +642,7 @@ async fn run_install(
                     build: Some(loader.clone()),
                     jar: jar.clone(),
                     size,
+                    egg: opts.egg,
                 },
             )
             .await?;
