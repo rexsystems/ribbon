@@ -80,6 +80,8 @@ export interface Node {
   disk_overallocate: number;
   upload_size: number;
   daemon_listen: number;
+  /** Ribbon only, present when set: the daemon listens on 127.0.0.1 and this port. */
+  daemon_local_port?: number;
   daemon_sftp: number;
   daemon_base: string;
   created_at: string;

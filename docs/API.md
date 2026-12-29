@@ -60,6 +60,7 @@ can call them.
 | GET / PATCH | `/api/application/settings` | `{ "app_name", "locale", "require_2fa" (0 none, 1 admins, 2 all), "recaptcha_enabled", "recaptcha_site_key", "recaptcha_secret_key" (write only), "mail_from_address", "mail_from_name", "allocation_auto_enabled", "allocation_auto_start", "allocation_auto_end", "client_allocations_enabled" }` |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
 | DELETE | `/api/application/api-keys/{identifier}` | |
+| POST / PATCH | `/api/application/nodes[/{id}]` | Pterodactyl's route with one extra optional field, `daemon_local_port` (1-65535, null removes it), for a node behind Cloudflare Tunnel or a proxy on the same machine. With `behind_proxy` on, the node's configuration then has `api.host` 127.0.0.1 and this port, while the panel and browsers keep using `daemon_listen` (443). Node objects include the field only when it is set |
 | GET | `/api/application/nodes/{id}/system` | live node info from the daemon `{ "online": true, "version", "kernel_version", "architecture", "os", "cpu_count" }` |
 | POST | `/api/application/nodes/{id}/reset-token` | new daemon token, returns the new configuration |
 | GET / POST | `/api/application/database-hosts` | `object: database_host`; POST `{ "name", "host", "port", "username", "password", "node_id": null }` |

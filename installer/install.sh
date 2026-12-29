@@ -547,7 +547,7 @@ install_node() {
     if [ "$LOCAL_ONLY" = 1 ]; then
       ok "ribbon-wings listens on http://127.0.0.1:$np (only reachable from this machine)"
       printf '\n  Point a second tunnel hostname (e.g. node.example.com) at:  http://127.0.0.1:%s\n' "$np"
-      printf '  In the panel, set the node to that FQDN, SSL on, Behind a proxy on, daemon port 443.\n'
+      printf '  In the panel (node > Settings), set that FQDN and turn on "Cloudflare Tunnel, or a proxy on the node itself".\n'
       printf '  Keep the SFTP port (2022) and your game ports open: they do not go through the tunnel.\n\n'
     fi
   elif [ ! -f /etc/pterodactyl/config.yml ]; then

@@ -60,6 +60,11 @@ curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.
   | bash -s -- --panel --local-only --domain panel.example.com
 ```
 
+A node behind a tunnel: turn on **Cloudflare Tunnel, or a proxy on the node
+itself** in the node's settings. The panel and browsers then use port 443, the
+daemon listens on `127.0.0.1:8080` (or the port you pick), and the tunnel points
+there. SFTP and game ports don't go through the tunnel.
+
 `install.sh --help` lists every option. Downloads are checked against the
 release's `SHA256SUMS`. `--from-source` builds from this repository instead.
 

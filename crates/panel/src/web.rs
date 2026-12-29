@@ -29,11 +29,16 @@ struct Assets;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/sanctum/csrf-cookie", get(csrf_cookie))
-        .route("/auth/login", post(login))
+        // These paths are pages of the web UI too: opened directly, reloaded or
+        // reached after signing out, a GET has to serve the UI, not a 405.
+        .route("/auth/login", get(static_files).post(login))
         .route("/auth/login/checkpoint", post(checkpoint))
         .route("/auth/logout", post(logout))
-        .route("/auth/password", post(forgot_password))
-        .route("/auth/password/reset", post(reset_password))
+        .route("/auth/password", get(static_files).post(forgot_password))
+        .route(
+            "/auth/password/reset",
+            get(static_files).post(reset_password),
+        )
         .route("/api/ribbon/config", get(site_config))
         .route("/install.sh", get(install_script))
 }

@@ -186,6 +186,7 @@ fn validation(body: &Value) -> Validation<'_> {
         )
         .rules("daemon_sftp", "required|numeric|between:1,65535")
         .rules("daemon_listen", "required|numeric|between:1,65535")
+        .rules("daemon_local_port", "nullable|integer|between:1,65535")
         .rules("maintenance_mode", "boolean")
         .rules("upload_size", "int|min:1")
         .attribute("daemon_base", "Daemon Base Path")
@@ -241,6 +242,17 @@ fn node_values(body: &Value, current: Option<&Node>) -> Vec<(&'static str, Value
     v
 }
 
+/// Ribbon: save `daemon_local_port` if the request has it (null removes it).
+async fn save_local_port(st: &AppState, node: &Node, body: &Value) -> ApiResult<()> {
+    let Some(v) = body.get("daemon_local_port") else {
+        return Ok(());
+    };
+    let port = as_i64(v)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p > 0);
+    svc::set_local_port(&st.db, node, port).await
+}
+
 fn bind_values<'q>(
     mut q: sqlx::query::Query<'q, sqlx::MySql, sqlx::mysql::MySqlArguments>,
     vals: &'q [(&'static str, Value)],
@@ -276,6 +288,7 @@ pub async fn store(
         .await?;
     let id = res.last_insert_id() as u32;
     let node = find(&st, &id.to_string()).await?;
+    save_local_port(&st, &node, &body).await?;
     let mut out = one(render_nodes(
         &st,
         &auth,
@@ -314,6 +327,7 @@ pub async fn update(
         .execute(&st.db)
         .await?;
     let updated = find(&st, &id).await?;
+    save_local_port(&st, &updated, &body).await?;
     push_configuration(&st, &node, &updated).await?;
     Ok(ok(one(render_nodes(
         &st,
@@ -331,10 +345,19 @@ async fn push_configuration(st: &AppState, old: &Node, updated: &Node) -> ApiRes
     let config = svc::configuration_for(st, updated).await?;
     let mut via = old.clone();
     via.fqdn = updated.fqdn.clone();
-    if let Err(e) = Wings::new(st, &via)
+    let mut res = Wings::new(st, &via)
         .json(reqwest::Method::POST, "/api/update", Some(&config))
-        .await
-    {
+        .await;
+    // The old address may never have worked (port 8080 on a Cloudflare Tunnel
+    // hostname, just corrected to 443): try the new one, still with the old token.
+    if res.is_err() && crate::wings::node_url(&via) != crate::wings::node_url(updated) {
+        via.scheme = updated.scheme.clone();
+        via.daemon_listen = updated.daemon_listen;
+        res = Wings::new(st, &via)
+            .json(reqwest::Method::POST, "/api/update", Some(&config))
+            .await;
+    }
+    if let Err(e) = res {
         tracing::warn!(error = ?e, node = old.id, "could not push the configuration to the daemon");
         return Err(display_err(
             "ConfigurationNotPersistedException",
@@ -365,6 +388,7 @@ pub async fn delete(
         .bind(node.id)
         .execute(&st.db)
         .await?;
+    svc::set_local_port(&st.db, &node, None).await?;
     Ok(no_content())
 }
 

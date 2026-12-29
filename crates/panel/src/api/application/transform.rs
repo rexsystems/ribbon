@@ -320,6 +320,7 @@ pub fn render_nodes<'a>(
     Box::pin(async move {
         let ids: Vec<u32> = nodes.iter().map(|n| n.id).collect();
         let usage = node_usage(st, &ids).await?;
+        let local_ports = crate::services::nodes::local_ports(&st.db, &nodes).await?;
         let mut out: Vec<Value> = nodes
             .iter()
             .map(|n| {
@@ -328,7 +329,12 @@ pub fn render_nodes<'a>(
                     .as_ref()
                     .and_then(|s| s.get(&n.id))
                     .map(|(a, b)| (a, b));
-                item("node", node_attrs(n, m, d, s))
+                let mut attrs = node_attrs(n, m, d, s);
+                // Ribbon only, and only when set: other nodes look exactly like Pterodactyl's.
+                if let Some(p) = local_ports.get(&n.uuid) {
+                    attrs["daemon_local_port"] = json!(p);
+                }
+                item("node", attrs)
             })
             .collect();
         if inc.has("allocations") {

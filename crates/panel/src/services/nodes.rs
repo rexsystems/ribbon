@@ -2,11 +2,13 @@
 //! and allocation parsing (IPs, CIDR blocks and port ranges, with
 //! Pterodactyl's limits and error messages).
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
+use crate::db::{self, Db};
 use crate::error::{ApiError, ApiResult};
 use crate::models::Node;
 use crate::state::AppState;
@@ -20,17 +22,67 @@ pub const PORT_FLOOR: u32 = 1024;
 pub const PORT_CEIL: u32 = 65535;
 pub const PORT_RANGE_LIMIT: u32 = 1000;
 
+/// Where the port a node's daemon listens on locally is kept, when it differs
+/// from the public one. In `settings` (not a `nodes` column), so the schema
+/// stays Pterodactyl's.
+fn local_port_key(uuid: &str) -> String {
+    format!("ribbon:node:{uuid}:local_port")
+}
+
+/// Local daemon ports by node uuid, for the nodes that have one.
+pub async fn local_ports(db: &Db, nodes: &[Node]) -> ApiResult<HashMap<String, u16>> {
+    if nodes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let sql = format!(
+        "SELECT `key`, value FROM settings WHERE `key` IN ({})",
+        vec!["?"; nodes.len()].join(", ")
+    );
+    let mut q = sqlx::query_as::<_, (String, String)>(&sql);
+    for n in nodes {
+        q = q.bind(format!("settings::{}", local_port_key(&n.uuid)));
+    }
+    let found: HashMap<String, String> = q.fetch_all(db).await?.into_iter().collect();
+    Ok(nodes
+        .iter()
+        .filter_map(|n| {
+            let v = found.get(&format!("settings::{}", local_port_key(&n.uuid)))?;
+            Some((n.uuid.clone(), v.parse().ok().filter(|p| *p > 0)?))
+        })
+        .collect())
+}
+
+pub async fn set_local_port(db: &Db, node: &Node, port: Option<u16>) -> ApiResult<()> {
+    let value = port.map(|p| p.to_string());
+    db::set_setting(db, &local_port_key(&node.uuid), value.as_deref()).await?;
+    Ok(())
+}
+
 /// The daemon configuration, key for key what Pterodactyl's `Node::getConfiguration()` returns.
-pub fn configuration(node: &Node, token: &str, allowed_mounts: Vec<String>, remote: &str) -> Value {
+///
+/// `local_port` is for a node behind a tunnel or proxy on the same machine:
+/// the panel and browsers use `daemon_listen` (443), the daemon itself listens
+/// on 127.0.0.1 and this port.
+pub fn configuration(
+    node: &Node,
+    token: &str,
+    allowed_mounts: Vec<String>,
+    remote: &str,
+    local_port: Option<u16>,
+) -> Value {
     let fqdn = node.fqdn.to_lowercase();
+    let (host, port) = match local_port {
+        Some(p) if node.behind_proxy => ("127.0.0.1", p),
+        _ => ("0.0.0.0", node.daemon_listen),
+    };
     json!({
         "debug": false,
         "uuid": node.uuid,
         "token_id": node.daemon_token_id,
         "token": token,
         "api": {
-            "host": "0.0.0.0",
-            "port": node.daemon_listen,
+            "host": host,
+            "port": port,
             "ssl": {
                 "enabled": !node.behind_proxy && node.scheme == "https",
                 "cert": format!("/etc/letsencrypt/live/{fqdn}/fullchain.pem"),
@@ -55,7 +107,10 @@ pub async fn configuration_for(state: &AppState, node: &Node) -> ApiResult<Value
         .await?;
     let token = crate::wings::node_token(state, node)?;
     let remote = state.config.app_url.trim_end_matches('/').to_string();
-    Ok(configuration(node, &token, mounts, &remote))
+    let local_port = local_ports(&state.db, std::slice::from_ref(node))
+        .await?
+        .remove(&node.uuid);
+    Ok(configuration(node, &token, mounts, &remote, local_port))
 }
 
 /// A fresh daemon token pair: (token id, encrypted token).
@@ -320,7 +375,7 @@ mod tests {
 
     #[test]
     fn configuration_shape() {
-        let node = Node {
+        let mut node = Node {
             id: 1,
             uuid: "u".into(),
             public: 1,
@@ -349,7 +404,11 @@ mod tests {
             "secret",
             vec!["/mnt".into()],
             "https://panel.example.com",
+            // Only used behind a proxy.
+            Some(9000),
         );
+        assert_eq!(c["api"]["host"], "0.0.0.0");
+        assert_eq!(c["api"]["port"], 8080);
         assert_eq!(c["api"]["ssl"]["enabled"], true);
         assert_eq!(
             c["api"]["ssl"]["cert"],
@@ -372,5 +431,17 @@ mod tests {
                 "remote"
             ]
         );
+
+        // Cloudflare Tunnel: public port 443, daemon on 127.0.0.1:8080 without TLS.
+        node.behind_proxy = true;
+        node.daemon_listen = 443;
+        let c = configuration(&node, "s", vec![], "https://panel.example.com", Some(8080));
+        assert_eq!(c["api"]["host"], "127.0.0.1");
+        assert_eq!(c["api"]["port"], 8080);
+        assert_eq!(c["api"]["ssl"]["enabled"], false);
+        // Without the option, a proxied node gets what Pterodactyl sends.
+        let c = configuration(&node, "s", vec![], "https://panel.example.com", None);
+        assert_eq!(c["api"]["host"], "0.0.0.0");
+        assert_eq!(c["api"]["port"], 443);
     }
 }

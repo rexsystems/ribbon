@@ -4,7 +4,7 @@ import { Plus, HardDrive, Trash2, RefreshCw, KeyRound } from 'lucide-preact';
 import { nodes as api, locations as locApi, apiKeys, Node, AdminAllocation } from '@/api/admin';
 import { rel, relOne } from '@/api/fractal';
 import { useApi, useTitle, invalidate } from '@/lib/hooks';
-import { ApiError } from '@/lib/http';
+import { ApiError, errorMessage } from '@/lib/http';
 import { toast } from '@/lib/toast';
 import { mb, cls } from '@/lib/format';
 import { toYaml } from '@/lib/yaml';
@@ -111,6 +111,8 @@ type NodeFormValues = {
   disk_overallocate: string;
   upload_size: string;
   daemon_listen: string;
+  tunnel: boolean;
+  daemon_local_port: string;
   daemon_sftp: string;
 };
 
@@ -131,6 +133,8 @@ function toForm(n?: Node): NodeFormValues {
     disk_overallocate: String(n?.disk_overallocate ?? 0),
     upload_size: String(n?.upload_size ?? 100),
     daemon_listen: String(n?.daemon_listen ?? 8080),
+    tunnel: !!n?.behind_proxy && !!n.daemon_local_port,
+    daemon_local_port: String(n?.daemon_local_port ?? 8080),
     daemon_sftp: String(n?.daemon_sftp ?? 2022),
   };
 }
@@ -152,6 +156,7 @@ function fromForm(v: NodeFormValues) {
     disk_overallocate: num(v.disk_overallocate),
     upload_size: num(v.upload_size, 100),
     daemon_listen: num(v.daemon_listen, 8080),
+    daemon_local_port: v.tunnel ? num(v.daemon_local_port, 8080) : null,
     daemon_sftp: num(v.daemon_sftp, 2022),
   };
 }
@@ -167,10 +172,26 @@ function NodeForm({ node, onSaved, submitLabel }: { node?: Node; onSaved: (n: No
   const e = f.errors;
   const onSubmit = f.submit(async (vals) => {
     const body = fromForm(vals) as any;
-    const saved = node ? await api.update(node.id, body) : await api.create(body);
+    let saved: Node;
+    try {
+      saved = node ? await api.update(node.id, body) : await api.create(body);
+    } catch (err) {
+      // The panel saves the node even when it can't reach the daemon to tell it,
+      // so show what is stored now next to that error.
+      if (node && !(err instanceof ApiError && err.status === 422)) invalidate('admin:node');
+      toast(errorMessage(err), 'danger'); // the form's own message is above the fold here
+      throw err;
+    }
     invalidate('admin:nodes');
     onSaved(saved);
   });
+  // A tunnel hostname only answers on 443, whatever port the daemon uses.
+  const setTunnel = (on: boolean) =>
+    f.setValues((p) =>
+      on
+        ? { ...p, tunnel: true, behind_proxy: true, scheme: 'https', daemon_listen: '443', daemon_local_port: p.daemon_listen === '443' ? p.daemon_local_port : p.daemon_listen }
+        : { ...p, tunnel: false, daemon_listen: p.daemon_local_port }
+    );
   const ipFqdn = /^\d+\.\d+\.\d+\.\d+$/.test(v.fqdn.trim());
   return (
     <form onSubmit={onSubmit} class="stack">
@@ -203,7 +224,12 @@ function NodeForm({ node, onSaved, submitLabel }: { node?: Node; onSaved: (n: No
               {location.protocol === 'https:' && v.scheme === 'http' ? <p class="warn xs mt-sm">This panel uses HTTPS, so browsers will block a plain HTTP daemon.</p> : null}
               {ipFqdn && v.scheme === 'https' ? <p class="warn xs mt-sm">SSL certificates cannot be issued for a bare IP address.</p> : null}
             </div>
-            <Toggle checked={v.behind_proxy} onChange={f.set('behind_proxy')} label="Behind a proxy (TLS ends at the proxy, e.g. Cloudflare)" />
+            <Toggle checked={v.tunnel} onChange={setTunnel} label="Cloudflare Tunnel, or a proxy on the node itself" />
+            {v.tunnel ? (
+              <p class="faint xs">The panel and browsers connect on port {v.daemon_listen || 443}. The daemon listens on 127.0.0.1:{v.daemon_local_port || 8080}, which is where your tunnel should point.</p>
+            ) : (
+              <Toggle checked={v.behind_proxy} onChange={f.set('behind_proxy')} label="Behind another proxy (TLS ends at the proxy)" />
+            )}
             {node ? <Toggle checked={v.maintenance_mode} onChange={f.set('maintenance_mode')} label="Maintenance mode" /> : null}
           </div>
         </Panel>
@@ -215,11 +241,12 @@ function NodeForm({ node, onSaved, submitLabel }: { node?: Node; onSaved: (n: No
               <Input label="Memory over-allocation" type="number" min={-1} value={v.memory_overallocate} onValue={f.set('memory_overallocate')} error={e.memory_overallocate} addon="%" help="-1 disables the check." />
               <Input label="Total disk" type="number" min={0} value={v.disk} onValue={f.set('disk')} error={e.disk} addon="MiB" required />
               <Input label="Disk over-allocation" type="number" min={-1} value={v.disk_overallocate} onValue={f.set('disk_overallocate')} error={e.disk_overallocate} addon="%" />
-              <Input label="Daemon port" type="number" value={v.daemon_listen} onValue={f.set('daemon_listen')} error={e.daemon_listen} required />
+              <Input label={v.tunnel ? 'Public port' : 'Daemon port'} type="number" min={1} max={65535} value={v.daemon_listen} onValue={f.set('daemon_listen')} error={e.daemon_listen} required />
+              {v.tunnel ? <Input label="Local daemon port" type="number" min={1} max={65535} value={v.daemon_local_port} onValue={f.set('daemon_local_port')} error={e.daemon_local_port} required /> : null}
               <Input label="SFTP port" type="number" value={v.daemon_sftp} onValue={f.set('daemon_sftp')} error={e.daemon_sftp} required />
               <Input label="Upload limit" type="number" min={1} value={v.upload_size} onValue={f.set('upload_size')} error={e.upload_size} addon="MiB" />
             </div>
-            <p class="faint xs">If the daemon runs behind a proxy such as Cloudflare, set the daemon port to the proxy's port (for example 443).</p>
+            {v.tunnel ? <p class="faint xs">SFTP and game ports don't go through the tunnel, so keep them open on the node.</p> : v.behind_proxy ? <p class="faint xs">Set the daemon port to the one the proxy answers on (for example 443).</p> : null}
           </div>
         </Panel>
       </div>
@@ -367,6 +394,14 @@ function NodeAbout({ node }: { node: Node }) {
         ) : sys.error || sys.data?.online === false ? (
           <Alert kind="danger" title="Daemon unreachable">
             The panel could not reach the daemon at <span class="mono">{`${node.scheme}://${node.fqdn}:${node.daemon_listen}`}</span>. Check that it is running and the configuration is up to date.
+            {node.daemon_local_port ? (
+              <> Your tunnel should point to <span class="mono">http://127.0.0.1:{node.daemon_local_port}</span> on the node.</>
+            ) : node.scheme === 'https' && node.daemon_listen !== 443 ? (
+              <>
+                {' '}
+                If the node uses Cloudflare Tunnel, turn that on in <Link href={`/admin/nodes/${node.id}/settings`}>Settings</Link>: a tunnel only answers on port 443.
+              </>
+            ) : null}
           </Alert>
         ) : (
           <dl class="kv">
@@ -441,8 +476,10 @@ function NodeConfiguration({ node }: { node: Node }) {
   const [busy, setBusy] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const origin = location.origin;
-  // Behind a proxy (Cloudflare Tunnel, nginx on the node), the daemon listens on 127.0.0.1:8080.
-  const local = node.behind_proxy;
+  // With a local port set, the panel's configuration already has the address.
+  // Other proxied nodes keep listening on 127.0.0.1:8080.
+  const localPort = node.behind_proxy ? node.daemon_local_port ?? 8080 : null;
+  const local = node.behind_proxy && !node.daemon_local_port;
   const configure = token ? `ribbon-wings configure --panel-url ${origin} --token ${token} --node ${node.id}${local ? ' --listen 127.0.0.1:8080' : ''}` : '';
   // The script comes from the GitHub release, not this panel: a CDN bot check in
   // front of the panel would otherwise hand bash an HTML page.
@@ -479,7 +516,7 @@ function NodeConfiguration({ node }: { node: Node }) {
                     <CodeBox text={install} />
                     <span class="help">
                       Run as root (or put sudo in front of bash). Installs Docker and the daemon, then configures it.
-                      {local ? ' Behind a proxy, the daemon listens on 127.0.0.1:8080: point your tunnel or proxy there.' : ''}
+                      {localPort ? ` The daemon listens on 127.0.0.1:${localPort}: point your tunnel or proxy to http://127.0.0.1:${localPort}.` : ''}
                     </span>
                   </div>
                 </>

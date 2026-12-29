@@ -181,7 +181,9 @@ impl Limits {
             memory: self.bounded_memory_limit(cfg),
             memory_reservation: self.memory_limit * 1024 * 1024,
             memory_swap: self.converted_swap(cfg),
-            oom_kill_disable: self.oom_disabled,
+            // cgroup v2 can't turn the OOM killer off: Docker drops the option
+            // with a warning, Podman refuses to start the container.
+            oom_kill_disable: self.oom_disabled && !cgroup_v2(),
             pids_limit: cfg.docker.container_pid_limit,
             blkio_weight: if blkio_weight_supported() {
                 Some(self.io_weight)
@@ -245,8 +247,12 @@ impl Resources {
     }
 }
 
+fn cgroup_v2() -> bool {
+    std::fs::metadata("/sys/fs/cgroup/cgroup.controllers").is_ok()
+}
+
 fn blkio_weight_supported() -> bool {
-    if std::fs::metadata("/sys/fs/cgroup/cgroup.controllers").is_err() {
+    if !cgroup_v2() {
         return true;
     }
     [
