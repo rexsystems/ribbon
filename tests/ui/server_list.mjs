@@ -76,7 +76,7 @@ const describe = (page) =>
       if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
     }
     const main = document.querySelector('.container') ?? document.querySelector('.content');
-    const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true], .studio-bar') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+    const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true], .studio-bar, .arr-bar') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
     const name = (el) => `${(el.textContent || '').trim().slice(0, 30)} (${el.className})`;
     const rects = texts.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); const c = el.closest('.truncate')?.getBoundingClientRect(); return { el, l: r.left, r: Math.min(r.right, c?.right ?? 1e9), t: r.top, b: r.bottom }; }).slice(0, 400);
     for (let i = 0; i < rects.length; i++)
@@ -282,11 +282,12 @@ try {
     const touch = (type, tx, ty) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tx, y: ty }] });
     const order = await groups(phone);
     const [, one, two] = order[0];
+    // Up to the edge of the screen, where the page scrolls along until the first one is there.
+    await phone.locator(row(two)).evaluate((el) => el.scrollIntoView({ block: 'center' }));
     [x, y] = await mid(phone, `${row(two)} .arr-grip`);
-    [tx, ty] = await front(phone, one);
     await touch('touchStart', x, y);
-    for (let i = 1; i <= 8; i++) await touch('touchMove', x + ((tx - x) * i) / 8, y + ((ty - y) * i) / 8);
-    await phone.waitForTimeout(100);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x, y + ((80 - y) * i) / 8);
+    await phone.waitForTimeout(1200);
     await shot(phone, `drag-${view}-phone`);
     await touch('touchEnd');
     await phone.waitForTimeout(300);
@@ -327,9 +328,10 @@ try {
   const heads = await pc.$$eval('.arr-head', (els) => els.map((e) => e.getBoundingClientRect().bottom));
   await pc.mouse.move(gx, heads.at(-1) + 4, { steps: 4 });
   await pc.waitForTimeout(80);
+  const state = await pc.evaluate(() => [scrollY, document.querySelector('.arr').className, document.querySelector('.arr-line')?.style.cssText, document.querySelector('.arr-ghost')?.style.transform]);
   await shot(pc, 'drag-group-pc');
   await pc.mouse.up();
-  check('and with the mouse', (await groups(pc)).at(-1)[0] === g0[0][0], (await groups(pc)).map((g) => g[0]));
+  check('and with the mouse', (await groups(pc)).at(-1)[0] === g0[0][0], [(await groups(pc)).map((g) => g[0]), gx, gy, heads, state]);
   const lastOne = (await groups(pc))[1].at(-1);
   await pc.locator(`${row(lastOne)} .arr-grip`).focus();
   await pc.keyboard.press('Home');
