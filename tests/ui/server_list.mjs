@@ -216,6 +216,8 @@ try {
   const groups = (page) => page.$$eval('.arr .srv-group', (gs) => gs.map((g) => [g.querySelector('.arr-name')?.value ?? g.querySelector('.arr-name')?.textContent ?? '', ...[...g.querySelectorAll('.arr-cell .srv-name')].map((n) => n.textContent)]));
   const box = (page, sel) => page.locator(sel).first().boundingBox();
   const mid = async (page, sel) => { const b = await box(page, sel); return [b.x + b.width / 2, b.y + b.height / 2, b]; };
+  /** Waits until the page has stood still for ten frames. */
+  const still = (page) => page.evaluate(() => new Promise((done) => { let at = scrollY, n = 0; const look = () => { n = scrollY === at ? n + 1 : 0; at = scrollY; n > 10 ? done() : requestAnimationFrame(look); }; look(); }));
   const row = (n) => `.arr-cell:has(.srv-name:text-is("${n}"))`;
   const arranging = async (page, on) => {
     await page.locator('.srv-bar .switch').click();
@@ -306,7 +308,8 @@ try {
     await touch('touchStart', x, y);
     for (let i = 1; i <= 8; i++) await touch('touchMove', x, y - i * 25);
     await touch('touchEnd');
-    await phone.waitForTimeout(250);
+    // It glides on for a while, and a tap during that only stops it, as on any phone.
+    await still(phone);
     check(`${view}: a finger on a server scrolls`, JSON.stringify(await groups(phone)) === was && (await phone.evaluate(() => scrollY)) > from + 20, [from, await phone.evaluate(() => scrollY)]);
     await phone.locator(row(two)).tap();
     check(`${view}: a tap picks`, (await phone.locator('.arr-cell.picked').count()) === 1);

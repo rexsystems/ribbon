@@ -1022,7 +1022,10 @@ impl DockerEnvironment {
             if self.state() == ProcessState::Offline {
                 break;
             }
-            if let (Some(read), Some(pre)) = (&v.read, &v.preread) {
+            if uptime <= 0 {
+                // Polling begins a moment before the container does.
+                uptime = self.uptime().await;
+            } else if let (Some(read), Some(pre)) = (&v.read, &v.preread) {
                 if let (Ok(r), Ok(p)) = (
                     chrono::DateTime::parse_from_rfc3339(read),
                     chrono::DateTime::parse_from_rfc3339(pre),

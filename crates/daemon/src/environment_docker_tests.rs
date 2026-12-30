@@ -68,7 +68,7 @@ struct Game {
     docker: Docker,
     lines: Arc<Mutex<Vec<String>>>,
     states: Arc<Mutex<Vec<ProcessState>>>,
-    stats: Arc<std::sync::atomic::AtomicUsize>,
+    stats: Arc<Mutex<Vec<Stats>>>,
     dir: std::path::PathBuf,
 }
 
@@ -102,12 +102,8 @@ impl Game {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let env = DockerEnvironment::new(
             id,
-            Docker::connect_with_http(
-                &format!("tcp://{}", proxy.addr),
-                120,
-                bollard::API_DEFAULT_VERSION,
-            )
-            .unwrap(),
+            // Like the daemon's own client it names no API version, so any Docker will do.
+            Docker::connect_with_host(&format!("tcp://{}", proxy.addr)).unwrap(),
             SharedConfig::new(cfg, Default::default(), "config.yml".into()),
             EnvSettings {
                 mounts: vec![MountSpec {
@@ -132,7 +128,7 @@ impl Game {
         );
         let lines = Arc::new(Mutex::new(vec![]));
         let states = Arc::new(Mutex::new(vec![]));
-        let stats = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stats = Arc::new(Mutex::new(vec![]));
         let (l, s, n, e) = (lines.clone(), states.clone(), stats.clone(), env.clone());
         // What the server does with these events, in short.
         tokio::spawn(async move {
@@ -146,9 +142,7 @@ impl Game {
                         l.lock().push(line);
                     }
                     EnvEvent::State(st) => s.lock().push(st),
-                    EnvEvent::Stats(_) => {
-                        n.fetch_add(1, Ordering::SeqCst);
-                    }
+                    EnvEvent::Stats(st) => n.lock().push(st),
                     _ => {}
                 }
             }
@@ -251,9 +245,39 @@ async fn real_docker_console_comes_back_every_time() {
         "the same process as before"
     );
     assert!(!g.states.lock().contains(&ProcessState::Offline));
-    let before = g.stats.load(Ordering::SeqCst);
-    g.until("statistics", || g.stats.load(Ordering::SeqCst) > before + 1)
+    let before = g.stats.lock().len();
+    g.until("statistics", || g.stats.lock().len() > before + 1)
         .await;
+}
+
+/// The first statistics come right after the start, and already say how long it runs.
+#[ignore = "needs Docker"]
+#[tokio::test(flavor = "multi_thread")]
+async fn real_docker_uptime_from_the_first_statistics() {
+    let g = Game::new("uptime").await;
+    for _ in 0..3 {
+        g.stats.lock().clear();
+        g.start().await;
+        let used = |s: &Stats| s.memory_bytes > 0;
+        g.until("statistics", || {
+            g.stats.lock().iter().filter(|s| used(s)).count() >= 3
+        })
+        .await;
+        let started = chrono::DateTime::parse_from_rfc3339(&g.container().await.2).unwrap();
+        let real = (chrono::Utc::now() - started.to_utc()).num_milliseconds();
+        let said: Vec<i64> = g
+            .stats
+            .lock()
+            .iter()
+            .filter(|s| used(s))
+            .map(|s| s.uptime)
+            .collect();
+        assert!(said.iter().all(|&ms| ms > 0), "{said:?}, really {real}");
+        assert!(said.is_sorted(), "{said:?}");
+        let last = *said.last().unwrap();
+        assert!((real - last).abs() < 2500, "{said:?}, really {real}");
+        g.env.terminate("SIGKILL").await.unwrap();
+    }
 }
 
 #[ignore = "needs Docker"]

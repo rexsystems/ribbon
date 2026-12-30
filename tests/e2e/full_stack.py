@@ -20,6 +20,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -349,6 +350,16 @@ def file_progress(h, client, ident, volume):
     op, seen = watch("extract", st, body)
     check("extract: checks the size first, then extracts, and both move", moves(seen, True) and moves(seen), (op, seen[:40], len(seen)))
     check("extract: done, all files are back", op.get("state") == "done" and all(os.path.getsize(f"{volume}/big/sub/{i}.bin") == 48 << 20 for i in range(4)), op)
+
+    # Small as an archive, but more than the server's 512 MB once extracted.
+    with tarfile.open(f"{volume}/huge.tar.gz", "w:gz", compresslevel=1) as t, open("/dev/zero", "rb") as zeros:
+        info = tarfile.TarInfo("huge.bin")
+        info.size = 600 << 20
+        t.addfile(info, zeros)
+    st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": "huge.tar.gz", "background": True}, key=client)
+    op, _ = watch("extract of more than fits", st, body)
+    check("extract of more than fits: says so, and leaves nothing behind", op.get("state") == "failed" and "disk space" in (op.get("error") or "") and not os.path.exists(f"{volume}/huge.bin"), op)
+    os.remove(f"{volume}/huge.tar.gz")
 
     st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": "e2e.txt", "background": True}, key=client)
     op, _ = watch("extract of a text file", st, body)
