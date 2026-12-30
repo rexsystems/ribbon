@@ -1,5 +1,5 @@
 import { ComponentChildren } from 'preact';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Link, useLocation, useRoute } from 'wouter-preact';
 import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check, CircleAlert, Info, Sparkles } from 'lucide-preact';
 import { config, theme, toggleTheme, user } from '@/lib/store';
@@ -38,13 +38,35 @@ export function Brand({ size = 30 }: { size?: number }) {
 export function SiteNotice() {
   const { notice, noticeKind, noticeLink } = look.value;
   const [closed, setClosed] = useState(() => localStorage.getItem('rx-notice'));
-  if (!notice || closed === notice) return null;
+  const shown = !!notice && closed !== notice;
+  const strip = useRef<HTMLDivElement>(null);
+  // It scrolls away with the page: --notice is how much of it is in view, for what is fixed under the top bar.
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!shown || !el) return;
+    const root = document.documentElement;
+    let last = -1;
+    const measure = () => {
+      const height = Math.max(0, el.getBoundingClientRect().bottom);
+      if (height !== last) root.style.setProperty('--notice', `${(last = height)}px`);
+    };
+    measure();
+    const size = new ResizeObserver(measure);
+    size.observe(el);
+    addEventListener('scroll', measure, { passive: true });
+    return () => {
+      size.disconnect();
+      removeEventListener('scroll', measure);
+      root.style.removeProperty('--notice');
+    };
+  }, [shown]);
+  if (!shown) return null;
   const close = () => {
     localStorage.setItem('rx-notice', notice);
     setClosed(notice);
   };
   return (
-    <div class={cls('site-notice', noticeKind)} role="status">
+    <div class={cls('site-notice', noticeKind)} role="status" ref={strip}>
       <span>
         {notice}{' '}
         {noticeLink ? (
