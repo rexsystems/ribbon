@@ -2,7 +2,7 @@
 // and many servers, on a computer and a phone, dark and light; and arranging with the mouse,
 // a finger and the keyboard. Pictures go to $OUT (default /tmp/ribbon-ui).
 //
-//     cd web && npm ci && npm i --no-save playwright-core && node ../tests/ui/server_list.mjs
+//     cd web && npm ci && npm run build && npm i --no-save playwright-core && node ../tests/ui/server_list.mjs
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -31,7 +31,7 @@ async function panel(servers, groups) {
   const api = port++;
   const ui = port++;
   run(['dev/mock-server.mjs'], { MOCK_PORT: String(api), MOCK_AUTOLOGIN: '1', MOCK_SERVERS: String(servers), ...(groups ? { MOCK_GROUPS: '1' } : {}) });
-  run(['node_modules/vite/bin/vite.js', '--port', String(ui), '--strictPort', '--host', '127.0.0.1'], { RIBBON_API: `http://127.0.0.1:${api}` });
+  run(['node_modules/vite/bin/vite.js', 'preview', '--port', String(ui), '--strictPort', '--host', '127.0.0.1'], { RIBBON_API: `http://127.0.0.1:${api}` });
   return up(`http://127.0.0.1:${ui}/`);
 }
 

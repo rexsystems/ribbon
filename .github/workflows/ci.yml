@@ -69,6 +69,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm run build
       # The runner has Chrome; this only drives it.
       - run: npm i --no-save playwright-core@1
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/server_list.mjs
