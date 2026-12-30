@@ -4,6 +4,7 @@
 //
 //     cd web && npm ci && npm run build && npm i --no-save playwright-core && node ../tests/ui/server_list.mjs
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -158,6 +159,15 @@ try {
   check('details on a phone: they open under the row', (await small.locator('.sv-side').isVisible()) === false && Math.abs(inline.y - rowBox.y - rowBox.height) < 2 && inline.width > 340, [rowBox, inline]);
   await small.context().close();
 
+  const sits = async (page, name) => {
+    const bad = await layout(page);
+    check(`${name}: everything fits`, !bad.length, bad);
+    const d = await describe(page);
+    check(`${name}: no text runs into another`, !d.overlaps.length, d.overlaps);
+    console.log(`INFO ${name} ${JSON.stringify(d)}`);
+    await shot(page, name);
+  };
+
   // Only the theme studio changes the look, for everyone.
   const own = await panel(3);
   const admin = await open(own, 'pc');
@@ -176,24 +186,29 @@ try {
   }
   const [opts, prev] = [await admin.locator('.studio-panel').boundingBox(), await admin.locator('.studio-preview').boundingBox()];
   check('studio: the preview is right under the choice', prev.y - opts.y - opts.height < 30, [opts, prev]);
+  const stats = admin.locator('.studio-panel .switch', { hasText: 'Stats bar' });
+  check('studio: the stats bar is on, and in the preview', (await stats.locator('input').isChecked()) && (await admin.locator('.studio-preview .sv-sum').isVisible()));
+  await stats.click();
+  check('studio: switched off, it leaves the preview', (await admin.locator('.studio-preview .sv-sum').count()) === 0);
   await admin.locator('.studio-preview .sv-pick').nth(2).click();
   check('studio: the preview works', (await about(admin, '.studio-preview .sv-side')) === 'Discord bot');
   await admin.locator('.studio-preview .sv-side .btn.primary').click();
   check('studio: but does not leave the studio', admin.url().endsWith('/admin/theme'), admin.url());
   const other = await open(own, 'phone');
-  check('others keep the old look until it is published', (await other.locator('.sv-card').count()) === 3);
+  check('others keep the old look until it is published', (await other.locator('.sv-card').count()) === 3 && (await other.locator('.sv-sum').isVisible()));
   await admin.getByRole('button', { name: 'Publish' }).click();
   await admin.waitForSelector('.studio-bar', { state: 'detached' });
   await other.reload();
   await other.waitForSelector('.sv-pick');
-  check('published: everyone sees it', (await other.locator('.sv-pick').count()) === 3);
+  check('published: everyone sees it, without the stats bar', (await other.locator('.sv-pick').count()) === 3 && (await other.locator('.sv-sum').count()) === 0);
+  await sits(other, 'no-stats-phone');
   await admin.goto(`${own}admin/theme`);
   await admin.click('.studio-tabs >> text=Presets');
   await admin.click('.presets >> text=Midnight');
   await admin.click('.studio-tabs >> text=Server list');
   await admin.setViewportSize({ width: 390, height: 844 });
   check('studio on a phone: everything fits', !(await layout(admin)).length, await layout(admin));
-  check('a preset leaves it alone', (await admin.getByRole('radio', { name: 'List with details' }).getAttribute('aria-checked')) === 'true');
+  check('a preset leaves it alone', (await admin.getByRole('radio', { name: 'List with details' }).getAttribute('aria-checked')) === 'true' && !(await stats.locator('input').isChecked()));
   await Promise.all([admin.context().close(), other.context().close()]);
 
   // Arranging happens in the list itself, in every look.
@@ -210,14 +225,6 @@ try {
   const cols = (page) => page.evaluate(() => { const g = document.querySelector('.arr .sv-grid'); return g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 1; });
   /** Where to let go to put something in front of `n`. */
   const front = async (page, n) => { const b = await box(page, row(n)); return (await cols(page)) > 1 ? [b.x + b.width / 4, b.y + b.height / 2] : [b.x + b.width / 2, b.y + b.height / 4]; };
-  const sits = async (page, name) => {
-    const bad = await layout(page);
-    check(`${name}: everything fits`, !bad.length, bad);
-    const d = await describe(page);
-    check(`${name}: no text runs into another`, !d.overlaps.length, d.overlaps);
-    console.log(`INFO ${name} ${JSON.stringify(d)}`);
-    await shot(page, name);
-  };
   const ITEM = { cards: '.sv-card', rows: '.sv-row', details: '.sv-pick', compact: '.srv-line:not(.srv-line-head)' };
   const inLook = async (view) => {
     const url = await panel(12);
@@ -345,6 +352,25 @@ try {
   await arranging(pc, false);
   check('the last of all pages came first', (await pc.locator('.srv-group').nth(1).locator('.srv-name').first().textContent()) === lastOne);
   await pc.waitForTimeout(300);
+
+  // Show all: every owner with their picture, or their initials where it can't be loaded.
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  for (const works of [true, false]) {
+    const asked = new Set();
+    const ctx = await browser.newContext(SIZES.pc);
+    await ctx.addInitScript(() => localStorage.setItem('rx-show-all', '1'));
+    await ctx.route('https://gravatar.com/**', (r) => { asked.add(r.request().url()); return works ? r.fulfill({ contentType: 'image/png', body: PNG }) : r.abort(); });
+    const page = await ctx.newPage();
+    await page.goto(three);
+    await page.waitForSelector('.srv-group-head .avatar');
+    await page.waitForTimeout(900);
+    const seen = await page.$$eval('.srv-group-head', (hs) => hs.map((h) => { const a = h.querySelector('.avatar'); const i = a.querySelector('img'); const r = a.getBoundingClientRect(); return { mail: h.querySelector('.srv-group-mail').textContent.split(' · ').at(-1), text: a.textContent, picture: i ? getComputedStyle(i).opacity === '1' && i.getBoundingClientRect().width === r.width : false, size: [r.width, r.height].join() }; }));
+    const hash = (m) => createHash('md5').update(m).digest('hex');
+    if (works) check('Show all: each owner has their own Gravatar', seen.length > 1 && seen.every((s) => s.picture && s.size === '30,30' && [...asked].some((u) => u.includes(hash(s.mail)))), [seen, [...asked]]);
+    else check('Show all: initials where Gravatar is blocked', seen.length > 1 && seen.every((s) => !s.picture && /^[A-Z]{1,2}$/i.test(s.text)), seen);
+    await shot(page, `show-all-${works ? 'gravatar' : 'blocked'}`);
+    await ctx.close();
+  }
 
   // Sorting and closing.
   await pc.getByLabel('Sort by').click();

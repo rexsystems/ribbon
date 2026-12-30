@@ -1,5 +1,6 @@
 import { Server } from '@/api/client';
-import { Live } from '@/lib/serverlist';
+import { Live, Totals } from '@/lib/serverlist';
+import { isOn, Summary } from './cards';
 import { ServerItems, ServersView, WithDetails } from './views';
 
 // Made-up servers for the theme studio, so every look has something to show.
@@ -48,7 +49,21 @@ const live: Record<string, Live> = Object.fromEntries(
   })
 );
 
-export function ServersPreview({ view }: { view: ServersView }) {
+const running = Object.values(live).filter(isOn);
+const sum = (of: (l: Live) => number) => running.reduce((n, l) => n + of(l), 0);
+const total: Totals = {
+  servers: servers.length,
+  running: running.length,
+  unknown: 0,
+  cpu: sum((l) => l.cpu),
+  memory: sum((l) => l.memory),
+  memory_limit: servers.reduce((n, s) => n + s.limits.memory * MB, 0),
+  players: sum((l) => l.players?.online ?? 0),
+  players_on: running.filter((l) => l.players).length,
+  next: { name: 'Nightly restart', at: at(190), server: 'Survival' },
+};
+
+export function ServersPreview({ view, stats }: { view: ServersView; stats: boolean }) {
   return (
     <div
       aria-label="Server list preview"
@@ -60,6 +75,7 @@ export function ServersPreview({ view }: { view: ServersView }) {
         e.stopPropagation();
       }}
     >
+      {stats ? <Summary total={total} /> : null}
       <WithDetails on={view === 'details'} items={servers} live={live}>
         {(details) => <ServerItems items={servers} view={view} live={live} few single={false} details={details} />}
       </WithDetails>

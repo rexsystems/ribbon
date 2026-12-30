@@ -7,11 +7,12 @@ import { Paginated } from '@/api/fractal';
 import { invalidate, useApi, useDebounced, useTitle } from '@/lib/hooks';
 import { look } from '@/lib/look';
 import { user } from '@/lib/store';
-import { bytes, cls, initials, plural } from '@/lib/format';
+import { bytes, cls, plural } from '@/lib/format';
 import { Arrangement, Live, movingSort, REST, saveSort, Sort, SORTS, useLive } from '@/lib/serverlist';
 import { loadServerIndex } from '@/lib/servers';
 import { toast } from '@/lib/toast';
 import { Button, Empty, ErrorBlock, PageHead, Pager, SearchInput, Select, Switch } from '@/components/ui';
+import { Avatar } from '@/components/Avatar';
 import { Arrange } from '@/components/servers/Arrange';
 import { isOn, Summary } from '@/components/servers/cards';
 import { ServerItems, ServersView, Waiting, WithDetails } from '@/components/servers/views';
@@ -23,7 +24,7 @@ interface Section {
   /** Under the name. */
   sub?: string;
   link?: { href: string; label: string };
-  avatar?: boolean;
+  owner?: { name: string; email?: string };
   items: Server[];
   /** In the whole group, also on other pages; missing when that isn't known. */
   total?: number;
@@ -44,7 +45,7 @@ function byOwner(items: Server[], page: number, pages: number): Section[] {
         name: s.server_owner ? `${name} (you)` : name,
         sub: o ? (o.name ? `${o.username} · ${o.email}` : o.email) : undefined,
         link: o ? { href: `/admin/users/${o.id}`, label: 'View user' } : undefined,
-        avatar: true,
+        owner: { name, email: o?.email },
         items: [],
       };
       out.set(id, g);
@@ -79,7 +80,7 @@ function GroupSection({ g, open, onToggle, live, children }: { g: Section; open:
       <div class="srv-group-head">
         <button type="button" aria-expanded={open} onClick={onToggle}>
           <ChevronRight aria-hidden="true" />
-          {g.avatar ? <span class="avatar" aria-hidden="true">{initials(g.name)}</span> : null}
+          {g.owner ? <Avatar name={g.owner.name} email={g.owner.email} /> : null}
           <span class="srv-group-who">
             <span class="srv-group-name truncate">{g.name}</span>
             {g.sub ? <span class="srv-group-mail truncate">{g.sub}</span> : null}
@@ -258,7 +259,7 @@ export default function Dashboard() {
         }
       />
       <ErrorBlock error={error} retry={reload} />
-      {total && total.servers > 1 && !q ? <Summary total={total} /> : null}
+      {look.value.serverStats && total && total.servers > 1 && !q ? <Summary total={total} /> : null}
       {arranging ? (
         <Arrange type={type} view={view} live={live} filter={query} shut={closed.mine} onShut={(keys) => keepClosed('mine', keys)} onShown={setArranged} onDone={arrangeDone}>
           {body}

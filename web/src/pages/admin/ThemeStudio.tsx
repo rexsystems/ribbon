@@ -20,7 +20,7 @@ type Set = (patch: Partial<Look>) => void;
 type Section = { id: string; label: string; icon: any; body: (l: Look, set: Set) => ComponentChildren };
 
 /** What a preset leaves alone: the server list, names, texts, images and custom CSS are the admin's own. */
-const OWN: (keyof Look)[] = ['servers', 'logo', 'logoSize', 'hideName', 'icon', 'login', 'loginTitle', 'loginText', 'footer', 'notice', 'noticeKind', 'noticeLink', 'css', 'image'];
+const OWN: (keyof Look)[] = ['servers', 'serverStats', 'logo', 'logoSize', 'hideName', 'icon', 'login', 'loginTitle', 'loginText', 'footer', 'notice', 'noticeKind', 'noticeLink', 'css', 'image'];
 const usePreset = (cur: Look, p: Partial<Look>): Partial<Look> => ({ ...DEFAULT_LOOK, ...Object.fromEntries(OWN.map((k) => [k, cur[k]])), ...p });
 
 export default function ThemeStudio() {
@@ -117,7 +117,7 @@ export default function ThemeStudio() {
             {section.body(l, set)}
           </div>
         </Panel>
-        <div class="studio-preview">{tab === 'login' ? <LoginPreview l={l} /> : tab === 'servers' ? <ServersPreview view={l.servers} /> : <Preview />}</div>
+        <div class="studio-preview">{tab === 'login' ? <LoginPreview l={l} /> : tab === 'servers' ? <ServersPreview view={l.servers} stats={l.serverStats} /> : <Preview />}</div>
       </div>
       {dirty ? (
         <div class="studio-bar" role="status">
@@ -349,6 +349,7 @@ const SECTIONS: Section[] = [
     body: (l, set) => (
       <>
         <Cards label="Look" kind="servers" value={l.servers} onValue={(servers) => set({ servers })} options={[{ value: 'cards', label: 'Wide cards' }, { value: 'rows', label: 'Full rows' }, { value: 'details', label: 'List with details' }, { value: 'compact', label: 'Compact' }]} />
+        <Switch checked={l.serverStats} onChange={(serverStats) => set({ serverStats })} label="Stats bar above the list" />
         <p class="faint small">Everyone sees their servers this way. Sorting, order and groups stay each person's own.</p>
       </>
     ),

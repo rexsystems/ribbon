@@ -1,15 +1,15 @@
 import { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Link, useLocation, useRoute } from 'wouter-preact';
 import { Bell, ChevronsUpDown, KeyRound, LayoutGrid, LogOut, Moon, Search, Sun, User as UserIcon, Shield, X, History, Fingerprint, HardDrive, Check, CircleAlert, Info, Sparkles } from 'lucide-preact';
 import { config, theme, toggleTheme, user } from '@/lib/store';
 import { toasts, dismiss } from '@/lib/toast';
-import { ago, cls, initials } from '@/lib/format';
-import { md5 } from '@/lib/md5';
+import { ago, cls } from '@/lib/format';
 import { assistantVisible, drawer, toggleDrawer } from '@/lib/assistant';
 import { useEnterOn, usePageMotion } from '@/lib/motion';
 import { look } from '@/lib/look';
 import { serverIndex, loadServerIndex, powerStates, refreshPowerStates, nodeHealth, refreshNodeHealth, currentServer } from '@/lib/servers';
+import { Avatar } from './Avatar';
 import { Menu, Button } from './ui';
 import { Mark, Wordmark } from './Logo';
 import { CommandPalette, openPalette, primaryAddress } from './CommandPalette';
@@ -104,20 +104,6 @@ export async function signOut() {
 }
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-// ---------- avatar ----------
-export function Avatar({ email, name, size = 30 }: { email?: string; name: string; size?: number }) {
-  const [failed, setFailed] = useState(false);
-  const url = useMemo(() => (email ? `https://gravatar.com/avatar/${md5(email.trim().toLowerCase())}?d=identicon&s=${size * 2}` : null), [email, size]);
-  return (
-    <span class="avatar" style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}>
-      <span aria-hidden="true">{initials(name)}</span>
-      {url && !failed ? (
-        <img src={url} alt="" width={size} height={size} referrerpolicy="no-referrer" onError={() => setFailed(true)} onLoad={(e) => (e.currentTarget as HTMLImageElement).classList.add('loaded')} />
-      ) : null}
-    </span>
-  );
-}
 
 // ---------- server switcher ----------
 function ServerSwitcher({ id, sub }: { id: string; sub: string }) {

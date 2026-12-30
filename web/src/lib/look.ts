@@ -59,6 +59,8 @@ export interface Look {
   density: Of<typeof DENSITIES>;
   /** How everyone's server list looks. */
   servers: Of<typeof SERVER_LISTS>;
+  /** The numbers above it: running, players, CPU, memory and what comes up. */
+  serverStats: boolean;
   button: Of<typeof BUTTONS>;
   font: Of<typeof FONTS>;
   fontSize: number;
@@ -113,6 +115,7 @@ export const DEFAULT_LOOK: Look = {
   shadow: 'soft',
   density: 'normal',
   servers: 'cards',
+  serverStats: true,
   button: 'solid',
   font: 'system',
   fontSize: 15,
