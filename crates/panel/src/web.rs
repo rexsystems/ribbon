@@ -462,26 +462,31 @@ async fn forgot_password(
         .fetch_optional(&state.db)
         .await?;
     if let Some(user) = user {
+        // The lookup above matches case- and accent-insensitively (MySQL's
+        // utf8mb4_unicode_ci collation), so the typed address may only look like
+        // the account's. Key the reset, the link and the mail on the account's
+        // own stored address so the link can only ever reach its real owner.
+        let account_email = user.email.clone();
         let token = crypto::random_string(64);
         sqlx::query("DELETE FROM password_resets WHERE email = ?")
-            .bind(&email)
+            .bind(&account_email)
             .execute(&state.db)
             .await?;
         sqlx::query(
             "INSERT INTO password_resets (email, token, created_at) VALUES (?, ?, UTC_TIMESTAMP())",
         )
-        .bind(&email)
+        .bind(&account_email)
         .bind(crypto::hash_password(&token))
         .execute(&state.db)
         .await?;
         let link = state.url(&format!(
             "/auth/password/reset/{token}?email={}",
-            url::form_urlencoded::byte_serialize(email.as_bytes()).collect::<String>()
+            url::form_urlencoded::byte_serialize(account_email.as_bytes()).collect::<String>()
         ));
         let body = format!("Hello {},\n\nYou are receiving this email because we received a password reset request for your account.\n\nReset your password: {link}\n\nThis link expires in 60 minutes. If you did not request a password reset, no further action is required.\n", user.username);
         let st = state.clone();
         tokio::spawn(async move {
-            if let Err(e) = crate::mail::send(&st, &email, "Reset Password", &body).await {
+            if let Err(e) = crate::mail::send(&st, &account_email, "Reset Password", &body).await {
                 tracing::warn!(error = %e, "could not send the password reset mail");
             }
         });
