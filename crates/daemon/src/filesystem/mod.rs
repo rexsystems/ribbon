@@ -45,6 +45,23 @@ pub enum FsError {
     Other(String),
 }
 
+impl FsError {
+    /// What to tell the person who asked; None for what only the node's log should say.
+    pub fn message(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::NotExist | Self::PathResolution(_) => {
+                "The requested resources was not found on the system."
+            }
+            Self::Denylist(_) => "This file cannot be modified: present in egg denylist.",
+            Self::IsDirectory(_) => "Cannot perform that action: file is a directory.",
+            Self::DiskSpace => "There is not enough disk space available to perform that action.",
+            Self::NameTooLong => "Cannot perform that action: file name is too long.",
+            Self::NotDirectory => "The requested directory does not exist.",
+            _ => return None,
+        })
+    }
+}
+
 impl From<io::Error> for FsError {
     fn from(e: io::Error) -> Self {
         let msg = e.to_string();
@@ -972,6 +989,8 @@ fn readable_dir_fd(dir: &Dir) -> FsResult<std::os::fd::OwnedFd> {
 
 pub enum WalkAction {
     Continue,
+    /// Don't look inside this directory.
+    Skip,
 }
 
 /// Depth-first walk that never follows symlinks. The callback receives the parent
@@ -1012,8 +1031,8 @@ where
             Err(e) => return Err(e.into()),
         };
         let rel = prefix.join(&name);
-        let WalkAction::Continue = f(dir, &name, &rel, &st)?;
-        if st.is_dir() {
+        let action = f(dir, &name, &rel, &st)?;
+        if st.is_dir() && matches!(action, WalkAction::Continue) {
             let sub = match open_dir_nofollow(dir, &name) {
                 Ok(d) => d,
                 Err(FsError::NotExist) => continue,

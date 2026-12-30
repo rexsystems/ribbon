@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
+use crate::operations::{self, Kind, Operation};
 use crate::server::Server;
 
 #[derive(Debug, thiserror::Error)]
@@ -21,8 +23,14 @@ pub enum DownloadError {
     InvalidIp,
     #[error("downloader: download request failed: {0}")]
     Failed(String),
-    #[error("{0}")]
-    Other(String),
+    #[error("downloader: got bad response status from endpoint: {0}")]
+    Status(reqwest::StatusCode),
+    #[error("downloader: request is missing ContentLength")]
+    NoLength,
+    #[error("context canceled")]
+    Cancelled,
+    #[error("downloader: failed to write file to server directory: {0}")]
+    Write(crate::filesystem::FsError),
     #[error(transparent)]
     Fs(#[from] crate::filesystem::FsError),
 }
@@ -33,6 +41,28 @@ impl DownloadError {
             self,
             Self::InternalResolution | Self::InvalidIp | Self::Failed(_)
         )
+    }
+
+    /// Why it failed, for the person who asked for the file.
+    fn reason(&self) -> String {
+        match self {
+            Self::InternalResolution | Self::InvalidIp => {
+                "The address doesn't lead to a place the node may download from.".into()
+            }
+            Self::Failed(_) => "The node couldn't connect to that address.".into(),
+            Self::Status(s) if s.is_redirection() => format!(
+                "The address only leads on to another one ({s}). Use the file's final address."
+            ),
+            Self::Status(s) => format!("The address answered with {s}."),
+            Self::NoLength => {
+                "The address doesn't say how big the file is, so the node can't download it.".into()
+            }
+            Self::Cancelled => "The download was cancelled.".into(),
+            Self::Write(e) | Self::Fs(e) => match e.message() {
+                Some(m) => m.into(),
+                None => "The download broke off before the end.".into(),
+            },
+        }
     }
 }
 
@@ -46,6 +76,7 @@ pub struct Download {
     progress: Mutex<f64>,
     path: Mutex<String>,
     cancel: CancellationToken,
+    operation: Arc<Operation>,
 }
 
 #[derive(Serialize)]
@@ -113,8 +144,15 @@ pub fn new(
     file_name: String,
     use_header: bool,
 ) -> Arc<Download> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let name = if file_name.is_empty() {
+        last_segment(&url)
+    } else {
+        file_name.clone()
+    };
+    let operation = operations::begin(server.id(), id.clone(), Kind::Pull, &directory, &[name]);
     let dl = Arc::new(Download {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         server: server.id().to_string(),
         directory,
         url,
@@ -123,6 +161,7 @@ pub fn new(
         progress: Mutex::new(0.0),
         path: Mutex::new(String::new()),
         cancel: CancellationToken::new(),
+        operation,
     });
     REGISTRY.downloads.lock().insert(dl.id.clone(), dl.clone());
     dl
@@ -197,9 +236,28 @@ pub fn check_literal_host(allow: &[String], url: &reqwest::Url) -> Result<(), Do
 }
 
 pub async fn execute(dl: Arc<Download>, server: Arc<Server>) -> Result<(), DownloadError> {
-    let res = execute_inner(&dl, &server).await;
-    dl.cancel();
+    // Dropped too when the request that waits for the file goes away halfway.
+    struct Ending(Arc<Download>);
+    impl Drop for Ending {
+        fn drop(&mut self) {
+            self.0.cancel();
+            self.0
+                .operation
+                .finish(Err(DownloadError::Cancelled.reason()));
+        }
+    }
+    let ending = Ending(dl);
+    let dl = &ending.0;
+    let res = execute_inner(dl, &server).await;
+    dl.operation.finish(match &res {
+        Ok(()) => Ok(Some(dl.path.lock().clone())),
+        Err(e) => Err(e.reason()),
+    });
     res
+}
+
+fn last_segment(url: &reqwest::Url) -> String {
+    url.path().rsplit('/').next().unwrap_or("").to_string()
 }
 
 async fn execute_inner(dl: &Arc<Download>, server: &Arc<Server>) -> Result<(), DownloadError> {
@@ -214,7 +272,7 @@ async fn execute_inner(dl: &Arc<Download>, server: &Arc<Server>) -> Result<(), D
     let client = guarded_client(allow, Some(Duration::from_secs(12 * 3600)));
     let res = tokio::select! {
         r = client.get(dl.url.clone()).header("User-Agent", "Pterodactyl Panel (https://pterodactyl.io)").send() => r,
-        _ = dl.cancel.cancelled() => return Err(DownloadError::Other("context canceled".into())),
+        _ = dl.cancel.cancelled() => return Err(DownloadError::Cancelled),
     };
     let res = res.map_err(|e| {
         let mut src: Option<&dyn std::error::Error> = Some(&e);
@@ -230,16 +288,11 @@ async fn execute_inner(dl: &Arc<Download>, server: &Arc<Server>) -> Result<(), D
         DownloadError::Failed(e.to_string())
     })?;
     if res.status().as_u16() != 200 {
-        return Err(DownloadError::Other(format!(
-            "downloader: got bad response status from endpoint: {}",
-            res.status()
-        )));
+        return Err(DownloadError::Status(res.status()));
     }
     let len = res.content_length().unwrap_or(0) as i64;
     if len < 1 {
-        return Err(DownloadError::Other(
-            "downloader: request is missing ContentLength".into(),
-        ));
+        return Err(DownloadError::NoLength);
     }
     let mut name = String::new();
     if dl.use_header {
@@ -260,9 +313,11 @@ async fn execute_inner(dl: &Arc<Download>, server: &Arc<Server>) -> Result<(), D
         name = if !dl.file_name.is_empty() {
             dl.file_name.clone()
         } else {
-            dl.url.path().rsplit('/').next().unwrap_or("").to_string()
+            last_segment(&dl.url)
         };
     }
+    dl.operation.rename(&name);
+    dl.operation.progress.start(len as u64, false);
     *dl.path.lock() = name;
     let p = dl.path();
     server.fs.is_ignored(&[&p])?;
@@ -272,13 +327,18 @@ async fn execute_inner(dl: &Arc<Download>, server: &Arc<Server>) -> Result<(), D
         if let Ok(b) = &c {
             seen += b.len() as u64;
             *progress.progress.lock() = seen as f64 / len as f64;
+            progress
+                .operation
+                .progress
+                .done
+                .store(seen, Ordering::Relaxed);
         }
         c.map_err(std::io::Error::other)
     });
     let reader = tokio_util::io::StreamReader::new(stream);
     tokio::select! {
-        r = server.fs.write_async(&p, reader, len, 0o644) => r.map_err(|e| DownloadError::Other(format!("downloader: failed to write file to server directory: {e}")))?,
-        _ = dl.cancel.cancelled() => return Err(DownloadError::Other("context canceled".into())),
+        r = server.fs.write_async(&p, reader, len, 0o644) => r.map_err(DownloadError::Write)?,
+        _ = dl.cancel.cancelled() => return Err(DownloadError::Cancelled),
     }
     Ok(())
 }

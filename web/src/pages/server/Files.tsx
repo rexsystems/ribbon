@@ -5,13 +5,14 @@ import {
   File as FileIcon, FileArchive, FileText, Folder, FolderPlus, FilePlus, Upload, Download, MoreHorizontal, Pencil, Copy, Trash2, Lock,
   Archive, PackageOpen, Link2, X, ArrowUp, RefreshCw, Image, FileCode,
 } from 'lucide-preact';
-import { files as api, FileObject } from '@/api/client';
+import { files as api, FileObject, FileOperationKind } from '@/api/client';
 import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { uploadWithProgress, errorMessage } from '@/lib/http';
 import { toast } from '@/lib/toast';
 import { bytes, ago, dateTime, cls, plural } from '@/lib/format';
-import { isArchive, isEditable, join, normalize, sortFiles, octal, dirname } from '@/lib/files';
+import { dismissTask, FileTask, followTask, startTask, taskName, useFileTasks } from '@/lib/filetasks';
+import { isArchive, isEditable, join, normalize, sortFiles, octal, dirname, basename } from '@/lib/files';
 import { Button, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Menu, SearchInput, Alert } from '@/components/ui';
 
 interface UploadItem {
@@ -47,6 +48,7 @@ export default function Files() {
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [dragging, setDragging] = useState(false);
+  const { tasks, supported } = useFileTasks(id);
   const fileInput = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
 
@@ -92,6 +94,12 @@ export default function Files() {
       toast.error(e);
     }
   };
+
+  const compress = (names: string[]) => {
+    setSelected(new Set());
+    startTask(id, { kind: 'compress', directory: dir, files: names }, () => api.compress(id, dir, names));
+  };
+  const extract = (name: string) => startTask(id, { kind: 'decompress', directory: dir, files: [name] }, () => api.decompress(id, dir, name));
 
   // ---------- uploads ----------
   const startUploads = async (fl: FileList | File[]) => {
@@ -211,8 +219,11 @@ export default function Files() {
         </div>
       </div>
 
-      {uploads.length ? (
+      {uploads.length || tasks.length ? (
         <div class="panel mb uploads">
+          {tasks.map((t) => (
+            <TaskRow key={t.key} t={t} dir={dir} supported={supported} onDismiss={() => dismissTask(id, t.key)} />
+          ))}
           {uploads.map((u) => (
             <div class="upload-row" key={u.id}>
               <Upload aria-hidden="true" />
@@ -255,7 +266,7 @@ export default function Files() {
                 </Button>
               ) : null}
               {can('file.archive') ? (
-                <Button size="sm" variant="ghost" onClick={() => run(() => api.compress(id, dir, sel), 'Archive created.')}>
+                <Button size="sm" variant="ghost" onClick={() => compress(sel)}>
                   <Archive /> Compress
                 </Button>
               ) : null}
@@ -331,8 +342,8 @@ export default function Files() {
                           onChmod={() => setModal({ kind: 'chmod', file: f })}
                           onCopy={() => run(() => api.copy(id, join(dir, f.name)), 'File copied.')}
                           onDownload={() => download(f)}
-                          onCompress={() => run(() => api.compress(id, dir, [f.name]), 'Archive created.')}
-                          onDecompress={() => run(() => api.decompress(id, dir, f.name), 'Archive extracted.')}
+                          onCompress={() => compress([f.name])}
+                          onDecompress={() => extract(f.name)}
                           onDelete={() => setConfirmDelete([f.name])}
                         />
                       </td>
@@ -417,7 +428,7 @@ export default function Files() {
           reload();
         }}
       />
-      <PullModal open={modal?.kind === 'pull'} onClose={() => setModal(null)} dir={dir} onDone={reload} />
+      <PullModal open={modal?.kind === 'pull'} onClose={() => setModal(null)} dir={dir} />
       <ConfirmModal
         open={!!confirmDelete}
         onClose={() => setConfirmDelete(null)}
@@ -525,7 +536,61 @@ function NameModal({ open, onClose, title, label, help, initial = '', submitLabe
   );
 }
 
-function PullModal({ open, onClose, dir, onDone }: { open: boolean; onClose: () => void; dir: string; onDone: () => void }) {
+const TASK: Record<FileOperationKind, { icon: any; doing: string; done: string; failed: string }> = {
+  compress: { icon: Archive, doing: 'Compressing', done: 'Compressed', failed: 'Could not compress' },
+  decompress: { icon: PackageOpen, doing: 'Extracting', done: 'Extracted', failed: 'Could not extract' },
+  pull: { icon: Link2, doing: 'Downloading', done: 'Downloaded', failed: 'Could not download' },
+};
+
+/** Something the node works on: what, where, and how far it is. */
+function TaskRow({ t, dir, supported, onDismiss }: { t: FileTask; dir: string; supported: boolean; onDismiss: () => void }) {
+  const { icon: Icon, doing, done, failed } = TASK[t.kind];
+  const ended = t.state === 'done' || t.state === 'failed';
+  const known = t.state === 'done' ? 1 : t.progress;
+  const percent = known === null ? null : Math.floor(known * 100);
+  let side = '';
+  if (t.state === 'done') side = 'Done';
+  else if (t.state === 'failed') side = 'Failed';
+  else if (percent !== null) side = `${t.checking ? 'Checking the size, ' : ''}${percent}%${t.total && !t.checking ? ` of ${bytes(t.total)}` : ''}`;
+  else if (!supported) side = 'Working';
+  else if (t.state === 'starting') side = 'Starting';
+  else side = t.kind === 'compress' ? 'Counting files' : 'Starting';
+  return (
+    <div class="upload-row task-row">
+      <Icon aria-hidden="true" />
+      <div class="grow">
+        <div class="spread small">
+          <span class="truncate" title={`${t.directory === '/' ? '' : t.directory}/${taskName(t)}`}>
+            {t.state === 'done' ? done : t.state === 'failed' ? failed : doing} <strong>{taskName(t)}</strong>
+            {t.directory !== dir ? <span class="faint"> in {t.directory}</span> : null}
+          </span>
+          <span class={cls('xs nowrap', t.state === 'failed' ? 'danger' : 'faint')}>{side}</span>
+        </div>
+        {t.error ? <div class="xs danger task-error">{t.error.charAt(0).toUpperCase() + t.error.slice(1)}</div> : null}
+        {!ended && percent === null && !supported ? <div class="xs faint">This node can't tell how far it is.</div> : null}
+        {t.state !== 'failed' ? (
+          <div
+            class={cls('meter', known === null && 'busy')}
+            role="progressbar"
+            aria-label={`${doing} ${taskName(t)}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent ?? undefined}
+          >
+            <span style={known === null ? undefined : { transform: `scaleX(${known})` }} />
+          </div>
+        ) : null}
+      </div>
+      {ended ? (
+        <Button size="sm" variant="ghost" icon aria-label="Dismiss" onClick={onDismiss}>
+          <X />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function PullModal({ open, onClose, dir }: { open: boolean; onClose: () => void; dir: string }) {
   const { id } = useServer();
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -542,9 +607,10 @@ function PullModal({ open, onClose, dir, onDone }: { open: boolean; onClose: () 
       title="Download from URL"
       submitLabel="Start download"
       onSubmit={async () => {
-        await api.pull(id, { url: url.trim(), directory: dir, filename: name.trim() || undefined, use_header: !name.trim() });
-        toast('Download started on the node. Refresh in a moment to see the file.');
-        setTimeout(onDone, 1500);
+        const started = await api.pull(id, { url: url.trim(), directory: dir, filename: name.trim() || undefined, use_header: !name.trim() });
+        const file = name.trim() || basename(new URL(url.trim()).pathname);
+        if (started) followTask(id, { kind: 'pull', directory: dir, files: [file] }, started);
+        else toast('Download started on the node.');
       }}
     >
       <Alert kind="info">The node downloads the file directly into <span class="mono">{dir}</span>.</Alert>

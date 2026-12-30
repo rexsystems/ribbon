@@ -48,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .route("/files/chmod", post(files::chmod))
         .route("/files/pull", post(files::pull))
         .route("/files/upload", get(files::upload))
+        .route("/files/operations", get(files::operations))
         .route("/schedules", get(schedules::index).post(schedules::store))
         .route(
             "/schedules/{schedule}",

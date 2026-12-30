@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use axum::http::header;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use reqwest::Method;
 use serde_json::{json, Map, Value};
@@ -11,7 +11,7 @@ use super::common::*;
 use super::transform;
 use crate::api::application::rules::Validation;
 use crate::error::ApiResult;
-use crate::fractal::list;
+use crate::fractal::{item, list};
 
 fn enc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
@@ -233,6 +233,48 @@ pub async fn write(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     Ok(no_content())
 }
 
+/// Ribbon only: `"background": true` asks the node to answer right away. The answer
+/// is then 202 with the operation's id, and `/files/operations` tells how far it is.
+/// A node that doesn't know the word finishes first and answers as it always does.
+fn in_background(input: &ClientInput) -> bool {
+    input.data.get("background") == Some(&Value::Bool(true))
+}
+
+fn started(v: &Value) -> Response {
+    let id = v.get("identifier").cloned().unwrap_or(Value::Null);
+    let body = item("file_operation", json!({ "id": id }));
+    (StatusCode::ACCEPTED, axum::Json(body)).into_response()
+}
+
+/// Ribbon only: what the node is compressing, extracting or downloading for this
+/// server, and what ended in the last minutes.
+pub async fn operations(srv: Srv) -> ApiResult<Response> {
+    srv.authorize("file.read")?;
+    let d = srv.daemon();
+    let path = |p: &str| format!("/api/servers/{}/files/{p}", srv.server.uuid);
+    let listed = match d.call_raw(Method::GET, &path("operations"), None).await {
+        Ok(v) => v.get("operations").and_then(Value::as_array).cloned(),
+        Err(f) if f.status == Some(404) => None,
+        Err(f) => return Err(f.into_api(true)),
+    };
+    let (supported, data): (bool, Vec<Value>) = match listed {
+        Some(ops) => (true, ops.iter().map(transform::file_operation).collect()),
+        // Pterodactyl's Wings and older Ribbon nodes only tell about downloads.
+        None => {
+            let v = d.call_raw(Method::GET, &path("pull"), None).await;
+            let v = v.unwrap_or(Value::Null);
+            let downloads = v.get("downloads").and_then(Value::as_array);
+            let data = downloads
+                .map(|l| l.iter().map(transform::file_download).collect())
+                .unwrap_or_default();
+            (false, data)
+        }
+    };
+    let mut res = list(data);
+    res["meta"] = json!({ "supported": supported });
+    Ok(ok(res))
+}
+
 pub async fn compress(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     srv.authorize("file.archive")?;
     Validation::new(&input.data)
@@ -242,7 +284,10 @@ pub async fn compress(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .run_sync()?;
     let files = input.data.get("files").cloned().unwrap_or(json!([]));
     let d = srv.daemon();
-    let body = json!({ "root": root_or_slash(&input), "files": files });
+    let mut body = json!({ "root": root_or_slash(&input), "files": files });
+    if in_background(&input) {
+        body["background"] = json!(true);
+    }
     let rb = d
         .request(
             Method::POST,
@@ -251,12 +296,16 @@ pub async fn compress(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .timeout(Duration::from_secs(900))
         .body(body.to_string());
     let resp = d.send(rb).await.map_err(|f| f.into_api(true))?;
+    let accepted = resp.status() == StatusCode::ACCEPTED;
     let file: Value = resp.json().await.unwrap_or(Value::Null);
     srv.activity("server:file.compress")
         .prop("directory", root_raw(&input))
         .prop("files", files)
         .log(&srv.state)
         .await;
+    if accepted {
+        return Ok(started(&file));
+    }
     Ok(ok(transform::file_object(&file)))
 }
 
@@ -268,7 +317,10 @@ pub async fn decompress(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .run_sync()?;
     let file = input.data.get("file").cloned().unwrap_or(Value::Null);
     let d = srv.daemon();
-    let body = json!({ "root": root_or_slash(&input), "file": file });
+    let mut body = json!({ "root": root_or_slash(&input), "file": file });
+    if in_background(&input) {
+        body["background"] = json!(true);
+    }
     let rb = d
         .request(
             Method::POST,
@@ -276,12 +328,15 @@ pub async fn decompress(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         )?
         .timeout(Duration::from_secs(900))
         .body(body.to_string());
-    d.send(rb).await.map_err(|f| f.into_api(true))?;
+    let resp = d.send(rb).await.map_err(|f| f.into_api(true))?;
     srv.activity("server:file.decompress")
         .prop("directory", root_raw(&input))
         .prop("files", file)
         .log(&srv.state)
         .await;
+    if resp.status() == StatusCode::ACCEPTED {
+        return Ok(started(&resp.json().await.unwrap_or(Value::Null)));
+    }
     Ok(no_content())
 }
 
@@ -377,7 +432,8 @@ pub async fn pull(srv: Srv, input: ClientInput) -> ApiResult<Response> {
             body.insert(to.into(), v.clone());
         }
     }
-    srv.daemon()
+    let answer = srv
+        .daemon()
         .call(
             Method::POST,
             &format!("/api/servers/{}/files/pull", srv.server.uuid),
@@ -392,6 +448,9 @@ pub async fn pull(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .prop("url", input.data.get("url").cloned().unwrap_or(Value::Null))
         .log(&srv.state)
         .await;
+    if in_background(&input) && answer.get("identifier").is_some() {
+        return Ok(started(&answer));
+    }
     Ok(no_content())
 }
 

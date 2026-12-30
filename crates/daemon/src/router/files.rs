@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::{empty, ApiError, ApiResult, AppState, JsonBody, ServerExt};
 use crate::filesystem::archive::{self, CompressionLevel};
 use crate::filesystem::{FsError, Stat};
+use crate::operations::{self, Kind};
 
 #[derive(Deserialize)]
 pub struct ContentsQuery {
@@ -391,12 +392,28 @@ pub async fn create_directory(
     }
 }
 
+/// What is being compressed, extracted or downloaded, and how far it is (Ribbon only).
+pub async fn get_operations(ServerExt(s): ServerExt) -> Json<Value> {
+    let ops: Vec<Value> = operations::by_server(s.id())
+        .iter()
+        .map(|o| o.to_json())
+        .collect();
+    Json(json!({ "operations": ops }))
+}
+
+fn in_background(id: &str) -> Response {
+    (StatusCode::ACCEPTED, Json(json!({ "identifier": id }))).into_response()
+}
+
 #[derive(Deserialize)]
 pub struct CompressBody {
     #[serde(default)]
     root: String,
     #[serde(default)]
     files: Vec<String>,
+    /// Ribbon only: answer right away with the operation's identifier.
+    #[serde(default)]
+    background: bool,
 }
 
 pub async fn compress(
@@ -423,11 +440,19 @@ pub async fn compress(
     let level =
         CompressionLevel::from_config(&state.app.config.get().system.backups.compression_level);
     let fs = s.fs.clone();
-    let info = tokio::task::spawn_blocking(move || {
-        archive::compress_files(&fs, &data.root, &data.files, level)
-    })
-    .await
-    .map_err(ApiError::internal)??;
+    let (root, files) = (data.root.clone(), data.files.clone());
+    let (id, work) = operations::run(
+        s.id(),
+        Kind::Compress,
+        &data.root,
+        &data.files,
+        move |progress| archive::compress_files(&fs, &root, &files, level, progress),
+        |info| Some(info.name.clone()),
+    );
+    if data.background {
+        return Ok(in_background(&id));
+    }
+    let info = work.await.map_err(ApiError::internal)??;
     Ok(Json(Stat {
         info,
         mime: "application/tar+gzip".into(),
@@ -441,6 +466,9 @@ pub struct DecompressBody {
     root: String,
     #[serde(default)]
     file: String,
+    /// Ribbon only: answer right away with the operation's identifier.
+    #[serde(default)]
+    background: bool,
 }
 
 pub async fn decompress(
@@ -448,39 +476,37 @@ pub async fn decompress(
     JsonBody(data): JsonBody<DecompressBody>,
 ) -> ApiResult<Response> {
     let fs = s.fs.clone();
+    let server = s.id().to_string();
     let (root, file) = (data.root.clone(), data.file.clone());
-    let check = tokio::task::spawn_blocking(move || {
-        archive::space_available_for_decompression(&fs, &root, &file)
-    })
-    .await
-    .map_err(ApiError::internal)?;
-    match check {
-        Ok(()) => {}
-        Err(FsError::UnknownArchive) => {
-            tracing::warn!(server = %s.id(), "failed to decompress file: unknown archive format");
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "The archive provided is in a format Wings does not understand.",
-            ));
-        }
-        Err(e) => return Err(e.into()),
+    let (id, work) = operations::run(
+        s.id(),
+        Kind::Decompress,
+        &data.root,
+        &[data.file],
+        move |progress| {
+            archive::space_available_for_decompression(&fs, &root, &file, progress)?;
+            tracing::info!(server = %server, root_path = %root, file = %file, "starting file decompression");
+            archive::decompress_file(&fs, &root, &file, progress)
+        },
+        |_| None,
+    );
+    if data.background {
+        return Ok(in_background(&id));
     }
-    tracing::info!(server = %s.id(), root_path = %data.root, file = %data.file, "starting file decompression");
-    let fs = s.fs.clone();
-    let res =
-        tokio::task::spawn_blocking(move || archive::decompress_file(&fs, &data.root, &data.file))
-            .await
-            .map_err(ApiError::internal)?;
+    let res = work.await.map_err(ApiError::internal)?;
     match res {
         Ok(()) => Ok(empty(StatusCode::NO_CONTENT)),
         Err(FsError::Io(e)) if e.raw_os_error() == Some(libc::ETXTBSY) => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "One or more files this archive is attempting to overwrite are currently in use by another process. Please try again.",
+            operations::FILES_IN_USE,
         )),
-        Err(FsError::UnknownArchive) => Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "The archive provided is in a format Wings does not understand.",
-        )),
+        Err(FsError::UnknownArchive) => {
+            tracing::warn!(server = %s.id(), "failed to decompress file: unknown archive format");
+            Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "The archive provided is in a format Wings does not understand.",
+            ))
+        }
         Err(e) => Err(e.into()),
     }
 }

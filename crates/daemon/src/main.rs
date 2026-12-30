@@ -9,6 +9,7 @@ mod environment;
 mod events;
 mod filesystem;
 mod logging;
+mod operations;
 mod parser;
 mod remote;
 mod router;

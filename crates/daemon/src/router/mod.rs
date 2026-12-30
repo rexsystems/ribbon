@@ -97,32 +97,15 @@ impl IntoResponse for ApiError {
 
 impl From<FsError> for ApiError {
     fn from(e: FsError) -> Self {
-        let (status, msg) = match &e {
-            FsError::NotExist | FsError::PathResolution(_) => (
-                StatusCode::NOT_FOUND,
-                "The requested resources was not found on the system.",
-            ),
-            FsError::Denylist(_) => (
-                StatusCode::FORBIDDEN,
-                "This file cannot be modified: present in egg denylist.",
-            ),
-            FsError::IsDirectory(_) => (
-                StatusCode::BAD_REQUEST,
-                "Cannot perform that action: file is a directory.",
-            ),
-            FsError::DiskSpace => (
-                StatusCode::BAD_REQUEST,
-                "There is not enough disk space available to perform that action.",
-            ),
-            FsError::NameTooLong => (
-                StatusCode::BAD_REQUEST,
-                "Cannot perform that action: file name is too long.",
-            ),
-            FsError::NotDirectory => (
-                StatusCode::NOT_FOUND,
-                "The requested directory does not exist.",
-            ),
-            _ => return ApiError::internal(e),
+        let Some(msg) = e.message() else {
+            return ApiError::internal(e);
+        };
+        let status = match &e {
+            FsError::Denylist(_) => StatusCode::FORBIDDEN,
+            FsError::IsDirectory(_) | FsError::DiskSpace | FsError::NameTooLong => {
+                StatusCode::BAD_REQUEST
+            }
+            _ => StatusCode::NOT_FOUND,
         };
         tracing::debug!(error = %e, "filesystem error handling HTTP request");
         Self {
@@ -437,6 +420,10 @@ pub fn router(state: AppState) -> Router {
             post(files::decompress),
         )
         .route("/api/servers/{server}/files/chmod", post(files::chmod))
+        .route(
+            "/api/servers/{server}/files/operations",
+            get(files::get_operations),
+        )
         .merge(pull)
         .route("/api/servers/{server}/backup", post(servers::post_backup))
         .route(

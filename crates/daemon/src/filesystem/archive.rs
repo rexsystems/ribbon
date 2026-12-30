@@ -4,6 +4,7 @@
 use std::io::{self, BufReader, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cap_std::fs::{Dir, OpenOptions};
@@ -47,6 +48,143 @@ pub struct ArchiveOptions {
     pub compression: CompressionLevel,
 }
 
+/// How far making or unpacking an archive is, in bytes read. `total` stays 0
+/// while it isn't known.
+#[derive(Default)]
+pub struct Progress {
+    pub done: AtomicU64,
+    pub total: AtomicU64,
+    /// An archive is read through once to see whether it fits before anything
+    /// is unpacked.
+    pub checking: AtomicBool,
+}
+
+impl Progress {
+    pub fn start(&self, total: u64, checking: bool) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        self.checking.store(checking, Ordering::Relaxed);
+    }
+}
+
+/// Counts what is read from an archive that is being unpacked.
+struct Counted<R> {
+    inner: R,
+    progress: Arc<Progress>,
+}
+
+impl Counted<std::fs::File> {
+    /// The archive itself: how much of it was read is how far it is.
+    fn archive(f: std::fs::File, progress: &Arc<Progress>, checking: bool) -> io::Result<Self> {
+        progress.start(f.metadata()?.len(), checking);
+        Ok(Self {
+            inner: f,
+            progress: progress.clone(),
+        })
+    }
+}
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.progress.done.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// Which files under `base_dir` go into an archive.
+struct Picked<'a> {
+    fs: &'a Filesystem,
+    opts: &'a ArchiveOptions,
+    files: Vec<String>,
+    base: String,
+}
+
+impl<'a> Picked<'a> {
+    fn new(fs: &'a Filesystem, opts: &'a ArchiveOptions) -> Self {
+        let root = fs.path().to_string_lossy().to_string();
+        let files = opts
+            .files
+            .iter()
+            .map(|f| {
+                let f = f.strip_prefix(&root).unwrap_or(f);
+                f.trim_start_matches('/').trim_end_matches('/').to_string()
+            })
+            .collect();
+        let base = clean_rel(&opts.base_dir);
+        let base = if base == Path::new(".") {
+            String::new()
+        } else {
+            base.to_string_lossy().to_string()
+        };
+        Self {
+            fs,
+            opts,
+            files,
+            base,
+        }
+    }
+
+    fn takes(&self, rel: &str) -> bool {
+        if !self.files.is_empty() {
+            let r = format!("{}/", rel.trim_end_matches('/'));
+            if !self
+                .files
+                .iter()
+                .any(|f| f == rel || r.starts_with(&format!("{f}/")))
+            {
+                return false;
+            }
+        } else if self.opts.ignore.as_ref().is_some_and(|m| m.matches(rel)) {
+            return false;
+        }
+        if self.opts.skip_denylisted {
+            let full = if self.base.is_empty() {
+                rel.to_string()
+            } else {
+                format!("{}/{rel}", self.base)
+            };
+            if self.fs.is_ignored(&[&full]).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether anything inside this directory can be among the picked files.
+    fn enters(&self, dir: &str) -> WalkAction {
+        let d = format!("{dir}/");
+        if self.files.is_empty()
+            || self
+                .files
+                .iter()
+                .any(|f| d.starts_with(&format!("{f}/")) || f.starts_with(&d))
+        {
+            WalkAction::Continue
+        } else {
+            WalkAction::Skip
+        }
+    }
+}
+
+/// How many bytes of files `stream_archive` will read.
+fn archive_size(fs: &Filesystem, opts: &ArchiveOptions) -> FsResult<u64> {
+    let picked = Picked::new(fs, opts);
+    let base_dir = fs.root().open_dir(clean_rel(&opts.base_dir))?;
+    let mut size = 0u64;
+    walk(&base_dir, Path::new(""), &mut |_, _, rel, st| {
+        let rel = rel.to_string_lossy();
+        if st.is_dir() {
+            return Ok(picked.enters(&rel));
+        }
+        if st.is_regular() && picked.takes(&rel) {
+            size = size.saturating_add(st.size.max(0) as u64);
+        }
+        Ok(WalkAction::Continue)
+    })?;
+    Ok(size)
+}
+
 /// Writes a gzip compressed tarball of the server files into `w`.
 pub fn stream_archive<W: Write>(
     fs: &Filesystem,
@@ -55,25 +193,11 @@ pub fn stream_archive<W: Write>(
     cancel: Option<&AtomicBool>,
     progress: Option<&AtomicU64>,
 ) -> FsResult<W> {
-    let base_rel = clean_rel(&opts.base_dir);
-    let base_dir = fs.root().open_dir(&base_rel)?;
+    let picked = Picked::new(fs, opts);
+    let base_dir = fs.root().open_dir(clean_rel(&opts.base_dir))?;
     let gz = flate2::write::GzEncoder::new(w, opts.compression.flate());
     let mut builder = tar::Builder::new(gz);
     builder.follow_symlinks(false);
-    let files: Vec<String> = opts
-        .files
-        .iter()
-        .map(|f| {
-            let p = fs.path().to_string_lossy().to_string();
-            let f = f.strip_prefix(&p).unwrap_or(f);
-            f.trim_start_matches('/').trim_end_matches('/').to_string()
-        })
-        .collect();
-    let base_str = if base_rel == Path::new(".") {
-        String::new()
-    } else {
-        base_rel.to_string_lossy().to_string()
-    };
 
     walk(&base_dir, Path::new(""), &mut |dir, name, rel, st| {
         if let Some(c) = cancel {
@@ -81,34 +205,13 @@ pub fn stream_archive<W: Write>(
                 return Err(FsError::Other("context canceled".into()));
             }
         }
-        if st.is_dir() {
-            return Ok(WalkAction::Continue);
-        }
         let rel_str = rel.to_string_lossy().to_string();
-        if !files.is_empty() {
-            let r = format!("{}/", rel_str.trim_end_matches('/'));
-            if !files
-                .iter()
-                .any(|f| *f == rel_str || r.starts_with(&format!("{f}/")))
-            {
-                return Ok(WalkAction::Continue);
-            }
-        } else if let Some(m) = &opts.ignore {
-            if m.matches(&rel_str) {
-                return Ok(WalkAction::Continue);
-            }
+        if st.is_dir() {
+            return Ok(picked.enters(&rel_str));
         }
-        if opts.skip_denylisted {
-            let full = if base_str.is_empty() {
-                rel_str.clone()
-            } else {
-                format!("{base_str}/{rel_str}")
-            };
-            if fs.is_ignored(&[&full]).is_err() {
-                return Ok(WalkAction::Continue);
-            }
+        if picked.takes(&rel_str) {
+            add_entry(&mut builder, dir, name, &rel_str, st, progress).map_err(FsError::from)?;
         }
-        add_entry(&mut builder, dir, name, &rel_str, st, progress).map_err(FsError::from)?;
         Ok(WalkAction::Continue)
     })?;
     let gz = builder.into_inner()?;
@@ -291,6 +394,7 @@ pub fn compress_files(
     dir: &str,
     files: &[String],
     level: CompressionLevel,
+    progress: &Progress,
 ) -> FsResult<FileInfo> {
     let stamp = chrono::Local::now()
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -338,7 +442,11 @@ pub fn compress_files(
     } else {
         dir_rel.join(&fname)
     };
-    match stream_archive(fs, &a, writer, None, None) {
+    let made = archive_size(fs, &a).and_then(|total| {
+        progress.start(total, false);
+        stream_archive(fs, &a, writer, None, Some(&progress.done))
+    });
+    match made {
         Ok(mut w) => {
             w.flush()?;
             let st = rustix::fs::fstat(&w.file)?;
@@ -523,7 +631,12 @@ const MAX_ENTRY_NAME: usize = 4096;
 
 /// Wings `SpaceAvailableForDecompression`: sums the uncompressed size of all entries
 /// and checks it against the quota.
-pub fn space_available_for_decompression(fs: &Filesystem, dir: &str, file: &str) -> FsResult<()> {
+pub fn space_available_for_decompression(
+    fs: &Filesystem,
+    dir: &str,
+    file: &str,
+    progress: &Arc<Progress>,
+) -> FsResult<()> {
     let rel = clean_rel(&format!("{dir}/{file}"));
     let kind = identify(fs, &rel)?;
     if fs.max_disk() <= 0 {
@@ -557,6 +670,7 @@ pub fn space_available_for_decompression(fs: &Filesystem, dir: &str, file: &str)
             }
         }
         Kind::Tar(c) => {
+            let f = Counted::archive(f, progress, true)?;
             let mut ar = tar::Archive::new(decoder(c, f)?);
             for e in ar.entries()? {
                 let e = e?;
@@ -573,13 +687,23 @@ pub fn space_available_for_decompression(fs: &Filesystem, dir: &str, file: &str)
 }
 
 /// Wings `DecompressFile`: extracts an archive into `dir`, skipping denylisted entries.
-pub fn decompress_file(fs: &Filesystem, dir: &str, file: &str) -> FsResult<()> {
+pub fn decompress_file(
+    fs: &Filesystem,
+    dir: &str,
+    file: &str,
+    progress: &Arc<Progress>,
+) -> FsResult<()> {
     let rel = clean_rel(&format!("{dir}/{file}"));
     let kind = identify(fs, &rel)?;
     let f = fs.root().open(&rel)?.into_std();
     match kind {
-        Kind::Zip => extract_zip(fs, dir, f),
-        Kind::Tar(c) => extract_tar(fs, dir, decoder(c, f)?, false),
+        Kind::Zip => extract_zip(fs, dir, f, progress),
+        Kind::Tar(c) => extract_tar(
+            fs,
+            dir,
+            decoder(c, Counted::archive(f, progress, false)?)?,
+            false,
+        ),
         Kind::Single(c) => {
             let base = Path::new(file)
                 .file_name()
@@ -599,7 +723,7 @@ pub fn decompress_file(fs: &Filesystem, dir: &str, file: &str) -> FsResult<()> {
             if fs.is_ignored(&[&target]).is_err() {
                 return Ok(());
             }
-            fs.write_from_sync(&target, decoder(c, f)?)?;
+            fs.write_from_sync(&target, decoder(c, Counted::archive(f, progress, false)?)?)?;
             Ok(())
         }
     }
@@ -657,13 +781,27 @@ pub fn extract_tar<R: Read>(fs: &Filesystem, dir: &str, r: R, keep_denylist: boo
     Ok(())
 }
 
-fn extract_zip(fs: &Filesystem, dir: &str, f: std::fs::File) -> FsResult<()> {
+fn extract_zip(
+    fs: &Filesystem,
+    dir: &str,
+    f: std::fs::File,
+    progress: &Arc<Progress>,
+) -> FsResult<()> {
     let mut z = zip::ZipArchive::new(f).map_err(|e| FsError::Other(e.to_string()))?;
+    let mut total = 0u64;
+    for i in 0..z.len() {
+        let e = z
+            .by_index_raw(i)
+            .map_err(|e| FsError::Other(e.to_string()))?;
+        total = total.saturating_add(e.size());
+    }
+    progress.start(total, false);
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| FsError::Other(e.to_string()))?;
         let name = e.name().to_string();
         let p = format!("{}/{}", dir.trim_end_matches('/'), name);
         if fs.is_ignored(&[&p]).is_err() {
+            progress.done.fetch_add(e.size(), Ordering::Relaxed);
             continue;
         }
         if e.is_dir() {
@@ -684,7 +822,11 @@ fn extract_zip(fs: &Filesystem, dir: &str, f: std::fs::File) -> FsResult<()> {
             continue;
         }
         let size = e.size() as i64;
-        fs.write_sync(&p, &mut e, size, mode & 0o7777)?;
+        let read = Counted {
+            inner: &mut e,
+            progress: progress.clone(),
+        };
+        fs.write_sync(&p, read, size, mode & 0o7777)?;
         if let Some(dt) = e.last_modified() {
             if let Ok(t) = time_from_zip(dt) {
                 let _ = fs.set_times(&p, t);
@@ -753,7 +895,6 @@ pub fn restore_tar_gz<R: Read, F: FnMut(&str)>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     fn fs() -> (tempfile::TempDir, Arc<Filesystem>) {
         let tmp = tempfile::tempdir().unwrap();
@@ -779,12 +920,20 @@ mod tests {
         fs.write_sync("data/denied.txt", &b"no"[..], 2, 0o644)
             .unwrap();
         fs.symlink("a.txt", "data/link").unwrap();
-        let info = compress_files(&fs, "/", &["data".into()], CompressionLevel::BestSpeed).unwrap();
+        let p = Arc::new(Progress::default());
+        let info =
+            compress_files(&fs, "/", &["data".into()], CompressionLevel::BestSpeed, &p).unwrap();
         assert!(info.name.starts_with("archive-") && info.name.ends_with(".tar.gz"));
         assert!(!info.name.contains(':'));
+        // Only what goes in is counted: not the denied file.
+        assert_eq!(p.total.load(Ordering::Relaxed), 9);
+        assert_eq!(p.done.load(Ordering::Relaxed), 9);
         fs.rename("data", "old").unwrap();
-        space_available_for_decompression(&fs, "/", &info.name).unwrap();
-        decompress_file(&fs, "/", &info.name).unwrap();
+        space_available_for_decompression(&fs, "/", &info.name, &p).unwrap();
+        decompress_file(&fs, "/", &info.name, &p).unwrap();
+        assert_eq!(p.total.load(Ordering::Relaxed), info.size as u64);
+        let read = p.done.load(Ordering::Relaxed);
+        assert!(read > 0 && read <= info.size as u64, "{read}");
         assert_eq!(
             std::fs::read(fs.path().join("data/a.txt")).unwrap(),
             b"alpha"
@@ -807,8 +956,37 @@ mod tests {
     }
 
     #[test]
+    fn only_the_picked_folders_are_entered() {
+        let (_t, fs) = fs();
+        for f in ["a/b/c.txt", "a/bb/d.txt", "ab/e.txt", "top.txt"] {
+            fs.write_sync(f, &b"1234"[..], 4, 0o644).unwrap();
+        }
+        let size = |base: &str, files: &[&str]| {
+            let opts = ArchiveOptions {
+                base_dir: base.into(),
+                files: files.iter().map(|f| f.to_string()).collect(),
+                ignore: None,
+                skip_denylisted: true,
+                compression: CompressionLevel::BestSpeed,
+            };
+            let done = AtomicU64::new(0);
+            stream_archive(&fs, &opts, Vec::new(), None, Some(&done)).unwrap();
+            let size = archive_size(&fs, &opts).unwrap();
+            assert_eq!(done.load(Ordering::Relaxed), size);
+            size
+        };
+        assert_eq!(size("/", &["a"]), 8);
+        assert_eq!(size("/", &["a/b"]), 4);
+        assert_eq!(size("/", &["/a/bb/", "top.txt"]), 8);
+        assert_eq!(size("/a", &["b"]), 4);
+        assert_eq!(size("/", &["nothing"]), 0);
+        assert_eq!(size("/", &[]), 16);
+    }
+
+    #[test]
     fn zip_and_single_gzip_extraction() {
         let (_t, fs) = fs();
+        let p = Arc::new(Progress::default());
         let mut buf = Cursor::new(Vec::new());
         {
             let mut z = zip::ZipWriter::new(&mut buf);
@@ -827,7 +1005,10 @@ mod tests {
             0o644,
         )
         .unwrap();
-        decompress_file(&fs, "/", "pack.zip").unwrap();
+        decompress_file(&fs, "/", "pack.zip", &p).unwrap();
+        // "key: value\n" and "evil".
+        assert_eq!(p.total.load(Ordering::Relaxed), 15);
+        assert_eq!(p.done.load(Ordering::Relaxed), 15);
         assert_eq!(
             std::fs::read(fs.path().join("plugins/x.yml")).unwrap(),
             b"key: value\n"
@@ -845,7 +1026,7 @@ mod tests {
             0o644,
         )
         .unwrap();
-        decompress_file(&fs, "/", "note.txt.gz").unwrap();
+        decompress_file(&fs, "/", "note.txt.gz", &p).unwrap();
         assert_eq!(
             std::fs::read(fs.path().join("note.txt")).unwrap(),
             b"plain gz"
@@ -854,7 +1035,7 @@ mod tests {
         fs.write_sync("not-an-archive.txt", &b"hello there"[..], 11, 0o644)
             .unwrap();
         assert!(matches!(
-            decompress_file(&fs, "/", "not-an-archive.txt"),
+            decompress_file(&fs, "/", "not-an-archive.txt", &p),
             Err(FsError::UnknownArchive)
         ));
     }

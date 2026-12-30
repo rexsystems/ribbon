@@ -219,7 +219,28 @@ export const sendCommand = (id: string, command: string) => http.post(`${S(id)}/
 export const setPower = (id: string, signal: string) => http.post(`${S(id)}/power`, { signal });
 
 // ---------- files ----------
+export type FileOperationKind = 'compress' | 'decompress' | 'pull';
+export interface FileOperation {
+  id: string;
+  kind: FileOperationKind;
+  state: 'running' | 'done' | 'failed';
+  directory: string | null;
+  files: string[];
+  file_count: number;
+  /** the archive is being read through to see whether it fits */
+  checking: boolean;
+  bytes: number | null;
+  total: number | null;
+  progress: number | null;
+  result: string | null;
+  error: string | null;
+}
+/** The id of what the node goes on with, or null when it has finished already (an older node). */
+const operationId = (r: any): string | null => (r?.object === 'file_operation' ? r.attributes.id : null);
+
 export const files = {
+  operations: (id: string) =>
+    http.get<FractalList<FileOperation>>(`${S(id)}/files/operations`).then((r) => ({ operations: items(r), supported: r?.meta?.supported !== false })),
   list: (id: string, directory: string) => http.get<FractalList<FileObject>>(`${S(id)}/files/list`, { directory }).then(items),
   contents: (id: string, file: string) => http.get<string>(`${S(id)}/files/contents`, { file }, { text: true, timeout: 60000 }),
   write: (id: string, file: string, content: string) =>
@@ -231,11 +252,11 @@ export const files = {
   remove: (id: string, root: string, list: string[]) => http.post(`${S(id)}/files/delete`, { root, files: list }),
   createFolder: (id: string, root: string, name: string) => http.post(`${S(id)}/files/create-folder`, { root, name }),
   compress: (id: string, root: string, list: string[]) =>
-    http.post<FractalItem<FileObject>>(`${S(id)}/files/compress`, { root, files: list }, { timeout: 120000 }).then((r) => r.attributes),
-  decompress: (id: string, root: string, file: string) => http.post(`${S(id)}/files/decompress`, { root, file }, { timeout: 300000 }),
+    http.post(`${S(id)}/files/compress`, { root, files: list, background: true }, { timeout: 900000 }).then(operationId),
+  decompress: (id: string, root: string, file: string) => http.post(`${S(id)}/files/decompress`, { root, file, background: true }, { timeout: 900000 }).then(operationId),
   chmod: (id: string, root: string, list: { file: string; mode: string }[]) => http.post(`${S(id)}/files/chmod`, { root, files: list }),
   pull: (id: string, body: { url: string; directory: string; filename?: string; use_header?: boolean; foreground?: boolean }) =>
-    http.post(`${S(id)}/files/pull`, body),
+    http.post(`${S(id)}/files/pull`, { ...body, background: true }).then(operationId),
 };
 
 // ---------- databases ----------

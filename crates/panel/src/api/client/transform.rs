@@ -297,6 +297,46 @@ pub fn file_object(v: &Value) -> Value {
     )
 }
 
+/// What a node says about an archive or a download it works on (Ribbon only).
+pub fn file_operation(v: &Value) -> Value {
+    let get = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+    let bytes = v.get("bytes").and_then(Value::as_f64).unwrap_or(0.0);
+    let total = v.get("total").and_then(Value::as_f64).unwrap_or(0.0);
+    let progress = (total > 0.0).then(|| (bytes / total).clamp(0.0, 1.0));
+    item(
+        "file_operation",
+        json!({
+            "id": get("id"),
+            "kind": get("kind"),
+            "state": get("state"),
+            "directory": get("directory"),
+            "files": get("files"),
+            "file_count": get("file_count"),
+            "checking": get("checking"),
+            "bytes": get("bytes"),
+            "total": get("total"),
+            "progress": progress,
+            "result": get("result"),
+            "error": get("error"),
+        }),
+    )
+}
+
+/// A download in the list that Wings keeps: only its id and how far it is.
+pub fn file_download(v: &Value) -> Value {
+    let progress = v.get("Progress").and_then(Value::as_f64);
+    let mut op = file_operation(&json!({
+        "id": v.get("Identifier"),
+        "kind": "pull",
+        "state": "running",
+        "files": [],
+        "file_count": 1,
+        "checking": false,
+    }));
+    op["attributes"]["progress"] = json!(progress.map(|p| p.clamp(0.0, 1.0)));
+    op
+}
+
 /// `Carbon::parse($s)->toAtomString()` for the RFC 3339 timestamps Wings sends.
 fn carbon_parse(s: &str) -> String {
     match chrono::DateTime::parse_from_rfc3339(s) {
