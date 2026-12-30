@@ -98,6 +98,11 @@ can call them.
 | GET | `/api/client/server-list/live?servers={identifiers}` | What the cards show, for up to 100 servers: state, usage, the last hour (`history`, one sample every `every` seconds, null before the first), the egg's name, for Minecraft `version`, `icon` and `players`, and with the permission for it `backup`, `next` (schedule) and `power` (who stopped it). `total` sums up the whole list |
 | GET | `/api/client/servers/{server}/files/operations` | What the node is compressing, extracting, downloading or copying for the server, and what ended in the last five minutes: `id`, `kind` (`compress`, `decompress`, `pull`, `copy`), `state` (`running`, `done`, `failed`), `directory`, `files` (the first five), `file_count`, `checking` (an archive is first read through to see whether it fits), `bytes`, `total` (null while it isn't known), `progress` (0 to 1), `result` (the file that was made) and `error`. `meta.supported` is false on a node that can't tell, such as Pterodactyl's Wings: then only running downloads are listed, with `id` and `progress`. Needs `file.read` |
 | GET | `/api/client/servers/{server}/backups/progress` | How far the backups being made and a restore are, also during the restore: `kind` (`backup`, `restore`), `backup` (its uuid), `state`, `stage` (`archiving`, `checksum`, `uploading`; `stopping`, `deleting`, `restoring`), `bytes`, `total`, `progress` and `error`. `meta.supported` is false on a node that can't tell. Needs `backup.read` |
+| GET | `/api/client/servers/{server}/files/trash` | What was moved to the trash in the last 7 days: `id`, `path`, `size`, `directory`, `deleted_at` (Unix time). `meta`: `supported` (false on a node that has none), `size`, `days`. The trash counts toward the disk limit; the oldest entries go first when something doesn't fit. Needs `file.read` |
+| POST | `/api/client/servers/{server}/files/trash` | `{ "root", "files": [] }`, like `files/delete`, but into the trash. 400 on a node that has none: it never deletes for good instead. `files/delete` always deletes for good. Needs `file.delete` |
+| POST | `/api/client/servers/{server}/files/trash/restore` | `{ "entries": [id] }`, back to where they were. Returns `attributes.files`, their paths now: under another name when there is a new file. Needs `file.create` |
+| POST | `/api/client/servers/{server}/files/trash/delete` | `{ "entries": [id] }` or `{ "all": true }`, for good. Needs `file.delete` |
+| POST | `/api/client/servers/{server}/files/search` | `{ "directory", "query", "text", "case_sensitive" }`: names, and with `text` what is in the files. Up to 200 files with 20 lines each, for at most 20 seconds, files up to 16 MiB. Returns `files` (`path`, `directory`, `size`, `name`, `lines`: `line`, `text`, `start`, `end`), `searched`, `too_big` and `stopped` (`time`, `results` or null). One at a time for each server. Needs `file.read`, and `file.read-content` for `text` |
 | GET | `/api/client/servers/{server}/console` | `{ "state", "lines": [] }`: the last 100 console lines, without a websocket. Needs `websocket.connect` |
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
@@ -108,6 +113,11 @@ and `default_startup_command` to `meta` on those servers only.
 "attributes": { "id" } }` at once, and the work goes on in the list above. A node that
 doesn't know it finishes first, and the answer is Pterodactyl's. Without it they all
 answer exactly like Pterodactyl.
+
+`GET .../files/contents` and `POST .../files/write` answer with the SHA-256 of the
+content in `X-File-Hash`. With `?expect={hash}` (or `expect=none` for a new file)
+`write` saves only when the file is still that one, and answers 409 with the code
+`FileChangedException` when it isn't.
 
 Orders and groups are personal and give no access to anything. They are in a table
 of Ribbon's own, `ribbon_server_lists`, made when somebody first saves one. Without

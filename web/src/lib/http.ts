@@ -35,6 +35,8 @@ export interface RequestOptions {
   timeout?: number;
   /** return the raw text body instead of parsing JSON */
   text?: boolean;
+  /** looks at the headers of an answer that is fine */
+  onAnswer?: (res: Response) => void;
 }
 
 function readCookie(name: string): string | null {
@@ -113,6 +115,7 @@ export async function request<T = any>(method: string, url: string, opts: Reques
   clearTimeout(timer);
 
   if (res.ok && method !== 'GET' && method !== 'HEAD' && !url.includes('/auth/')) notifyChanged();
+  if (res.ok) opts.onAnswer?.(res);
   if (res.status === 204) return undefined as T;
   const ctype = res.headers.get('content-type') || '';
   const raw = await res.text();

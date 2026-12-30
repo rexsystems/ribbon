@@ -102,9 +102,10 @@ impl From<FsError> for ApiError {
         };
         let status = match &e {
             FsError::Denylist(_) => StatusCode::FORBIDDEN,
-            FsError::IsDirectory(_) | FsError::DiskSpace | FsError::NameTooLong => {
-                StatusCode::BAD_REQUEST
-            }
+            FsError::IsDirectory(_)
+            | FsError::DiskSpace
+            | FsError::NameTooLong
+            | FsError::NoTrash => StatusCode::BAD_REQUEST,
             _ => StatusCode::NOT_FOUND,
         };
         tracing::debug!(error = %e, "filesystem error handling HTTP request");
@@ -136,6 +137,7 @@ fn clone_fs_error(e: &FsError) -> FsError {
         FsError::Exists => FsError::Exists,
         FsError::NotDirectory => FsError::NotDirectory,
         FsError::NameTooLong => FsError::NameTooLong,
+        FsError::NoTrash => FsError::NoTrash,
         other => FsError::Other(other.to_string()),
     }
 }
@@ -424,6 +426,19 @@ pub fn router(state: AppState) -> Router {
             "/api/servers/{server}/files/operations",
             get(files::get_operations),
         )
+        .route(
+            "/api/servers/{server}/files/trash",
+            get(files::get_trash).post(files::post_trash),
+        )
+        .route(
+            "/api/servers/{server}/files/trash/restore",
+            post(files::restore_trash),
+        )
+        .route(
+            "/api/servers/{server}/files/trash/delete",
+            post(files::delete_trash),
+        )
+        .route("/api/servers/{server}/files/search", post(files::search))
         .route("/api/servers/{server}/progress", get(files::get_progress))
         .merge(pull)
         .route("/api/servers/{server}/backup", post(servers::post_backup))

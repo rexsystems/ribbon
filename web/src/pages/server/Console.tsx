@@ -3,7 +3,7 @@ import { effect } from '@preact/signals';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Activity, Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight } from 'lucide-preact';
+import { Activity, Play, RotateCw, Square, Zap, Clock, Cpu, MemoryStick, HardDrive, ArrowDownUp, Globe, ChevronRight, ChevronUp, ChevronDown, Download, Search, X } from 'lucide-preact';
 import { useServer } from './context';
 import { EulaPrompt } from './EulaPrompt';
 import { AppPanel } from './AppPanel';
@@ -11,11 +11,13 @@ import { getResources } from '@/api/client';
 import { theme } from '@/lib/store';
 import { isColor, look, textOn } from '@/lib/look';
 import { useTitle } from '@/lib/hooks';
+import { toast } from '@/lib/toast';
 import { bytes, ipPort, mb, pct, uptime } from '@/lib/format';
 import { Alert, Button, CopyText, Meter, PageHead } from '@/components/ui';
 import { ServerStatus } from '@/components/status';
 import { AreaChart } from '@/components/Chart';
 import { Tween } from '@/lib/motion';
+import { consoleText, saveText, show } from '@/lib/termsearch';
 
 const POINTS = 60;
 /** The console is output only: commands are typed in the field below it. */
@@ -224,6 +226,7 @@ export default function Console() {
       ) : null}
       <div class="console-grid">
         <div class="panel term-panel">
+          <TermTools term={termRef} name={s.name} />
           <div class="term-host" ref={host} />
           <CommandInput serverId={id} disabled={!can('control.console') || !socket.connected.value || state === 'offline'} onSend={(c) => socket.command(c)} offline={state === 'offline'} />
         </div>
@@ -270,6 +273,104 @@ export default function Console() {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Search and download, over the corner of the console. */
+function TermTools({ term, name }: { term: { current: Terminal | null }; name: string }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<{ at: number; of: number } | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+
+  const step = (q: string, how: 'first' | 'older' | 'newer') => {
+    const t = term.current;
+    if (!t) return;
+    if (!q) t.clearSelection();
+    setFound(q ? show(t, q, how) : null);
+  };
+  const close = () => {
+    setOpen(false);
+    setFound(null);
+    term.current?.clearSelection();
+    term.current?.scrollToBottom();
+  };
+  useEffect(() => {
+    if (!open) return;
+    field.current?.select();
+    if (query) step(query, 'first');
+  }, [open]);
+  // Ctrl+F while the console or its command field has the focus.
+  useEffect(() => {
+    const panel = bar.current?.closest('.term-panel');
+    const onKey = (e: Event) => {
+      const k = e as KeyboardEvent;
+      if ((k.ctrlKey || k.metaKey) && !k.shiftKey && !k.altKey && k.key.toLowerCase() === 'f') {
+        k.preventDefault();
+        setOpen(true);
+        field.current?.select();
+      }
+    };
+    panel?.addEventListener('keydown', onKey, true);
+    return () => panel?.removeEventListener('keydown', onKey, true);
+  }, []);
+  const save = () => {
+    const text = term.current ? consoleText(term.current) : '';
+    if (!text) return toast.info('The console is empty.');
+    const d = new Date();
+    const two = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'server';
+    saveText(`${slug}-console-${stamp}.log`, text);
+  };
+
+  return (
+    <div class="term-tools" ref={bar}>
+      {open ? (
+        <>
+          <input
+            ref={field}
+            class="term-find"
+            value={query}
+            placeholder="Search the console"
+            aria-label="Search the console"
+            autoComplete="off"
+            spellcheck={false}
+            onInput={(e) => {
+              const q = (e.target as HTMLInputElement).value;
+              setQuery(q);
+              step(q, 'first');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') close();
+              else if (e.key === 'Enter') step(query, e.shiftKey ? 'newer' : 'older');
+              else return;
+              e.preventDefault();
+            }}
+          />
+          <span class="xs faint nowrap tabular" aria-live="polite">
+            {found ? (found.of ? `${found.at} of ${found.of}` : 'Not found') : ''}
+          </span>
+          <Button size="sm" variant="ghost" icon aria-label="Older match" title="Older (Enter)" disabled={!found?.of} onClick={() => step(query, 'older')}>
+            <ChevronUp />
+          </Button>
+          <Button size="sm" variant="ghost" icon aria-label="Newer match" title="Newer (Shift+Enter)" disabled={!found?.of} onClick={() => step(query, 'newer')}>
+            <ChevronDown />
+          </Button>
+          <Button size="sm" variant="ghost" icon aria-label="Close search" title="Close (Esc)" onClick={close}>
+            <X />
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" variant="ghost" icon aria-label="Search the console" title="Search the console (Ctrl+F)" onClick={() => setOpen(true)}>
+          <Search />
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" icon aria-label="Download the log" title="Download what is in the console" onClick={save}>
+        <Download />
+      </Button>
     </div>
   );
 }

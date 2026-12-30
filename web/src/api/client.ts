@@ -238,14 +238,67 @@ export interface FileOperation {
 /** The id of what the node goes on with, or null when it has finished already (an older node). */
 const operationId = (r: any): string | null => (r?.object === 'file_operation' ? r.attributes.id : null);
 
+const HASH = 'x-file-hash';
+export interface TrashEntry {
+  id: string;
+  path: string;
+  size: number;
+  directory: boolean;
+  deleted_at: string;
+}
+export interface Trash {
+  /** newest first */
+  entries: TrashEntry[];
+  /** false: the node only deletes for good */
+  supported: boolean;
+  size: number;
+  days: number;
+}
+export interface FoundFile {
+  path: string;
+  directory: boolean;
+  size: number;
+  name: boolean;
+  /** `start` and `end` count characters of `text` */
+  lines: { line: number; text: string; start: number; end: number }[];
+  more_lines: boolean;
+}
+export interface FileSearch {
+  files: FoundFile[];
+  searched: number;
+  too_big: number;
+  stopped: 'time' | 'results' | null;
+}
+
 export const files = {
   operations: (id: string) =>
     http.get<FractalList<FileOperation>>(`${S(id)}/files/operations`).then((r) => ({ operations: items(r), supported: r?.meta?.supported !== false })),
   list: (id: string, directory: string) => http.get<FractalList<FileObject>>(`${S(id)}/files/list`, { directory }).then(items),
-  contents: (id: string, file: string) => http.get<string>(`${S(id)}/files/contents`, { file }, { text: true, timeout: 60000 }),
-  write: (id: string, file: string, content: string) =>
-    http.post(`${S(id)}/files/write`, content, { params: { file }, headers: { 'Content-Type': 'text/plain' }, timeout: 60000 }),
-  download: (id: string, file: string) => http.get<FractalItem<{ url: string }>>(`${S(id)}/files/download`, { file }).then((r) => r.attributes.url),
+  contents: (id: string, file: string, onHash?: (hash: string | null) => void) =>
+    http.get<string>(`${S(id)}/files/contents`, { file }, { text: true, timeout: 60000, onAnswer: (r) => onHash?.(r.headers.get(HASH)) }),
+  /** `expect`: the hash of what it was when it was opened, or 'none' when there was no such file.
+   *  Then it fails with FileChangedException when that isn't so any more. */
+  write: async (id: string, file: string, content: string, expect?: string | null) => {
+    let hash: string | null = null;
+    await http.post(`${S(id)}/files/write`, content, { params: { file, expect }, headers: { 'Content-Type': 'text/plain' }, timeout: 60000, onAnswer: (r) => (hash = r.headers.get(HASH)) });
+    return hash as string | null;
+  },
+  /** `view`: to show it, not to take it along. */
+  download: (id: string, file: string, view?: boolean) => http.get<FractalItem<{ url: string }>>(`${S(id)}/files/download`, { file, view }).then((r) => r.attributes.url),
+  trash: (id: string) =>
+    http.get<FractalList<TrashEntry>>(`${S(id)}/files/trash`).then((r): Trash => ({
+      entries: items(r).map((e) => ({ ...e, deleted_at: new Date((e.deleted_at as unknown as number) * 1000).toISOString() })),
+      supported: r?.meta?.supported === true,
+      size: r?.meta?.size ?? 0,
+      days: r?.meta?.days ?? 7,
+    })),
+  moveToTrash: (id: string, root: string, list: string[]) => http.post(`${S(id)}/files/trash`, { root, files: list }, { timeout: 60000 }),
+  /** Gives where they are now: another name when the old one is taken. */
+  restoreTrash: (id: string, entries: string[]) => http.post<FractalItem<{ files: string[] }>>(`${S(id)}/files/trash/restore`, { entries }, { timeout: 60000 }).then((r) => r.attributes.files),
+  /** null for everything */
+  emptyTrash: (id: string, entries: string[] | null) => http.post(`${S(id)}/files/trash/delete`, entries ? { entries } : { all: true }, { timeout: 60000 }),
+  search: (id: string, body: { directory: string; query: string; case_sensitive: boolean; text: boolean }, signal?: AbortSignal) =>
+    http.post<FractalItem<FileSearch>>(`${S(id)}/files/search`, body, { timeout: 40000, signal }).then((r) => r.attributes),
   uploadUrl: (id: string) => http.get<FractalItem<{ url: string }>>(`${S(id)}/files/upload`).then((r) => r.attributes.url),
   rename: (id: string, root: string, list: { from: string; to: string }[]) => http.put(`${S(id)}/files/rename`, { root, files: list }),
   copy: (id: string, location: string) => http.post(`${S(id)}/files/copy`, { location, background: true }, { timeout: 900000 }).then(operationId),

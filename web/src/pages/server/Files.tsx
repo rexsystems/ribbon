@@ -3,17 +3,21 @@ import { useLocation, useSearch } from 'wouter-preact';
 import { Fragment } from 'preact';
 import {
   File as FileIcon, FileArchive, FileText, Folder, FolderPlus, FilePlus, Upload, Download, MoreHorizontal, Pencil, Copy, Trash2, Lock,
-  Archive, PackageOpen, Link2, X, ArrowUp, RefreshCw, Image, FileCode,
+  Archive, PackageOpen, Link2, X, ArrowUp, RefreshCw, Image, FileCode, FolderUp, Search,
 } from 'lucide-preact';
 import { files as api, FileObject, FileOperationKind } from '@/api/client';
 import { useServer } from './context';
-import { useApi, useTitle } from '@/lib/hooks';
+import { invalidate, useApi, useTitle } from '@/lib/hooks';
 import { uploadWithProgress, errorMessage } from '@/lib/http';
 import { toast } from '@/lib/toast';
 import { bytes, ago, dateTime, cls, plural } from '@/lib/format';
 import { dismissTask, FileTask, followTask, startTask, taskName, useFileTasks } from '@/lib/filetasks';
-import { isArchive, isEditable, join, normalize, sortFiles, octal, dirname, basename } from '@/lib/files';
-import { Button, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Menu, SearchInput, Alert } from '@/components/ui';
+import { isArchive, isEditable, isPicture, MAX_PICTURE, join, normalize, sortFiles, octal, dirname, basename } from '@/lib/files';
+import { dropped, Folder as UploadFolder, MAX_FOLDER_FILES, pickedFolders, uploadFolder } from '@/lib/upload';
+import { TrashModal } from './filetools/Trash';
+import { SearchModal } from './filetools/Search';
+import { PictureViewer } from './filetools/Picture';
+import { Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Menu, SearchInput, Alert } from '@/components/ui';
 
 interface UploadItem {
   id: number;
@@ -22,6 +26,9 @@ interface UploadItem {
   total: number;
   error?: string;
   done?: boolean;
+  /** a folder: how many files, and how many of them are there */
+  files?: number;
+  sent?: number;
   abort: AbortController;
 }
 
@@ -40,12 +47,21 @@ export default function Files() {
   const { id, data, can } = useServer();
   useTitle(`${data.server.name} · Files`);
   const [, navigate] = useLocation();
-  const dir = normalize(new URLSearchParams(useSearch()).get('dir') || '/');
+  const params = new URLSearchParams(useSearch());
+  const dir = normalize(params.get('dir') || '/');
+  // A search result that is shown where it is.
+  const show = params.get('show');
   const { data: list, error, loading, reload, mutate } = useApi(`files:${id}:${dir}`, () => api.list(id, dir).then(sortFiles));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState('');
   const [modal, setModal] = useState<null | { kind: 'folder' | 'file' | 'rename' | 'chmod' | 'pull' | 'move'; file?: FileObject }>(null);
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
+  const [forGood, setForGood] = useState(false);
+  const { data: trash, error: trashError, reload: reloadTrash } = useApi(`trash:${id}`, () => api.trash(id));
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [picture, setPicture] = useState<string | null>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const { tasks, supported } = useFileTasks(id);
@@ -54,8 +70,8 @@ export default function Files() {
 
   useEffect(() => {
     setSelected(new Set());
-    setFilter('');
-  }, [dir]);
+    setFilter(show || '');
+  }, [dir, show]);
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -65,6 +81,7 @@ export default function Files() {
   const goDir = (d: string) => navigate(`/server/${id}/files${d === '/' ? '' : `?dir=${encodeURIComponent(d)}`}`);
   const openFile = (f: FileObject) => {
     if (!f.is_file) return goDir(join(dir, f.name));
+    if (isPicture(f) && f.size <= MAX_PICTURE && can('file.read-content')) return setPicture(join(dir, f.name));
     if (isEditable(f) && can('file.read-content')) return navigate(`/server/${id}/files/edit?file=${encodeURIComponent(join(dir, f.name))}`);
     download(f);
   };
@@ -119,6 +136,32 @@ export default function Files() {
     setTimeout(() => setUploads((u) => u.filter((x) => !x.done)), 2500);
   };
 
+  const startFolders = async (folders: UploadFolder[]) => {
+    if (!folders.length) return;
+    if (!can('file.create')) return toast('You do not have permission to upload files.', 'danger');
+    const target = dir;
+    const paths = trash?.supported === true;
+    for (const folder of folders) {
+      if (folder.files.length > MAX_FOLDER_FILES) {
+        toast(`${folder.name} has more than ${MAX_FOLDER_FILES} files. Upload it as a .zip and extract it here.`, 'danger', 9000);
+        continue;
+      }
+      const total = folder.files.reduce((n, f) => n + f.file.size, 0);
+      const item: UploadItem = { id: ++uploadSeq, name: `${folder.name}/`, loaded: 0, total, files: folder.files.length, sent: 0, abort: new AbortController() };
+      const change = (next: Partial<UploadItem>) => setUploads((u) => u.map((x) => (x.id === item.id ? { ...x, ...next } : x)));
+      setUploads((u) => [...u, item]);
+      const failed = await uploadFolder(id, target, folder, paths, (p) => change({ loaded: p.loaded, sent: p.files }), item.abort.signal);
+      if (failed.length) {
+        const names = failed.slice(0, 3).map((f) => f.path).join(', ');
+        change({ error: `${plural(failed.length, 'file')} not uploaded: ${names}${failed.length > 3 ? ' and others' : ''}. ${failed[0].why}` });
+      } else {
+        change({ done: true, loaded: total });
+        setTimeout(() => setUploads((u) => u.filter((x) => x.id !== item.id)), 2500);
+      }
+      invalidate(`files:${id}:`);
+    }
+  };
+
   const onDragEnter = (e: DragEvent) => {
     if (!e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
@@ -133,7 +176,14 @@ export default function Files() {
     e.preventDefault();
     dragDepth.current = 0;
     setDragging(false);
-    if (e.dataTransfer?.files?.length) startUploads(e.dataTransfer.files);
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dropped(e.dataTransfer).then(
+      (d) => {
+        if (d.files.length) startUploads(d.files);
+        startFolders(d.folders);
+      },
+      () => toast('The browser could not read what was dropped.', 'danger')
+    );
   };
 
   const parts = dir.split('/').filter(Boolean);
@@ -165,6 +215,14 @@ export default function Files() {
         </div>
         <div class="actions">
           <SearchInput value={filter} onValue={setFilter} placeholder="Filter this folder" />
+          <Button icon aria-label="Search in files" title="Search in files and subfolders" onClick={() => setSearching(true)}>
+            <Search />
+          </Button>
+          {trash?.supported ? (
+            <Button icon aria-label={trash.entries.length ? `Trash, ${plural(trash.entries.length, 'item')}` : 'Trash'} title={trash.entries.length ? `Trash: ${plural(trash.entries.length, 'item')}, ${bytes(trash.size)}` : 'Trash'} onClick={() => (reloadTrash(), setTrashOpen(true))}>
+              <Trash2 />
+            </Button>
+          ) : null}
           <Button icon aria-label="Refresh" title="Refresh" onClick={reload}>
             <RefreshCw />
           </Button>
@@ -191,9 +249,24 @@ export default function Files() {
                   </>
                 )}
               </Menu>
+              <Button icon aria-label="Upload a folder" title="Upload a folder" onClick={() => folderInput.current?.click()}>
+                <FolderUp />
+              </Button>
               <Button variant="primary" onClick={() => fileInput.current?.click()}>
                 <Upload /> Upload
               </Button>
+              <input
+                ref={folderInput}
+                type="file"
+                multiple
+                hidden
+                {...({ webkitdirectory: true } as object)}
+                onChange={(e) => {
+                  const t = e.target as HTMLInputElement;
+                  if (t.files) startFolders(pickedFolders(t.files));
+                  t.value = '';
+                }}
+              />
               <input
                 ref={fileInput}
                 type="file"
@@ -221,7 +294,7 @@ export default function Files() {
               <div class="grow">
                 <div class="spread small">
                   <span class="truncate">{u.name}</span>
-                  <span class={cls('xs', u.error ? 'danger' : 'faint')}>{u.error ? u.error : u.done ? 'Done' : `${bytes(u.loaded)} / ${bytes(u.total)}`}</span>
+                  <span class={cls('xs', u.error ? 'danger' : 'faint')}>{u.error ? u.error : u.done ? 'Done' : `${u.files !== undefined ? `${u.sent} of ${plural(u.files, 'file')}, ` : ''}${bytes(u.loaded)} / ${bytes(u.total)}`}</span>
                 </div>
                 <div class={cls('meter', u.error && 'danger')}>
                   <span style={{ width: `${u.total ? (u.loaded / u.total) * 100 : 0}%` }} />
@@ -314,7 +387,7 @@ export default function Files() {
                             e.stopPropagation();
                             openFile(f);
                           }}
-                          title={f.is_file ? (isEditable(f) ? 'Open in editor' : 'Download') : 'Open folder'}
+                          title={f.is_file ? (isPicture(f) ? 'View' : isEditable(f) ? 'Open in editor' : 'Download') : 'Open folder'}
                         >
                           <Icon aria-hidden="true" />
                           <span class="truncate">{f.name}</span>
@@ -422,24 +495,34 @@ export default function Files() {
       <PullModal open={modal?.kind === 'pull'} onClose={() => setModal(null)} dir={dir} />
       <ConfirmModal
         open={!!confirmDelete}
-        onClose={() => setConfirmDelete(null)}
+        onClose={() => (setConfirmDelete(null), setForGood(false))}
         title={confirmDelete && confirmDelete.length > 1 ? `Delete ${confirmDelete.length} items` : 'Delete file'}
-        confirmLabel="Delete"
+        confirmLabel={!trash?.supported || forGood ? 'Delete permanently' : 'Move to trash'}
         onConfirm={async () => {
-          await api.remove(id, dir, confirmDelete!);
+          // Not known yet: better to ask again than to delete for good by mistake.
+          if (!trash && !trashError) throw new Error('Still asking the node whether it keeps deleted files. Try again in a moment.');
+          const kept = trash?.supported && !forGood;
+          if (kept) await api.moveToTrash(id, dir, confirmDelete!);
+          else await api.remove(id, dir, confirmDelete!);
+          reloadTrash();
           mutate((prev) => (prev || []).filter((f) => !confirmDelete!.includes(f.name)));
           setSelected(new Set());
-          toast(confirmDelete!.length > 1 ? 'Files deleted.' : 'File deleted.');
+          toast(kept ? 'Moved to the trash.' : confirmDelete!.length > 1 ? 'Files deleted.' : 'File deleted.');
         }}
       >
-        {confirmDelete && confirmDelete.length === 1 ? (
-          <>
-            <span class="mono">{confirmDelete[0]}</span> will be deleted permanently.
-          </>
-        ) : (
-          'The selected files and folders will be deleted permanently.'
-        )}
+        {confirmDelete && confirmDelete.length === 1 ? <span class="mono">{confirmDelete[0]}</span> : 'The selected files and folders'}{' '}
+        {!trash?.supported || forGood ? 'will be deleted permanently.' : `will be in the trash for ${trash.days} days.`}
+        {trash?.supported ? (
+          <div class="mt-sm">
+            <Checkbox checked={forGood} onChange={setForGood} label="Delete permanently" />
+          </div>
+        ) : null}
       </ConfirmModal>
+      {trash ? <TrashModal open={trashOpen} onClose={() => setTrashOpen(false)} trash={trash} /> : null}
+      <SearchModal open={searching} onClose={() => setSearching(false)} dir={dir} onPicture={setPicture} />
+      {picture ? (
+        <PictureViewer path={picture} others={(list || []).filter((f) => isPicture(f) && f.size <= MAX_PICTURE).map((f) => join(dir, f.name))} onChange={setPicture} onClose={() => setPicture(null)} />
+      ) : null}
     </div>
   );
 }

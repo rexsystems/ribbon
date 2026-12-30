@@ -51,6 +51,10 @@ pub fn routes() -> Router<AppState> {
         .route("/files/pull", post(files::pull))
         .route("/files/upload", get(files::upload))
         .route("/files/operations", get(files::operations))
+        .route("/files/trash", get(files::trash).post(files::trash_put))
+        .route("/files/trash/restore", post(files::trash_restore))
+        .route("/files/trash/delete", post(files::trash_delete))
+        .route("/files/search", post(files::search))
         .route("/schedules", get(schedules::index).post(schedules::store))
         .route(
             "/schedules/{schedule}",

@@ -4,7 +4,9 @@
 
 pub mod archive;
 pub mod ignore;
+pub mod search;
 pub mod stat;
+pub mod trash;
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -39,6 +41,8 @@ pub enum FsError {
     NotDirectory,
     #[error("filesystem: file name too long")]
     NameTooLong,
+    #[error("filesystem: cannot be kept in the trash")]
+    NoTrash,
     #[error("filesystem: an error occurred: {0}")]
     Io(io::Error),
     #[error("{0}")]
@@ -57,6 +61,9 @@ impl FsError {
             Self::DiskSpace => "There is not enough disk space available to perform that action.",
             Self::NameTooLong => "Cannot perform that action: file name is too long.",
             Self::NotDirectory => "The requested directory does not exist.",
+            Self::NoTrash => {
+                "This can't be kept in the trash on this node. It can only be deleted permanently."
+            }
             _ => return None,
         })
     }
@@ -156,6 +163,10 @@ pub struct Filesystem {
     uid: AtomicU32,
     gid: AtomicU32,
     chown_enabled: AtomicBool,
+    trash_path: PathBuf,
+    trash_size: AtomicI64,
+    /// Held while entries come and go. Never take `reserved` while holding it.
+    trash_lock: Mutex<()>,
 }
 
 impl Filesystem {
@@ -171,6 +182,9 @@ impl Filesystem {
         std::fs::create_dir_all(&root_path)?;
         let dir = Dir::open_ambient_dir(&root_path, ambient_authority())?;
         Ok(Arc::new(Self {
+            trash_path: trash::path_for(&root_path),
+            trash_size: AtomicI64::new(0),
+            trash_lock: Mutex::new(()),
             root_path,
             root: dir,
             limit: AtomicI64::new(limit_bytes),
@@ -213,9 +227,10 @@ impl Filesystem {
         self.usage.load(Ordering::Relaxed)
     }
 
+    /// Whether `size` more bytes fit, after emptying the trash as far as needed.
     pub fn can_fit(&self, size: i64) -> bool {
         let limit = self.max_disk();
-        limit <= 0 || self.cached_usage().saturating_add(size) <= limit
+        limit <= 0 || self.cached_usage().saturating_add(size) <= limit || self.make_room(size)
     }
 
     /// Adds to the cached usage, never going below zero. Files the game writes
@@ -277,7 +292,7 @@ impl Filesystem {
     pub fn has_space_available(self: &Arc<Self>, allow_stale: bool) -> bool {
         let size = self.disk_usage(allow_stale);
         let limit = self.max_disk();
-        limit == 0 || size <= limit
+        limit == 0 || size <= limit || self.make_room(0)
     }
 
     pub fn has_space_err(self: &Arc<Self>, allow_stale: bool) -> FsResult<()> {
@@ -330,10 +345,11 @@ impl Filesystem {
     fn walk_disk_usage(&self) -> i64 {
         let size = self
             .directory_size(".")
-            .unwrap_or_else(|_| self.cached_usage());
+            .unwrap_or_else(|_| self.cached_usage() - self.trash_size());
         *self.last_lookup.lock() = Some(Instant::now());
+        let trash = self.measure_trash();
         let reserved = (*self.reserved.lock()).max(0);
-        let total = size.max(0) + reserved;
+        let total = size.max(0) + trash + reserved;
         self.usage.store(total, Ordering::Relaxed);
         total
     }
@@ -861,7 +877,8 @@ impl Filesystem {
             }
         }
         let reserved = *self.reserved.lock();
-        self.usage.store(reserved, Ordering::Relaxed);
+        self.usage
+            .store(reserved + self.trash_size(), Ordering::Relaxed);
         Ok(())
     }
 

@@ -669,7 +669,7 @@ pub fn space_available_for_decompression(
             return Ok(());
         }
         size = size.checked_add(n).ok_or(FsError::DiskSpace)?;
-        if !fs.can_fit(size) {
+        if !fs.could_fit(size) {
             return Err(FsError::DiskSpace);
         }
         Ok(())

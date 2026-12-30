@@ -582,3 +582,179 @@ pub async fn chmod(
     }
     Ok(empty(StatusCode::NO_CONTENT))
 }
+
+// ------------------------------------------------- trash and search (Ribbon only)
+
+/// Runs filesystem work off the async threads.
+async fn blocking<T, F>(work: F) -> ApiResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, FsError> + Send + 'static,
+{
+    let res = tokio::task::spawn_blocking(work).await;
+    Ok(res.map_err(ApiError::internal)??)
+}
+
+pub async fn get_trash(ServerExt(s): ServerExt) -> ApiResult<Json<Value>> {
+    let fs = s.fs.clone();
+    let entries = blocking(move || {
+        let mut entries = fs.trash_entries();
+        entries.retain(|e| {
+            let slash = if e.directory { "/" } else { "" };
+            fs.is_ignored(&[&format!("{}{slash}", e.path)]).is_ok()
+        });
+        entries.reverse();
+        Ok(entries)
+    })
+    .await?;
+    Ok(Json(json!({
+        "entries": entries,
+        "size": s.fs.trash_size(),
+        "days": crate::filesystem::trash::KEEP_DAYS,
+    })))
+}
+
+/// Takes what `delete` takes, but keeps the files for a week.
+pub async fn post_trash(
+    ServerExt(s): ServerExt,
+    JsonBody(data): JsonBody<DeleteBody>,
+) -> ApiResult<Response> {
+    if data.files.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No files were specified for deletion.",
+        ));
+    }
+    let paths: Vec<String> = data.files.iter().map(|f| join(&data.root, f)).collect();
+    for p in &paths {
+        s.fs.is_ignored(&[p])?;
+    }
+    let fs = s.fs.clone();
+    blocking(move || {
+        for p in paths {
+            fs.trash(&p)?;
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(empty(StatusCode::NO_CONTENT))
+}
+
+#[derive(Deserialize)]
+pub struct TrashBody {
+    #[serde(default)]
+    entries: Vec<String>,
+    #[serde(default)]
+    all: bool,
+}
+
+pub async fn restore_trash(
+    ServerExt(s): ServerExt,
+    JsonBody(data): JsonBody<TrashBody>,
+) -> ApiResult<Json<Value>> {
+    let fs = s.fs.clone();
+    let restored = blocking(move || {
+        let ids = data.entries.iter();
+        ids.map(|id| fs.restore_from_trash(id))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await?;
+    Ok(Json(json!({ "restored": restored })))
+}
+
+pub async fn delete_trash(
+    ServerExt(s): ServerExt,
+    JsonBody(data): JsonBody<TrashBody>,
+) -> ApiResult<Response> {
+    let fs = s.fs.clone();
+    blocking(move || fs.empty_trash((!data.all).then_some(&data.entries[..]))).await?;
+    Ok(empty(StatusCode::NO_CONTENT))
+}
+
+#[derive(Deserialize)]
+pub struct SearchBody {
+    #[serde(default)]
+    directory: String,
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    text: bool,
+}
+
+/// Servers with a search running: one at a time each.
+static SEARCHING: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+/// And only so many on the whole node.
+static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+struct Searching(String);
+
+impl Searching {
+    fn begin(server: &str) -> Option<Self> {
+        let mut list = SEARCHING.lock();
+        if list.iter().any(|s| s == server) {
+            return None;
+        }
+        list.push(server.to_string());
+        Some(Self(server.to_string()))
+    }
+}
+
+impl Drop for Searching {
+    fn drop(&mut self) {
+        SEARCHING.lock().retain(|s| *s != self.0);
+    }
+}
+
+/// Stops the search when nobody waits for its answer any more.
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub async fn search(
+    ServerExt(s): ServerExt,
+    JsonBody(data): JsonBody<SearchBody>,
+) -> ApiResult<Json<Value>> {
+    use crate::filesystem::search;
+    if data.query.is_empty() || data.query.chars().count() > search::MAX_QUERY {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("Search for 1 to {} characters.", search::MAX_QUERY),
+        ));
+    }
+    let busy = |why: &str| ApiError::new(StatusCode::CONFLICT, why);
+    // A new search follows right after one that was given up.
+    let mut mine = Searching::begin(s.id());
+    for _ in 0..20 {
+        if mine.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        mine = Searching::begin(s.id());
+    }
+    let mine = mine.ok_or_else(|| busy("Another search is running on this server."))?;
+    let permit = SEARCHES
+        .try_acquire()
+        .map_err(|_| busy("The node is busy with other searches. Try again in a moment."))?;
+    let stop = StopOnDrop(Default::default());
+    let (fs, cancel) = (s.fs.clone(), stop.0.clone());
+    let found = blocking(move || {
+        let _held = (mine, permit);
+        let what = search::Search {
+            directory: &data.directory,
+            query: &data.query,
+            case_sensitive: data.case_sensitive,
+            text: data.text,
+        };
+        search::search(&fs, &what, &cancel)
+    })
+    .await?;
+    Ok(Json(
+        serde_json::to_value(found).map_err(ApiError::internal)?,
+    ))
+}

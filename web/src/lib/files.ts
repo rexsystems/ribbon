@@ -33,6 +33,13 @@ export function isEditable(f: FileObject): boolean {
   return true;
 }
 
+const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/x-icon', 'image/vnd.microsoft.icon']);
+/** What the panel shows as a picture. Not SVG: that one can hold scripts. */
+export const isPicture = (f: FileObject): boolean => f.is_file && PICTURE_TYPES.has((f.mimetype || '').split(';')[0]);
+export const isImageName = (path: string): boolean => /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i.test(path);
+/** Larger ones are downloaded: they would only fill the memory of the browser. */
+export const MAX_PICTURE = 50 * 1024 * 1024;
+
 export function join(dir: string, name: string): string {
   const d = dir.endsWith('/') ? dir : dir + '/';
   return (d + name).replace(/\/+/g, '/');

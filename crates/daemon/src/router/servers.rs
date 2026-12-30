@@ -164,7 +164,11 @@ pub async fn delete_server(
     }
     s.env.destroy().await.map_err(ApiError::internal)?;
     let path = s.fs.path().to_path_buf();
+    let fs = s.fs.clone();
     tokio::task::spawn_blocking(move || {
+        if let Err(e) = fs.remove_trash_folder() {
+            tracing::warn!(path = %path.display(), error = %e, "failed to remove the server's trash during deletion process");
+        }
         if let Err(e) = std::fs::remove_dir_all(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 tracing::warn!(path = %path.display(), error = %e, "failed to remove server files during deletion process");

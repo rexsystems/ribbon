@@ -9,9 +9,10 @@ import { foldAll, indentUnit, unfoldAll } from '@codemirror/language';
 import { files as api } from '@/api/client';
 import { useServer } from './context';
 import { useTitle, invalidate } from '@/lib/hooks';
+import { ApiError } from '@/lib/http';
 import { toast } from '@/lib/toast';
 import { basename, dirname, normalize } from '@/lib/files';
-import { Button, ErrorBlock, Loading, Select, Badge } from '@/components/ui';
+import { Button, ErrorBlock, Loading, Modal, Select, Badge } from '@/components/ui';
 import { CodeEditor, LANGUAGES, detectLanguage } from '@/components/CodeEditor';
 import { minimap } from '@/components/editor/extras';
 import { openReplace } from '@/components/editor/find';
@@ -47,6 +48,7 @@ export default function FileEditor() {
   const params = new URLSearchParams(useSearch());
   const path = normalize(params.get('file') || '/');
   const isNew = params.get('new') === '1';
+  const startLine = Number(params.get('line')) || 0;
   const name = basename(path);
   useTitle(`Edit ${name}`);
   const [content, setContent] = useState<string | null>(isNew ? '' : null);
@@ -63,12 +65,19 @@ export default function FileEditor() {
   const [unit, setUnit] = useState('  ');
   const view = useRef<EditorView | null>(null);
   const saved = useRef<{ doc: Text; crlf: boolean } | null>(null);
+  /** What the file on the server was when it was opened or last saved here. */
+  const known = useRef<string | null>(null);
+  /** Why it wasn't saved: it is another file by now. */
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [opened, setOpened] = useState(0);
   const readOnly = !can(isNew ? 'file.create' : 'file.update');
 
   useEffect(() => {
     setLang(detectLanguage(name));
     setDirty(false);
     setError(null);
+    setConflict(null);
+    known.current = isNew ? 'none' : null;
     if (isNew) {
       setContent('');
       setCrlf(false);
@@ -77,7 +86,7 @@ export default function FileEditor() {
     let alive = true;
     setContent(null);
     api
-      .contents(id, path)
+      .contents(id, path, (hash) => alive && (known.current = hash))
       .then((c) => {
         if (!alive) return;
         const text = typeof c === 'string' ? c : JSON.stringify(c, null, 2);
@@ -88,7 +97,7 @@ export default function FileEditor() {
     return () => {
       alive = false;
     };
-  }, [id, path, isNew]);
+  }, [id, path, isNew, opened]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -108,6 +117,8 @@ export default function FileEditor() {
     saved.current = { doc: v.state.doc, crlf };
     setUnit(v.state.facet(indentUnit));
     if (matchMedia('(pointer: fine)').matches) v.focus();
+    // A search result: right to its line.
+    if (startLine > 1) requestAnimationFrame(() => goto(startLine, 1));
   };
 
   const setEol = (next: boolean) => {
@@ -116,7 +127,7 @@ export default function FileEditor() {
     if (v && saved.current) setDirty(next !== saved.current.crlf || !v.state.doc.eq(saved.current.doc));
   };
 
-  const save = async () => {
+  const save = async (force?: boolean) => {
     const v = view.current;
     if (!v || saving) return;
     if (readOnly) return toast('You do not have permission to save this file.', 'danger');
@@ -125,7 +136,8 @@ export default function FileEditor() {
     const text = doc.toString();
     setSaving(true);
     try {
-      await api.write(id, path, eol ? text.replace(/\n/g, '\r\n') : text);
+      known.current = await api.write(id, path, eol ? text.replace(/\n/g, '\r\n') : text, force ? null : known.current);
+      setConflict(null);
       saved.current = { doc, crlf: eol };
       // Something may have been typed while the file was being saved.
       setDirty(!(view.current?.state.doc.eq(doc) ?? true));
@@ -133,7 +145,8 @@ export default function FileEditor() {
       toast(`Saved ${name}.`);
       if (isNew) navigate(`/server/${id}/files/edit?file=${encodeURIComponent(path)}`, { replace: true });
     } catch (e) {
-      toast.error(e);
+      if (e instanceof ApiError && e.errors[0]?.code === 'FileChangedException') setConflict(e.message);
+      else toast.error(e);
     } finally {
       setSaving(false);
     }
@@ -166,7 +179,7 @@ export default function FileEditor() {
     fn(v);
   };
   const commands: EditorCommand[] = [
-    ...(readOnly ? [] : [{ label: 'Save', keys: 'Ctrl S', run: save }]),
+    ...(readOnly ? [] : [{ label: 'Save', keys: 'Ctrl S', run: () => void save() }]),
     { label: 'Find', keys: 'Ctrl F', run: withView(openSearchPanel) },
     { label: 'Go to line', keys: 'Ctrl G', run: () => setTimeout(() => setPalette(':')) },
     ...(readOnly
@@ -233,7 +246,7 @@ export default function FileEditor() {
           <Button size="sm" variant="ghost" icon aria-label={full ? 'Exit full screen' : 'Full screen'} title={full ? 'Exit full screen' : 'Full screen'} onClick={() => setFull(!full)}>
             {full ? <Minimize2 /> : <Maximize2 />}
           </Button>
-          <Button size="sm" variant="primary" onClick={save} loading={saving} disabled={content === null || readOnly || (!dirty && !isNew)} title="Save (Ctrl+S)">
+          <Button size="sm" variant="primary" onClick={() => save()} loading={saving} disabled={content === null || readOnly || (!dirty && !isNew)} title="Save (Ctrl+S)">
             <Save /> Save
           </Button>
         </div>
@@ -244,7 +257,7 @@ export default function FileEditor() {
       ) : content !== null ? (
         <>
           <div class="editor-main">
-            <CodeEditor key={path} rich value={content} language={lang} extra={extra} onReady={onReady} onSave={save} readOnly={readOnly} />
+            <CodeEditor key={`${path}:${opened}`} rich value={content} language={lang} extra={extra} onReady={onReady} onSave={() => save()} readOnly={readOnly} />
             {palette !== null ? <EditorPalette key={palette} initial={palette} commands={commands} lines={status.lines} onGoto={goto} onClose={closePalette} /> : null}
           </div>
           <div class="editor-status">
@@ -262,6 +275,34 @@ export default function FileEditor() {
           </div>
         </>
       ) : null}
+      <Modal
+        open={conflict !== null}
+        onClose={() => setConflict(null)}
+        title="Not saved"
+        footer={
+          <>
+            <Button onClick={() => setConflict(null)} data-autofocus>
+              Keep editing
+            </Button>
+            {conflict?.includes('deleted') ? null : (
+              <Button
+                onClick={() => {
+                  if (isNew) return navigate(`/server/${id}/files/edit?file=${encodeURIComponent(path)}`, { replace: true });
+                  setOpened((n) => n + 1);
+                }}
+              >
+                Open the one on the server
+              </Button>
+            )}
+            <Button variant="danger" solid loading={saving} onClick={() => save(true)}>
+              {conflict?.includes('deleted') ? 'Save it again' : 'Overwrite it'}
+            </Button>
+          </>
+        }
+      >
+        <p>{conflict}</p>
+        {conflict?.includes('deleted') ? null : <p class="small muted">Opening the one on the server drops what you changed here. Overwriting drops what was changed there.</p>}
+      </Modal>
     </div>
   );
 }

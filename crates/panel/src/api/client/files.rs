@@ -85,11 +85,7 @@ pub async fn contents(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         ),
     )?;
     let resp = d.send(rb).await.map_err(|f| f.into_api(true))?;
-    let max = env_int(
-        &srv.state,
-        "PTERODACTYL_FILES_MAX_EDIT_SIZE",
-        1024 * 1024 * 4,
-    );
+    let max = max_edit_size(&srv);
     let length = resp
         .headers()
         .get(header::CONTENT_LENGTH)
@@ -102,19 +98,87 @@ pub async fn contents(srv: Srv, input: ClientInput) -> ApiResult<Response> {
             "The file you are attempting to open is too large to view in the file editor.",
         ));
     }
-    let body = resp.bytes().await.map_err(|_| {
-        DaemonFailure {
-            status: None,
-            body: Value::Null,
-            request_id: String::new(),
-        }
-        .into_api(true)
-    })?;
+    let body = resp.bytes().await.map_err(|_| unreachable_node())?;
     srv.activity("server:file.read")
         .prop("file", file)
         .log(&srv.state)
         .await;
-    Ok(([(header::CONTENT_TYPE, "text/plain; charset=UTF-8")], body).into_response())
+    let hash = content_hash(&body);
+    Ok((
+        [(header::CONTENT_TYPE, "text/plain; charset=UTF-8")],
+        [(HASH_HEADER, hash)],
+        body,
+    )
+        .into_response())
+}
+
+/// Ribbon only: which content was read or written, for `expect` in [`write`].
+const HASH_HEADER: &str = "x-file-hash";
+
+fn content_hash(body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(body))
+}
+
+/// What a file is right now, as far as saving over it goes.
+#[derive(Debug, PartialEq)]
+enum Current {
+    Missing,
+    /// Larger than what the editor opens.
+    Large,
+    Hash(String),
+}
+
+/// `expect` is the hash of the content the editor started from, or `none` for a file
+/// that shouldn't be there yet. Gives the reason not to save.
+fn save_conflict(expect: &str, now: &Current) -> Option<&'static str> {
+    match (expect, now) {
+        ("none", Current::Missing) => None,
+        ("none", _) => Some("There is already a file with this name."),
+        (_, Current::Missing) => Some("This file was deleted since it was opened."),
+        (hash, Current::Hash(h)) if h.eq_ignore_ascii_case(hash) => None,
+        _ => Some("This file was changed on the server since it was opened."),
+    }
+}
+
+async fn current_content(srv: &Srv, file: &str) -> ApiResult<Current> {
+    let d = srv.daemon();
+    let path = format!(
+        "/api/servers/{}/files/contents?file={}",
+        srv.server.uuid,
+        enc(file)
+    );
+    let resp = match d.send(d.request(Method::GET, &path)?).await {
+        Ok(r) => r,
+        // Without a reason it's no answer about the file.
+        Err(f) if f.status == Some(404) && f.body.get("error").is_some() => {
+            return Ok(Current::Missing)
+        }
+        Err(f) => return Err(f.into_api(true)),
+    };
+    let max = max_edit_size(srv);
+    if max > 0 && resp.content_length().is_some_and(|n| n > max as u64) {
+        return Ok(Current::Large);
+    }
+    let body = resp.bytes().await.map_err(|_| unreachable_node())?;
+    Ok(Current::Hash(content_hash(&body)))
+}
+
+fn unreachable_node() -> crate::error::ApiError {
+    DaemonFailure {
+        status: None,
+        body: Value::Null,
+        request_id: String::new(),
+    }
+    .into_api(true)
+}
+
+fn max_edit_size(srv: &Srv) -> i64 {
+    env_int(
+        &srv.state,
+        "PTERODACTYL_FILES_MAX_EDIT_SIZE",
+        1024 * 1024 * 4,
+    )
 }
 
 fn signed(srv: &Srv, scope: &str, claims: Map<String, Value>, path: &str) -> ApiResult<String> {
@@ -144,10 +208,13 @@ pub async fn download(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     claims.insert("file_path".into(), json!(rawurldecode(&file)));
     claims.insert("server_uuid".into(), json!(srv.server.uuid));
     let url = signed(&srv, "file-download", claims, "/download/file")?;
-    srv.activity("server:file.download")
-        .prop("file", file)
-        .log(&srv.state)
-        .await;
+    // Ribbon only: the page shows a picture, nobody takes the file along.
+    let event = if input.boolean("view") {
+        "server:file.read"
+    } else {
+        "server:file.download"
+    };
+    srv.activity(event).prop("file", file).log(&srv.state).await;
     Ok(ok(
         json!({ "object": "signed_url", "attributes": { "url": url } }),
     ))
@@ -222,6 +289,14 @@ pub async fn write(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .rules("file", "required|string")
         .run_sync()?;
     let file = input.str("file").unwrap_or_default();
+    // Ribbon only: don't save over what someone else changed meanwhile.
+    let expect = input.str("expect");
+    if let Some(expect) = &expect {
+        let now = current_content(&srv, &file).await?;
+        if let Some(why) = save_conflict(expect, &now) {
+            return Err(err(409, "FileChangedException", why));
+        }
+    }
     let d = srv.daemon();
     let rb = d
         .request(
@@ -238,7 +313,8 @@ pub async fn write(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .prop("file", file)
         .log(&srv.state)
         .await;
-    Ok(no_content())
+    let hash = content_hash(&input.raw);
+    Ok((StatusCode::NO_CONTENT, [(HASH_HEADER, hash)]).into_response())
 }
 
 /// Ribbon only: `"background": true` asks the node to answer right away. The answer
@@ -371,6 +447,151 @@ pub async fn delete(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     Ok(no_content())
 }
 
+// ------------------------------------------------- trash and search (Ribbon only)
+
+/// Pterodactyl's Wings and older Ribbon nodes don't know the route at all, while a
+/// file that isn't there comes with a reason.
+fn unknown_route(f: &DaemonFailure) -> bool {
+    matches!(f.status, Some(404 | 405)) && f.body.get("error").is_none()
+}
+
+async fn ribbon_call(
+    srv: &Srv,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+) -> ApiResult<Option<Value>> {
+    let d = srv.daemon();
+    let path = format!("/api/servers/{}/files/{path}", srv.server.uuid);
+    let mut rb = d.request(method, &path)?.timeout(Duration::from_secs(28));
+    if let Some(b) = body {
+        rb = rb.body(b.to_string());
+    }
+    match d.send(rb).await {
+        Ok(r) => Ok(Some(r.json().await.unwrap_or(Value::Null))),
+        Err(f) if unknown_route(&f) => Ok(None),
+        Err(f) => Err(f.into_api(true)),
+    }
+}
+
+fn needs_update() -> crate::error::ApiError {
+    err(
+        400,
+        "NodeTooOldException",
+        "The node of this server is too old for this. Update ribbon-wings there first.",
+    )
+}
+
+/// What was deleted in the last week and can be brought back.
+pub async fn trash(srv: Srv) -> ApiResult<Response> {
+    srv.authorize("file.read")?;
+    let v = ribbon_call(&srv, Method::GET, "trash", None).await?;
+    let supported = v.is_some();
+    let v = v.unwrap_or(Value::Null);
+    let entries = v.get("entries").and_then(Value::as_array);
+    let data = entries
+        .map(|l| l.iter().map(|e| item("trash_entry", e.clone())).collect())
+        .unwrap_or_default();
+    let mut res = list(data);
+    res["meta"] = json!({ "supported": supported, "size": v.get("size"), "days": v.get("days") });
+    Ok(ok(res))
+}
+
+/// Like `delete`, but into the trash. Never deletes for good instead.
+pub async fn trash_put(srv: Srv, input: ClientInput) -> ApiResult<Response> {
+    srv.authorize("file.delete")?;
+    Validation::new(&input.data)
+        .rules("root", "required|nullable|string")
+        .rules("files", "required|array")
+        .rules("files.*", "string")
+        .run_sync()?;
+    let files = input.data.get("files").cloned().unwrap_or(json!([]));
+    let body = json!({ "root": root_or_slash(&input), "files": files });
+    ribbon_call(&srv, Method::POST, "trash", Some(&body))
+        .await?
+        .ok_or_else(needs_update)?;
+    srv.activity("server:file.trash")
+        .prop("directory", root_raw(&input))
+        .prop("files", files)
+        .log(&srv.state)
+        .await;
+    Ok(no_content())
+}
+
+pub async fn trash_restore(srv: Srv, input: ClientInput) -> ApiResult<Response> {
+    srv.authorize("file.create")?;
+    Validation::new(&input.data)
+        .rules("entries", "required|array")
+        .rules("entries.*", "string")
+        .run_sync()?;
+    let body = json!({ "entries": input.data.get("entries") });
+    let v = ribbon_call(&srv, Method::POST, "trash/restore", Some(&body))
+        .await?
+        .ok_or_else(needs_update)?;
+    let restored = v.get("restored").cloned().unwrap_or(json!([]));
+    srv.activity("server:file.trash-restore")
+        .prop("files", restored.clone())
+        .log(&srv.state)
+        .await;
+    Ok(ok(
+        json!({ "object": "restored_files", "attributes": { "files": restored } }),
+    ))
+}
+
+/// `entries` for good, or everything with `"all": true`.
+pub async fn trash_delete(srv: Srv, input: ClientInput) -> ApiResult<Response> {
+    srv.authorize("file.delete")?;
+    let all = input.data.get("all") == Some(&Value::Bool(true));
+    if !all {
+        Validation::new(&input.data)
+            .rules("entries", "required|array")
+            .rules("entries.*", "string")
+            .run_sync()?;
+    }
+    let entries = input.data.get("entries").cloned().unwrap_or(json!([]));
+    let body = json!({ "entries": entries, "all": all });
+    ribbon_call(&srv, Method::POST, "trash/delete", Some(&body))
+        .await?
+        .ok_or_else(needs_update)?;
+    srv.activity("server:file.trash-delete")
+        .prop("all", all)
+        .log(&srv.state)
+        .await;
+    Ok(no_content())
+}
+
+/// File names, and with `text` what is in the files.
+pub async fn search(srv: Srv, input: ClientInput) -> ApiResult<Response> {
+    srv.authorize("file.read")?;
+    let text = input.boolean("text");
+    if text {
+        srv.authorize("file.read-content")?;
+    }
+    Validation::new(&input.data)
+        .rules("directory", "sometimes|nullable|string")
+        .rules("query", "required|string|max:200")
+        .run_sync()?;
+    let query = input.str("query").unwrap_or_default();
+    let directory = input.str("directory").unwrap_or_else(|| "/".into());
+    let body = json!({
+        "directory": directory,
+        "query": query,
+        "case_sensitive": input.boolean("case_sensitive"),
+        "text": text,
+    });
+    let found = ribbon_call(&srv, Method::POST, "search", Some(&body))
+        .await?
+        .ok_or_else(needs_update)?;
+    if text {
+        srv.activity("server:file.search")
+            .prop("directory", directory)
+            .prop("name", query)
+            .log(&srv.state)
+            .await;
+    }
+    Ok(ok(json!({ "object": "file_search", "attributes": found })))
+}
+
 pub async fn create_folder(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     srv.authorize("file.create")?;
     Validation::new(&input.data)
@@ -465,6 +686,43 @@ pub async fn pull(srv: Srv, input: ClientInput) -> ApiResult<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_over_a_change_is_refused() {
+        let opened = content_hash(b"motd=hi");
+        let same = Current::Hash(content_hash(b"motd=hi"));
+        let other = Current::Hash(content_hash(b"motd=hello"));
+        assert_eq!(save_conflict(&opened, &same), None);
+        assert!(save_conflict(&opened, &other).unwrap().contains("changed"));
+        assert!(save_conflict(&opened, &Current::Large)
+            .unwrap()
+            .contains("changed"));
+        assert!(save_conflict(&opened, &Current::Missing)
+            .unwrap()
+            .contains("deleted"));
+        // A new file: only when there is none.
+        assert_eq!(save_conflict("none", &Current::Missing), None);
+        assert!(save_conflict("none", &same).unwrap().contains("already"));
+        assert!(save_conflict("none", &Current::Large).is_some());
+        // Nothing that isn't the hash passes for it.
+        assert!(save_conflict("", &same).is_some() && save_conflict("x", &same).is_some());
+    }
+
+    #[test]
+    fn an_old_node_is_not_a_missing_file() {
+        let f = |status, body| DaemonFailure {
+            status,
+            body,
+            request_id: String::new(),
+        };
+        assert!(unknown_route(&f(Some(404), Value::Null)));
+        assert!(!unknown_route(&f(
+            Some(404),
+            json!({ "error": "not found" })
+        )));
+        assert!(!unknown_route(&f(None, Value::Null)));
+        assert!(!unknown_route(&f(Some(500), Value::Null)));
+    }
 
     #[test]
     fn decode_paths() {

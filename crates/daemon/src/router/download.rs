@@ -119,6 +119,15 @@ pub async fn post_upload(
     let limit_mb = state.app.config.get().api.upload_limit;
     let limit = limit_mb * 1024 * 1024;
     let mut found = false;
+    // Files of a folder that is uploaded whole ("world/region/r.0.0.mca") are one line
+    // in the activity log for each request, not hundreds.
+    let mut folders = std::collections::BTreeSet::new();
+    let log = |file: String| {
+        let mut meta = Map::new();
+        meta.insert("file".into(), Value::String(file));
+        meta.insert("directory".into(), Value::String(clean_dir(&q.directory)));
+        s.new_activity(Some(&c.user_uuid), &ip, activity::FILE_UPLOADED, meta);
+    };
     loop {
         let field = match mp.next_field().await {
             Ok(Some(f)) => f,
@@ -160,11 +169,14 @@ pub async fn post_upload(
                 ),
             ));
         }
-        let mut meta = Map::new();
-        meta.insert("file".into(), Value::String(name.clone()));
-        meta.insert("directory".into(), Value::String(clean_dir(&q.directory)));
-        s.new_activity(Some(&c.user_uuid), &ip, activity::FILE_UPLOADED, meta);
+        match name.trim_start_matches('/').split_once('/') {
+            Some((folder, _)) => {
+                folders.insert(format!("{folder}/"));
+            }
+            None => log(name),
+        }
     }
+    folders.into_iter().for_each(log);
     if !found {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,

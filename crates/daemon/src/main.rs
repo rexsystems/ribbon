@@ -385,6 +385,7 @@ async fn run(
     let shutdown = CancellationToken::new();
     spawn_state_persister(manager.clone(), shutdown.clone());
     restore_servers(&manager, &states).await;
+    filesystem::trash::spawn_cleaner(manager.clone(), shutdown.clone());
 
     {
         let c = shared.get();

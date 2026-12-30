@@ -393,6 +393,94 @@ def file_progress(h, client, ident, volume):
     h.call("POST", f"{files}/delete", {"root": "/", "files": ["world.bin", "world copy.bin", "e2e copy.txt"]}, key=client)
 
 
+def file_tools(h, client, ident, volume, listed):
+    """Trash, the check before saving over a file, search and folder upload."""
+    files = f"/api/client/servers/{ident}/files"
+
+    def post(path, body):
+        return h.call("POST", f"{files}/{path}", body, key=client)
+
+    def put(path, data):
+        os.makedirs(os.path.dirname(f"{volume}/{path}"), exist_ok=True)
+        with open(f"{volume}/{path}", "wb") as f:
+            f.write(data)
+
+    def content(path):
+        try:
+            with open(f"{volume}/{path}", "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def trash():
+        st, r = h.call("GET", f"{files}/trash", key=client)
+        return [e["attributes"] for e in r["data"]] if st == 200 and r["meta"]["supported"] else None
+
+    # Trash.
+    world = os.urandom(200_000)
+    put("tools/world/level.dat", world)
+    put("tools/config.yml", b"max-players: 20\n")
+    run(["chown", "-R", "--reference", volume, f"{volume}/tools"])
+    st, body = post("trash", {"root": "/tools", "files": ["world", "config.yml"]})
+    entries = {e["path"]: e for e in trash() or []}
+    check("trash: files leave the folder and are listed", st == 204 and content("tools/world/level.dat") is None and set(entries) == {"/tools/world", "/tools/config.yml"}, (st, body, entries))
+    check("trash: nothing of it in the server's folder", "ribbon-trash" not in " ".join(listed()) and not run(["grep", "-rl", "max-players: 20", volume]).stdout, listed())
+    put("tools/config.yml", b"new\n")
+    st, body = post("trash/restore", {"entries": [e["id"] for e in entries.values()]})
+    back = (body or {}).get("attributes", {}).get("files", []) if isinstance(body, dict) else []
+    check("trash: restored, every byte, next to a newer file", st == 200 and sorted(back) == ["/tools/config restored.yml", "/tools/world"] and content("tools/world/level.dat") == world and content("tools/config.yml") == b"new\n" and content("tools/config restored.yml") == b"max-players: 20\n", (st, body))
+    owner = os.stat(f"{volume}/tools/world/level.dat").st_uid == os.stat(volume).st_uid
+    check("trash: the files still belong to the server, and the trash is empty", owner and trash() == [], trash())
+    st, _ = post("delete", {"root": "/tools", "files": ["config restored.yml"]})
+    check("delete: Pterodactyl's way is still for good", st == 204 and trash() == [] and content("tools/config restored.yml") is None, trash())
+    post("trash", {"root": "/tools", "files": ["world"]})
+    st, body = post("trash/delete", {"all": True})
+    check("trash: emptied", st == 204 and trash() == [], (st, body))
+    st, body = post("trash", {"root": "/", "files": ["denied.txt"]})
+    check("trash: respects the egg's denylist", st == 403, (st, body))
+    st, body = post("trash/restore", {"entries": ["../../secret"]})
+    check("trash: takes only its own entries", st == 404, (st, body))
+
+    # Saving over a file.
+    def write(data, expect):
+        return h.call("POST", f"{files}/write?file=%2Ftools%2Fconfig.yml&expect={expect}", raw=data, key=client, ctype="text/plain")
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    st, body = write(b"mine\n", sha(b"new\n"))
+    check("editor: saves over what was opened", st == 204 and content("tools/config.yml") == b"mine\n", (st, body))
+    put("tools/config.yml", b"written by the game\n")
+    st, body = write(b"mine again\n", sha(b"mine\n"))
+    code = body["errors"][0]["code"] if isinstance(body, dict) and body.get("errors") else None
+    check("editor: refuses to save over a change", st == 409 and code == "FileChangedException" and content("tools/config.yml") == b"written by the game\n", (st, body))
+    st, body = write(b"x", "none")
+    check("editor: a new file doesn't replace one that is there", st == 409 and content("tools/config.yml") == b"written by the game\n", (st, body))
+    os.remove(f"{volume}/tools/config.yml")
+    st, body = write(b"x", sha(b"mine\n"))
+    check("editor: says when the file is gone", st == 409 and content("tools/config.yml") is None, (st, body))
+    st, body = write(b"needle here\n", "none")
+    check("editor: a new file is saved", st == 204 and content("tools/config.yml") == b"needle here\n", (st, body))
+
+    # Search.
+    st, body = post("search", {"directory": "/", "query": "NEEDLE", "text": True})
+    got = [(f["path"], [l["line"] for l in f["lines"]]) for f in body["attributes"]["files"]] if st == 200 else body
+    check("search: finds text in a subfolder", got == [("/tools/config.yml", [1])], (st, got))
+    st, body = post("search", {"directory": "/", "query": "denied", "text": True})
+    check("search: leaves out what the egg denies", st == 200 and not any(f["path"] == "/denied.txt" for f in body["attributes"]["files"]), (st, body))
+
+    # A folder: the names carry the subfolders.
+    st, body = h.call("GET", f"{files}/upload", key=client)
+    url = body["attributes"]["url"] + "&directory=%2Ftools"
+    b = "x-e2e-boundary"
+    parts = {"pack/a.txt": b"A", "pack/sub/deep/b.txt": b"B", "../../../../escape.txt": b"E"}
+    data = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="files"; filename="{n}"\r\n\r\n'.encode() + d + b"\r\n" for n, d in parts.items()) + f"--{b}--\r\n".encode()
+    req = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        st = urllib.request.urlopen(req, timeout=20).status
+    except urllib.error.HTTPError as e:
+        st = (e.code, e.read())
+    check("upload: a folder arrives with its subfolders, and stays inside the server", st == 200 and content("tools/pack/a.txt") == b"A" and content("tools/pack/sub/deep/b.txt") == b"B" and content("escape.txt") == b"E", st)
+    post("delete", {"root": "/", "files": ["tools", "escape.txt"]})
+
+
 def seen_while(call, running, timeout=120):
     """What `call` says, asked again and again until `running` is false."""
     seen, end = [], time.time() + timeout
@@ -582,6 +670,11 @@ async def lifecycle(h, app, client, nodes):
     check("files: egg file_denylist enforced", st in (403, 400, 404) and st != 200, (st, body))
 
     file_progress(h, client, ident, f"{WORK}/node1/volumes/{uuid}")
+
+    def listed():
+        st, r = h.call("GET", f"/api/client/servers/{ident}/files/list?directory=%2F", key=client)
+        return [f["attributes"]["name"] for f in (r or {}).get("data", [])]
+    file_tools(h, client, ident, f"{WORK}/node1/volumes/{uuid}", listed)
 
     # SFTP through the daemon, authenticated by the panel's /api/remote/sftp/auth.
     try:
