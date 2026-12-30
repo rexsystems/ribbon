@@ -144,7 +144,7 @@ try {
       await page.mouse.click(5, SIZES[size].viewport.height - 5);
       check(`${size}: a press outside closes it`, await gone(page));
       await show();
-      const second = page.getByRole('button', { name: /^Actions for / }).nth(6);
+      const second = page.getByRole('button', { name: /^Actions for / }).nth(1);
       await second.evaluate((el) => (el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })), el.click()));
       await settle(page);
       check(`${size}: another button closes it and opens its own`, (await page.locator(MENU).count()) === 1);

@@ -801,11 +801,12 @@ export function Menu({ trigger, children, align = 'right', panelClass }: { trigg
     const above = to - edge;
     const full = p.scrollHeight + 2;
     const up = below < full && above > below;
-    const room = Math.max(120, up ? above : below);
+    const room = Math.min(innerHeight - 2 * edge, Math.max(120, up ? above : below));
+    const height = Math.min(full, room);
     p.style.maxHeight = `${room}px`;
     const x = side ? r.right + 12 : align === 'left' ? r.left : r.right - p.offsetWidth;
     p.style.left = `${Math.max(edge, Math.min(x, document.documentElement.clientWidth - p.offsetWidth - edge))}px`;
-    p.style.top = `${Math.max(edge, up ? to - Math.min(full, room) : from)}px`;
+    p.style.top = `${Math.max(edge, Math.min(up ? to - height : from, innerHeight - height - edge))}px`;
     p.classList.toggle('up', up);
   };
   // After every render, since the row the button is in may have moved.
