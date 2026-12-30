@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Link, useSearch, useLocation } from 'wouter-preact';
 import { ArrowDownUp, ChevronRight, Server as ServerIcon } from 'lucide-preact';
 import { listServers, Server, ServerOwner } from '@/api/client';
+import { Paginated } from '@/api/fractal';
 import { invalidate, useApi, useDebounced, useTitle } from '@/lib/hooks';
 import { user } from '@/lib/store';
 import { bytes, cls, initials, mb, pct, plural } from '@/lib/format';
@@ -246,15 +247,15 @@ export default function Dashboard() {
     setClosed({ ...closed, [by]: keys });
     localStorage.setItem(CLOSED[by], JSON.stringify(keys));
   };
+  const kept = useRef<{ key: string; data: Paginated<Server> } | null>(null);
   // Servers in your own closed groups take no place on the page, so the panel has to know them.
   const without = by === 'mine' ? shut.join(',') : '';
   const { data, error, loading, reload } = useApi(
     arranging ? null : `servers:${type}:${by}:${q}:${page}:${sort}:${without}`,
     () => listServers({ query: q, page, type, per_page: 50, include: type && by === 'owner' ? 'owner' : undefined, arrange: sort ?? 'saved', closed: without }),
-    { interval: movingSort(sort ?? undefined) ? 60_000 : undefined }
+    { interval: movingSort(sort ?? kept.current?.data.meta.arrangement?.sort) ? 60_000 : undefined }
   );
   // Another page, order or closed group: the old one stays until the new one is here.
-  const kept = useRef<{ key: string; data: NonNullable<typeof data> } | null>(null);
   const key = `${type}:${by}`;
   useEffect(() => {
     if (data) kept.current = { key, data };

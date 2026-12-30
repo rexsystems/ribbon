@@ -417,7 +417,7 @@ pub async fn arranged(
     let rows = q.fetch_all(&st.db).await?;
     let usage = if sort.needs_usage() {
         let ids: HashSet<u32> = rows.iter().map(|r| r.node_id).collect();
-        samples(st, &ids).await?
+        samples(st, &ids, DOWN).await?
     } else {
         HashMap::new()
     };
@@ -654,12 +654,18 @@ struct Snapshot {
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<Snapshot>>>>;
 static NODES: Lazy<DashMap<u32, Slot>> = Lazy::new(DashMap::new);
 const FRESH: Duration = Duration::from_secs(10);
+/// A node that is down is only asked again in the background, so a page never
+/// waits for it twice.
+const DOWN: Duration = Duration::from_secs(45);
 
 /// All servers of a node with one request, however many people look at them.
-async fn snapshot(st: &AppState, node: &Node) -> Arc<Snapshot> {
+async fn snapshot(st: &AppState, node: &Node, down: Duration) -> Arc<Snapshot> {
     let slot = NODES.entry(node.id).or_default().clone();
     let mut slot = slot.lock().await;
-    if let Some(s) = slot.as_ref().filter(|s| s.at.elapsed() < FRESH) {
+    if let Some(s) = slot
+        .as_ref()
+        .filter(|s| s.at.elapsed() < if s.servers.is_some() { FRESH } else { down })
+    {
         return s.clone();
     }
     let ask = async {
@@ -693,9 +699,13 @@ async fn nodes(st: &AppState, ids: &HashSet<u32>) -> ApiResult<Vec<Node>> {
     Ok(q.fetch_all(&st.db).await?)
 }
 
-async fn samples(st: &AppState, ids: &HashSet<u32>) -> ApiResult<HashMap<String, Sample>> {
+async fn samples(
+    st: &AppState,
+    ids: &HashSet<u32>,
+    down: Duration,
+) -> ApiResult<HashMap<String, Sample>> {
     let nodes = nodes(st, ids).await?;
-    let all = futures::future::join_all(nodes.iter().map(|n| snapshot(st, n))).await;
+    let all = futures::future::join_all(nodes.iter().map(|n| snapshot(st, n, down))).await;
     let known = all.iter().filter_map(|s| s.servers.as_ref()).flatten();
     Ok(known.map(|(k, v)| (k.clone(), v.clone())).collect())
 }
@@ -734,7 +744,7 @@ pub fn start(st: AppState) {
                 Ok(ids) => ids,
                 Err(_) => continue,
             };
-            let Ok(found) = samples(&st, &ids.into_iter().collect()).await else {
+            let Ok(found) = samples(&st, &ids.into_iter().collect(), FRESH).await else {
                 continue;
             };
             for (uuid, s) in found {
@@ -887,7 +897,7 @@ pub async fn live(
         .map(|s| s.split(',').take(100).collect())
         .unwrap_or_default();
     let cards = cards(&st, &auth, all).await?;
-    let usage = samples(&st, &cards.iter().map(|c| c.node_id).collect()).await?;
+    let usage = samples(&st, &cards.iter().map(|c| c.node_id).collect(), DOWN).await?;
     let here: Vec<&Card> = cards
         .iter()
         .filter(|c| wanted.contains(c.short.as_str()))
