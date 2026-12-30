@@ -269,6 +269,39 @@ try {
       check(`chats, ${size}: Escape closes the list, not the assistant`, (await gone(page)) && (await page.locator('.ai-composer').count()) === 1);
       await page.context().close();
     });
+
+  // The address on the console page: one line at any width, and the port always shows.
+  await guard('address', async () => {
+    const { page } = await open('wide', `${SERVER}/backups`);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    for (const host of ['v9.dsh.fra.123456789.xyz', 'node-one.fra.123456789.xyz', 'a-very-long-name.for-a-node.frankfurt.example-hosting.example.com']) {
+      const long = host.length > 40;
+      await page.route(/\/api\/client\/servers\/1a7ce997(\?|$)/, async (r) => {
+        const json = await (await r.fetch()).json();
+        for (const a of json.attributes.relationships.allocations.data) a.attributes.ip_alias = host;
+        await r.fulfill({ json });
+      });
+      await page.goto(SERVER);
+      for (const width of [1920, 1440, 1101, 1100, 900, 800, 641, 640, 480, 430, 412, 390, 360, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.locator('.stat-address').waitFor();
+        await settle(page);
+        const got = await page.evaluate(() => {
+          const box = document.querySelector('.stat-address');
+          const [name, port] = box.querySelectorAll('.copy-text > span');
+          const [b, n, p, i, l] = [box, name, port, box.querySelector('svg'), box.closest('.stat-row').querySelector('.stat-label')].map((el) => el.getBoundingClientRect());
+          return { one: Math.abs(n.top - p.top) < 1 && b.height < 30, inside: p.right <= b.right + 0.5, whole: name.scrollWidth <= name.clientWidth, icon: i.top >= l.top - 2 && i.bottom <= n.top + 2, port: port.textContent, box: b.width, font: getComputedStyle(port).fontSize };
+        });
+        console.log(`     ${host.length} characters at ${width}: ${got.font} in ${got.box}`);
+        check(`address, ${width} wide, ${host.length} characters: one line with the port`, got.one && got.inside && got.icon && /^:\d+$/.test(got.port) && (long || width < 360 || got.whole), got);
+        if ([1440, 800, 390].includes(width)) await shot(page, `address-${width}-${host.length}`);
+      }
+      await page.locator('.stat-address .copy-text').click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      check(`address, ${host.length} characters: a press copies all of it`, copied === `${host}:25565`, copied);
+    }
+    await page.context().close();
+  });
 } finally {
   await browser.close();
   mock.kill();

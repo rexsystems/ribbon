@@ -232,7 +232,7 @@ export default function Console() {
         </div>
         <div class="panel stat-side">
           <StatRow icon={Activity} label="Status" value={<ServerStatus status={s.status} state={socket.connected.value ? state : null} suspended={s.is_suspended} transferring={s.is_transferring} />} />
-          <StatRow icon={Globe} label="Address" value={alloc ? <CopyText text={ipPort(alloc.ip, alloc.port, alloc.ip_alias)} /> : '—'} />
+          <StatRow icon={Globe} label="Address" value={alloc ? <Address text={ipPort(alloc.ip, alloc.port, alloc.ip_alias)} /> : '—'} />
           <StatRow icon={Clock} label="Uptime" value={running && stats?.uptime ? uptime(stats.uptime) : state === 'offline' ? 'Offline' : '—'} />
           <StatRow icon={Cpu} label="CPU" value={running && stats ? <Tween value={stats.cpu_absolute} format={(n) => pct(n)} /> : '—'} limit={s.limits.cpu ? `${s.limits.cpu}%` : 'Unlimited'} meter={running && stats ? [stats.cpu_absolute, s.limits.cpu || 100] : undefined} />
           <StatRow icon={MemoryStick} label="Memory" value={running && stats ? <Tween value={stats.memory_bytes} format={(n) => bytes(n)} /> : '—'} limit={mb(s.limits.memory)} meter={running && stats && memLimit ? [stats.memory_bytes, memLimit] : undefined} />
@@ -371,6 +371,19 @@ function TermTools({ term, name }: { term: { current: Terminal | null }; name: s
       <Button size="sm" variant="ghost" icon aria-label="Download the log" title="Download what is in the console" onClick={save}>
         <Download />
       </Button>
+    </div>
+  );
+}
+
+/** The address on one line: the text shrinks to fit, and only a very long host is cut, never the port. */
+function Address({ text }: { text: string }) {
+  const port = text.lastIndexOf(':');
+  return (
+    <div class="stat-address" style={{ '--chars': text.length }}>
+      <CopyText text={text}>
+        <span class="stat-address-host">{text.slice(0, port)}</span>
+        <span>{text.slice(port)}</span>
+      </CopyText>
     </div>
   );
 }

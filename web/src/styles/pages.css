@@ -94,6 +94,12 @@
 .stat-label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.07em; font-weight: 650; }
 .stat-value { font-size: var(--fs); font-weight: 600; overflow-wrap: anywhere; margin-top: 2px; }
 .stat-value .faint { font-weight: 450; }
+/* One line at any width: a mono character is about 0.6em wide. The copy icon sits by the label, so it takes no room. */
+.stat-address { container-type: inline-size; position: relative; }
+.stat-address .copy-text { display: flex; width: fit-content; gap: 0; white-space: nowrap; overflow-wrap: normal; font-size: clamp(10px, calc(100cqi / (var(--chars) * 0.62)), 0.93em); line-height: 22px; }
+.stat-address-host { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.stat-address-host + span { flex: none; }
+.stat-address svg { position: absolute; right: 0; top: -18px; }
 .chart-title { padding: 14px 16px 0; font-size: 11px; color: var(--text-3); font-weight: 650; text-transform: uppercase; letter-spacing: 0.07em; }
 .chart { padding: 8px 16px 14px; }
 .chart svg { display: block; width: 100%; height: 104px; overflow: hidden; }
@@ -104,6 +110,9 @@
 .chart-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
 .chart-legend b { color: var(--text); font-weight: 600; margin-left: 3px; }
 @media (max-width: 1100px) { .console-grid { grid-template-columns: minmax(0, 1fr); } .stat-side { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } .stat-row { border-bottom: 0; } }
+/* Side by side the rows are too narrow for an address: it takes two places, or a whole line where only two fit. */
+@media (max-width: 1100px) { .stat-side { grid-auto-flow: dense; } .stat-row:has(.stat-address) { grid-column: span 2; } }
+@media (max-width: 640px) { .stat-row:has(.stat-address) { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .charts { grid-template-columns: minmax(0, 1fr); } .term-host { height: 52vh; } }
 /* ---------- files ---------- */
 .files-panel { position: relative; }
