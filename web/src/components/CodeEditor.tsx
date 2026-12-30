@@ -3,6 +3,7 @@ import { EditorState, Compartment, Extension, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, highlightSpecialChars, rectangularSelection, crosshairCursor, dropCursor } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { toast } from '@/lib/toast';
 import { findWidget } from './editor/find';
 import { bracketColors, indentUnitOf, richEditing } from './editor/extras';
 import { HighlightStyle, syntaxHighlighting, indentOnInput, bracketMatching, foldGutter, foldKeymap, StreamLanguage, StreamParser } from '@codemirror/language';
@@ -11,10 +12,13 @@ import { tags as t } from '@lezer/highlight';
 export const LANGUAGES: { value: string; label: string }[] = [
   { value: 'plain', label: 'Plain text' },
   { value: 'json', label: 'JSON' },
+  { value: 'json5', label: 'JSON5' },
   { value: 'yaml', label: 'YAML' },
   { value: 'properties', label: 'Properties / INI' },
   { value: 'toml', label: 'TOML' },
+  { value: 'log', label: 'Log' },
   { value: 'shell', label: 'Shell' },
+  { value: 'powershell', label: 'PowerShell' },
   { value: 'javascript', label: 'JavaScript' },
   { value: 'typescript', label: 'TypeScript' },
   { value: 'xml', label: 'XML' },
@@ -22,69 +26,85 @@ export const LANGUAGES: { value: string; label: string }[] = [
   { value: 'css', label: 'CSS' },
   { value: 'python', label: 'Python' },
   { value: 'lua', label: 'Lua' },
+  { value: 'skript', label: 'Skript' },
+  { value: 'java', label: 'Java' },
+  { value: 'kotlin', label: 'Kotlin' },
+  { value: 'groovy', label: 'Groovy' },
+  { value: 'csharp', label: 'C#' },
+  { value: 'cpp', label: 'C / C++' },
+  { value: 'go', label: 'Go' },
+  { value: 'rust', label: 'Rust' },
+  { value: 'ruby', label: 'Ruby' },
+  { value: 'sql', label: 'SQL' },
   { value: 'markdown', label: 'Markdown' },
   { value: 'dockerfile', label: 'Dockerfile' },
+  { value: 'nginx', label: 'Nginx' },
 ];
 
+const EXTENSIONS: Record<string, string> = Object.fromEntries(
+  Object.entries({
+    json: 'json mcmeta webmanifest',
+    json5: 'json5 jsonc',
+    yaml: 'yml yaml',
+    properties: 'properties ini cfg conf env lang vdf service',
+    toml: 'toml',
+    log: 'log',
+    shell: 'sh bash zsh',
+    powershell: 'ps1 psm1',
+    javascript: 'js mjs cjs jsx',
+    typescript: 'ts mts cts tsx',
+    xml: 'xml svg',
+    html: 'html htm',
+    css: 'css',
+    python: 'py',
+    lua: 'lua',
+    skript: 'sk',
+    java: 'java',
+    kotlin: 'kt kts',
+    groovy: 'groovy gradle',
+    csharp: 'cs',
+    cpp: 'c h cc cpp hpp',
+    go: 'go',
+    rust: 'rs',
+    ruby: 'rb',
+    sql: 'sql',
+    markdown: 'md',
+    dockerfile: 'dockerfile',
+    nginx: 'nginx',
+  }).flatMap(([lang, exts]) => exts.split(' ').map((ext) => [ext, lang]))
+);
+const NAMES: Record<string, string> = {
+  dockerfile: 'dockerfile',
+  'eula.txt': 'properties',
+  'nginx.conf': 'nginx',
+  '.bashrc': 'shell',
+  '.profile': 'shell',
+};
+
 export function detectLanguage(filename: string): string {
-  const n = filename.toLowerCase();
+  // config.yml.old is still YAML.
+  const n = filename.toLowerCase().replace(/(.)\.(old|bak|backup|example|sample|dist|default|disabled|orig)$/, '$1');
   const ext = n.includes('.') ? n.slice(n.lastIndexOf('.') + 1) : '';
-  if (n === 'dockerfile' || n.endsWith('.dockerfile')) return 'dockerfile';
-  switch (ext) {
-    case 'json':
-    case 'json5':
-    case 'mcmeta':
-      return 'json';
-    case 'yml':
-    case 'yaml':
-      return 'yaml';
-    case 'properties':
-    case 'ini':
-    case 'cfg':
-    case 'conf':
-    case 'env':
-    case 'lang':
-      return 'properties';
-    case 'toml':
-      return 'toml';
-    case 'sh':
-    case 'bash':
-    case 'zsh':
-      return 'shell';
-    case 'js':
-    case 'mjs':
-    case 'cjs':
-      return 'javascript';
-    case 'ts':
-      return 'typescript';
-    case 'xml':
-      return 'xml';
-    case 'html':
-    case 'htm':
-      return 'html';
-    case 'css':
-      return 'css';
-    case 'py':
-      return 'python';
-    case 'lua':
-      return 'lua';
-    case 'md':
-      return 'markdown';
-    default:
-      return n.startsWith('.env') ? 'properties' : 'plain';
-  }
+  const known = (map: Record<string, string>, key: string) => (Object.hasOwn(map, key) ? map[key] : undefined);
+  return known(NAMES, n) || known(EXTENSIONS, ext) || (n.startsWith('.env') ? 'properties' : 'plain');
 }
 
-const legacy = (p: Promise<StreamParser<unknown>>) => p.then((parser) => StreamLanguage.define(parser));
+const legacy = (p: Promise<unknown>) => p.then((parser) => StreamLanguage.define(parser as StreamParser<unknown>));
 
 async function loadLanguage(lang: string): Promise<Extension> {
   switch (lang) {
     case 'json':
       return import('./editor/json').then((m) => m.jsonWithErrors());
+    case 'json5':
+      return legacy(import('@codemirror/legacy-modes/mode/javascript').then((m) => m.json));
     case 'yaml':
-      return (await import('@codemirror/lang-yaml')).yaml();
+      return import('@codemirror/lang-yaml').then((m) => [
+        m.yaml(),
+        // Most values in a config have no quotes and the parser only calls them content.
+        syntaxHighlighting(HighlightStyle.define([{ tag: t.content, color: 'var(--syn-string)' }], { scope: m.yamlLanguage })),
+      ]);
     case 'javascript':
-      return (await import('@codemirror/lang-javascript')).javascript();
+      return (await import('@codemirror/lang-javascript')).javascript({ jsx: true });
     case 'typescript':
       return (await import('@codemirror/lang-javascript')).javascript({ typescript: true });
     case 'xml':
@@ -97,16 +117,39 @@ async function loadLanguage(lang: string): Promise<Extension> {
       return (await import('@codemirror/lang-python')).python();
     case 'markdown':
       return (await import('@codemirror/lang-markdown')).markdown();
-    case 'shell':
-      return legacy(import('@codemirror/legacy-modes/mode/shell').then((m) => m.shell as StreamParser<unknown>));
     case 'properties':
-      return legacy(import('@codemirror/legacy-modes/mode/properties').then((m) => m.properties as StreamParser<unknown>));
+      return legacy(import('./editor/plainModes').then((m) => m.config));
+    case 'log':
+      return legacy(import('./editor/plainModes').then((m) => m.log));
+    case 'skript':
+      return legacy(import('./editor/plainModes').then((m) => m.skript));
+    case 'shell':
+      return legacy(import('@codemirror/legacy-modes/mode/shell').then((m) => m.shell));
+    case 'powershell':
+      return legacy(import('@codemirror/legacy-modes/mode/powershell').then((m) => m.powerShell));
     case 'toml':
-      return legacy(import('@codemirror/legacy-modes/mode/toml').then((m) => m.toml as StreamParser<unknown>));
+      return legacy(import('@codemirror/legacy-modes/mode/toml').then((m) => m.toml));
     case 'lua':
-      return legacy(import('@codemirror/legacy-modes/mode/lua').then((m) => m.lua as StreamParser<unknown>));
+      return legacy(import('@codemirror/legacy-modes/mode/lua').then((m) => m.lua));
     case 'dockerfile':
-      return legacy(import('@codemirror/legacy-modes/mode/dockerfile').then((m) => m.dockerFile as StreamParser<unknown>));
+      return legacy(import('@codemirror/legacy-modes/mode/dockerfile').then((m) => m.dockerFile));
+    case 'nginx':
+      return legacy(import('@codemirror/legacy-modes/mode/nginx').then((m) => m.nginx));
+    case 'java':
+    case 'kotlin':
+    case 'csharp':
+    case 'cpp':
+      return legacy(import('@codemirror/legacy-modes/mode/clike').then((m) => (m as unknown as Record<string, unknown>)[lang]));
+    case 'groovy':
+      return legacy(import('@codemirror/legacy-modes/mode/groovy').then((m) => m.groovy));
+    case 'go':
+      return legacy(import('@codemirror/legacy-modes/mode/go').then((m) => m.go));
+    case 'rust':
+      return legacy(import('@codemirror/legacy-modes/mode/rust').then((m) => m.rust));
+    case 'ruby':
+      return legacy(import('@codemirror/legacy-modes/mode/ruby').then((m) => m.ruby));
+    case 'sql':
+      return legacy(import('@codemirror/legacy-modes/mode/sql').then((m) => m.standardSQL));
     default:
       return [];
   }
@@ -151,9 +194,11 @@ const highlight = HighlightStyle.define([
   { tag: [t.comment, t.lineComment, t.blockComment, t.meta], color: 'var(--syn-comment)', fontStyle: 'italic' },
   { tag: [t.propertyName, t.attributeName, t.definition(t.propertyName)], color: 'var(--syn-property)' },
   { tag: [t.variableName, t.definition(t.variableName)], color: 'var(--text)' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'var(--syn-function)' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.standard(t.variableName), t.labelName, t.url], color: 'var(--syn-function)' },
   { tag: [t.typeName, t.className, t.tagName], color: 'var(--syn-type)' },
   { tag: [t.heading], color: 'var(--syn-keyword)', fontWeight: '600' },
+  { tag: t.strong, fontWeight: '600' },
+  { tag: t.emphasis, fontStyle: 'italic' },
   { tag: [t.punctuation, t.bracket, t.separator], color: 'var(--text-2)' },
   { tag: t.invalid, color: 'var(--danger)' },
 ]);
@@ -239,7 +284,11 @@ export function CodeEditor({ value, language = 'plain', onChange, onSave, readOn
 
   useEffect(() => {
     let alive = true;
-    loadLanguage(language).then((ext) => alive && view.current?.dispatch({ effects: langComp.current.reconfigure(ext) }));
+    loadLanguage(language).then(
+      (ext) => alive && view.current?.dispatch({ effects: langComp.current.reconfigure(ext) }),
+      // The panel was updated since this page was opened, or the connection dropped.
+      () => alive && toast('The colors for this file could not be loaded. Save your changes and reload the page.', 'danger', 8000)
+    );
     return () => {
       alive = false;
     };
