@@ -672,8 +672,11 @@ fn extract_zip(fs: &Filesystem, dir: &str, f: std::fs::File) -> FsResult<()> {
         }
         let mode = e.unix_mode().unwrap_or(0o644);
         if mode & 0o170000 == 0o120000 {
+            // A symlink target is a path; cap it so a crafted entry that declares
+            // a huge size can't be read fully into memory (a symlink path longer
+            // than this is invalid anyway).
             let mut target = String::new();
-            e.read_to_string(&mut target)?;
+            e.take(4096).read_to_string(&mut target)?;
             match fs.symlink(&target, &p) {
                 Ok(()) | Err(FsError::Exists) => {}
                 Err(e) => return Err(e),

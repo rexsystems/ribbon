@@ -416,13 +416,29 @@ impl Filesystem {
     /// Opens a file (following in-root symlinks) for reading.
     pub fn open(&self, p: &str) -> FsResult<(std::fs::File, FileInfo)> {
         let rel = clean_rel(p);
-        let f = self.root.open(&rel)?.into_std();
+        // Open non-blocking: a server can create a FIFO (or a device node) in its
+        // own data directory, and opening a writerless FIFO `O_RDONLY` blocks the
+        // calling thread forever. A handful of those would hang every worker and
+        // take the whole node down, so refuse special files outright.
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        {
+            use cap_std::fs::OpenOptionsExt;
+            opts.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+        }
+        let f = self.root.open_with(&rel, &opts)?.into_std();
         let st = rustix::fs::fstat(&f)?;
         let name = rel
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| ".".into());
-        Ok((f, FileInfo::from_stat(&name, &st)))
+        let info = FileInfo::from_stat(&name, &st);
+        if !(info.is_dir() || info.is_regular()) {
+            return Err(FsError::Other(
+                "filesystem: cannot open files of this type".into(),
+            ));
+        }
+        Ok((f, info))
     }
 
     /// Opens a file and returns it with its Stat (including mime type).
@@ -964,6 +980,25 @@ pub fn walk<F>(dir: &Dir, prefix: &Path, f: &mut F) -> FsResult<()>
 where
     F: FnMut(&Dir, &str, &Path, &FileInfo) -> FsResult<WalkAction>,
 {
+    walk_at(dir, prefix, 0, f)
+}
+
+/// How deep the recursive walk will go before giving up. A server can nest
+/// directories arbitrarily (one `mkdir` per level over SFTP, or a crafted
+/// archive), and an unbounded recursion overflows the stack and aborts the
+/// whole node - including the periodic disk-usage walk, which needs no other
+/// trigger. 256 is far deeper than any real server layout.
+const MAX_WALK_DEPTH: usize = 256;
+
+fn walk_at<F>(dir: &Dir, prefix: &Path, depth: usize, f: &mut F) -> FsResult<()>
+where
+    F: FnMut(&Dir, &str, &Path, &FileInfo) -> FsResult<WalkAction>,
+{
+    if depth >= MAX_WALK_DEPTH {
+        return Err(FsError::Other(
+            "filesystem: directory tree is nested too deeply".into(),
+        ));
+    }
     let mut entries: Vec<String> = Vec::new();
     for e in dir.entries()? {
         let e = e?;
@@ -984,7 +1019,7 @@ where
                 Err(FsError::NotExist) => continue,
                 Err(e) => return Err(e),
             };
-            walk(&sub, &rel, f)?;
+            walk_at(&sub, &rel, depth + 1, f)?;
         }
     }
     Ok(())
@@ -998,6 +1033,55 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let fs = Filesystem::new(tmp.path().join("root"), limit, &[], 150, 0, 0).unwrap();
         (tmp, fs)
+    }
+
+    #[test]
+    fn open_refuses_a_fifo_without_blocking() {
+        // A server can create a FIFO in its own files; opening it for reading
+        // must not block the thread (which would hang the whole node).
+        let (_t, fs) = fs_with_limit(0);
+        let fifo = fs.path().join("pipe");
+        let cs = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(cs.as_ptr(), 0o644) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let fs2 = fs.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(fs2.file("pipe").is_err());
+        });
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(is_err) => assert!(is_err, "a FIFO must be refused, not opened"),
+            Err(_) => panic!("opening a FIFO blocked the thread"),
+        }
+    }
+
+    #[test]
+    fn deep_tree_errors_instead_of_overflowing() {
+        let (_t, fs) = fs_with_limit(0);
+        // Build a tree deeper than the walk limit, one level at a time.
+        let mut built = 0usize;
+        while built < MAX_WALK_DEPTH + 40 {
+            if fs.create_directory("a", &"a/".repeat(built)).is_ok() {
+                built += 1;
+            } else {
+                break;
+            }
+        }
+        assert!(built > MAX_WALK_DEPTH, "only built {built} deep");
+        let err = fs.directory_size(".").unwrap_err();
+        assert!(
+            matches!(err, FsError::Other(ref m) if m.contains("nested too deeply")),
+            "expected a depth error, got {err:?}"
+        );
+        // Remove the tree leaf-first so the test's own cleanup can't recurse too deep.
+        let mut p = fs.path().to_path_buf();
+        let mut dirs = Vec::new();
+        for _ in 0..built {
+            p = p.join("a");
+            dirs.push(p.clone());
+        }
+        for d in dirs.into_iter().rev() {
+            let _ = std::fs::remove_dir(&d);
+        }
     }
 
     #[test]

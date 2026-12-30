@@ -393,7 +393,7 @@ impl Status {
         let path = dir.join("status.json");
         let tmp = dir.join(".status.json.tmp");
         if let Ok(text) = serde_json::to_vec_pretty(&s) {
-            if std::fs::write(&tmp, text).is_ok() {
+            if write_no_symlink(&tmp, &text).is_ok() {
                 let _ = std::fs::rename(&tmp, &path);
                 #[cfg(unix)]
                 {
@@ -407,6 +407,24 @@ impl Status {
     pub fn read(dir: &Path) -> Option<Status> {
         serde_json::from_slice(&std::fs::read(dir.join("status.json")).ok()?).ok()
     }
+}
+
+/// Writes `bytes` to `path`, refusing to follow a symlink there. The update
+/// directory is owned by the unprivileged panel user, but this writer runs as
+/// root for admin-area updates, so a symlink planted in place of the status
+/// file must not redirect a root write onto an arbitrary file.
+fn write_no_symlink(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Drop any stale temp file (removing a symlink removes the link, not its
+    // target), then create the file fresh with O_EXCL. If anything is in the
+    // way when we create - including a symlink an attacker just planted - the
+    // create fails rather than writing through it.
+    let _ = std::fs::remove_file(path);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    f.write_all(bytes)
 }
 
 /// Options for the `update` command of both binaries.
@@ -553,6 +571,29 @@ mod tests {
         );
         assert!(checksum_for(sums, "ribbon-linux-aarch64").is_none());
         assert!(checksum_for(sums, "other").is_none());
+    }
+
+    #[test]
+    fn status_write_does_not_follow_a_symlink() {
+        // The update directory is writable by the unprivileged panel user while
+        // this can run as root, so a symlink planted where the status file goes
+        // must never redirect the write onto its target.
+        let d = tempfile::tempdir().unwrap();
+        let victim = d.path().join("victim");
+        std::fs::write(&victim, b"original").unwrap();
+        let tmp = d.path().join(".status.json.tmp");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&victim, &tmp).unwrap();
+        let _ = write_no_symlink(&tmp, b"attacker-controlled");
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"original",
+            "write followed the symlink"
+        );
+        assert!(!std::fs::symlink_metadata(&tmp)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]
