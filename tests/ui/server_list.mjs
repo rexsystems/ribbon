@@ -76,7 +76,7 @@ const describe = (page) =>
       if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
     }
     const main = document.querySelector('.container') ?? document.querySelector('.content');
-    const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true]') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+    const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true], .studio-bar') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
     const name = (el) => `${(el.textContent || '').trim().slice(0, 30)} (${el.className})`;
     const rects = texts.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); const c = el.closest('.truncate')?.getBoundingClientRect(); return { el, l: r.left, r: Math.min(r.right, c?.right ?? 1e9), t: r.top, b: r.bottom }; }).slice(0, 400);
     for (let i = 0; i < rects.length; i++)
@@ -174,6 +174,8 @@ try {
     console.log(`INFO studio-${label} ${JSON.stringify(d)}`);
     await shot(admin, `studio-${label.replace(/ /g, '-').toLowerCase()}`);
   }
+  const [opts, prev] = [await admin.locator('.studio-panel').boundingBox(), await admin.locator('.studio-preview').boundingBox()];
+  check('studio: the preview is right under the choice', prev.y - opts.y - opts.height < 30, [opts, prev]);
   await admin.locator('.studio-preview .sv-pick').nth(2).click();
   check('studio: the preview works', (await about(admin, '.studio-preview .sv-side')) === 'Discord bot');
   await admin.locator('.studio-preview .sv-side .btn.primary').click();
@@ -189,6 +191,8 @@ try {
   await admin.click('.studio-tabs >> text=Presets');
   await admin.click('.presets >> text=Midnight');
   await admin.click('.studio-tabs >> text=Server list');
+  await admin.setViewportSize({ width: 390, height: 844 });
+  check('studio on a phone: everything fits', !(await layout(admin)).length, await layout(admin));
   check('a preset leaves it alone', (await admin.getByRole('radio', { name: 'List with details' }).getAttribute('aria-checked')) === 'true');
   await Promise.all([admin.context().close(), other.context().close()]);
 
