@@ -42,7 +42,7 @@ async function open(url, size, { theme = 'dark', view, look } = {}) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => check('no errors on the page', false, String(e)));
   await page.goto(url);
-  await page.waitForSelector('.sv-card .sv-fact, .sv-row .sv-fact, .sv-detail .sv-fact, .srv-line .badge');
+  await page.waitForSelector(':is(.sv-card .sv-fact, .sv-row .sv-fact, .sv-detail .sv-fact, .srv-line .badge):visible');
   await page.waitForTimeout(500);
   return page;
 }
