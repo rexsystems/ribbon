@@ -5,132 +5,16 @@ import { ArrowDownUp, ChevronRight, Server as ServerIcon } from 'lucide-preact';
 import { listServers, Server, ServerOwner } from '@/api/client';
 import { Paginated } from '@/api/fractal';
 import { invalidate, useApi, useDebounced, useTitle } from '@/lib/hooks';
+import { look } from '@/lib/look';
 import { user } from '@/lib/store';
-import { bytes, cls, initials, mb, pct, plural } from '@/lib/format';
+import { bytes, cls, initials, plural } from '@/lib/format';
 import { Arrangement, Live, movingSort, REST, saveSort, Sort, SORTS, useLive } from '@/lib/serverlist';
 import { loadServerIndex } from '@/lib/servers';
 import { toast } from '@/lib/toast';
-import { Button, CopyText, Empty, ErrorBlock, Meter, PageHead, Pager, SearchInput, Select, Switch } from '@/components/ui';
-import { primaryAddress } from '@/components/CommandPalette';
-import { stateKind } from '@/components/status';
+import { Button, Empty, ErrorBlock, PageHead, Pager, SearchInput, Select, Switch } from '@/components/ui';
 import { Arrange } from '@/components/servers/Arrange';
-import { isOn, ServerCard, Status, Sub, Summary, Tile } from '@/components/servers/cards';
-import { Tween } from '@/lib/motion';
-
-const VIEWS = [
-  ['cards', 'Cards'],
-  ['list', 'List'],
-  ['compact', 'Compact'],
-] as const;
-type View = (typeof VIEWS)[number][0];
-
-function savedView(): View {
-  const v = localStorage.getItem('rx-servers-look');
-  return VIEWS.find(([id]) => id === v)?.[0] ?? 'cards';
-}
-
-const MB = 1024 * 1024;
-const kindOf = (s: Server, live?: Live) => (s.is_suspended || s.status || s.is_transferring ? 'warn' : stateKind(live?.state));
-
-function ServerRow({ s, live }: { s: Server; live?: Live }) {
-  const kind = kindOf(s, live);
-  const r = isOn(live) ? live : undefined;
-  return (
-    <Link href={`/server/${s.identifier}`} class={cls('srv-row', kind && `is-${kind}`)}>
-      <div class="sv-head">
-        <Tile s={s} live={live} />
-        <div class="srv-main">
-          <div class="srv-name truncate">{s.name}</div>
-          <Sub s={s} live={live}>
-            {r?.players ? <span>{plural(r.players.online, 'player')}</span> : null}
-          </Sub>
-        </div>
-      </div>
-      <div class="srv-status">
-        <Status s={s} live={live} />
-      </div>
-      <div class="srv-stat">
-        <div class="srv-stat-label">CPU</div>
-        <div class="tabular srv-num">{r ? <Tween value={r.cpu} format={(n) => pct(n)} /> : '—'}<span class="faint">{s.limits.cpu ? ` / ${s.limits.cpu}%` : ''}</span></div>
-        <Meter value={r?.cpu ?? 0} max={s.limits.cpu || 100} />
-      </div>
-      <div class="srv-stat">
-        <div class="srv-stat-label">Memory</div>
-        <div class="tabular srv-num">{r ? <Tween value={r.memory} format={(n) => bytes(n)} /> : '—'}<span class="faint"> / {mb(s.limits.memory, '∞')}</span></div>
-        <Meter value={r?.memory ?? 0} max={s.limits.memory * MB} />
-      </div>
-      <div class="srv-stat hide-sm">
-        <div class="srv-stat-label">Disk</div>
-        <div class="tabular srv-num">{live?.state ? <Tween value={live.disk} format={(n) => bytes(n)} /> : '—'}<span class="faint"> / {mb(s.limits.disk, '∞')}</span></div>
-        <Meter value={live?.disk ?? 0} max={s.limits.disk * MB} />
-      </div>
-    </Link>
-  );
-}
-
-function ServerLine({ s, live }: { s: Server; live?: Live }) {
-  const kind = kindOf(s, live);
-  const address = primaryAddress(s);
-  const r = isOn(live) ? live : undefined;
-  return (
-    <Link href={`/server/${s.identifier}`} class={cls('srv-line', kind && `is-${kind}`)}>
-      <span class="srv-name truncate">{s.name}</span>
-      <span class="srv-line-address truncate">{address ? <CopyText text={address} /> : <span class="mono">—</span>}</span>
-      <span class="srv-line-node truncate">{s.node}</span>
-      <span class="srv-line-num tabular" title="CPU">{r ? pct(r.cpu) : '—'}</span>
-      <span class="srv-line-num tabular" title="Memory">{r ? bytes(r.memory) : '—'}</span>
-      <span class="srv-line-num tabular" title="Disk">{live?.state ? bytes(live.disk) : '—'}</span>
-      <span class="srv-line-status"><Status s={s} live={live} /></span>
-    </Link>
-  );
-}
-
-function ServerItems({ items, view, live, few, single }: { items: Server[]; view: View; live: Record<string, Live>; few: boolean; single: boolean }) {
-  if (view === 'cards') {
-    return (
-      <div class={cls('sv-grid', few && 'few', single && 'single')}>
-        {items.map((s) => (
-          <ServerCard s={s} live={live[s.identifier]} key={s.uuid} />
-        ))}
-      </div>
-    );
-  }
-  const Item = view === 'compact' ? ServerLine : ServerRow;
-  return (
-    <div class="panel srv-list">
-      {view === 'compact' ? (
-        <div class="srv-line srv-line-head" aria-hidden="true">
-          <span>Server</span>
-          <span class="srv-line-address">Address</span>
-          <span class="srv-line-node">Node</span>
-          <span class="srv-line-num">CPU</span>
-          <span class="srv-line-num">Memory</span>
-          <span class="srv-line-num">Disk</span>
-          <span class="srv-line-status">Status</span>
-        </div>
-      ) : null}
-      {items.map((s) => (
-        <Item s={s} live={live[s.identifier]} key={s.uuid} />
-      ))}
-    </div>
-  );
-}
-
-function Waiting({ view }: { view: View }) {
-  const cards = view === 'cards';
-  return (
-    <div class={cards ? 'sv-grid' : 'panel srv-list'} aria-busy="true" aria-label="Loading servers">
-      {[0, 1, 2].map((i) => (
-        <div class={cards ? 'panel sv-card' : 'srv-row skeleton-srv'} key={i}>
-          <div class={cards ? 'sv-card-in' : undefined}>
-            <div class="skeleton" style={{ height: 18, width: `${46 - i * 6}%` }} />
-            <div class={cls('skeleton', !cards && 'mt-sm')} style={{ height: cards ? 100 : 12, width: cards ? '100%' : '62%' }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+import { isOn, Summary } from '@/components/servers/cards';
+import { ServerItems, ServersView, Waiting, WithDetails } from '@/components/servers/views';
 
 // ---------- groups: somebody's own, or everyone's servers by owner ----------
 interface Section {
@@ -203,6 +87,7 @@ function GroupSection({ g, open, onToggle, live, children }: { g: Section; open:
           <span class="srv-group-count tabular">
             {!open || !known.length ? plural(count, 'server') : g.cut && g.total ? `${g.items.length} of ${g.total} servers on this page` : `${on.length} of ${count} running${g.cut ? ' on this page' : ''}`}
             {players ? <span class="hide-sm"> · {plural(players, 'player')}</span> : null}
+            {on.length > 1 ? <span class="hide-sm"> · {bytes(on.reduce((n, l) => n + l.memory, 0))}</span> : null}
           </span>
         </button>
         {g.link ? <Link href={g.link.href} class="srv-group-link">{g.link.label}</Link> : null}
@@ -229,7 +114,6 @@ export default function Dashboard() {
   const params = new URLSearchParams(useSearch());
   const page = Math.max(1, Number(params.get('page')) || 1);
   const [all, setAll] = useState(() => localStorage.getItem('rx-show-all') === '1');
-  const [view, setView] = useState(savedView);
   const [grouping, setGrouping] = useState<'owner' | 'mine'>(() => (localStorage.getItem('rx-all-group') === 'mine' ? 'mine' : 'owner'));
   const [sort, setSort] = useState<Sort | null>(null);
   const [closed, setClosed] = useState(() => ({ mine: savedList(CLOSED.mine), owner: savedList(CLOSED.owner) }));
@@ -267,7 +151,8 @@ export default function Dashboard() {
   // One group of everything needs no name above it.
   const grouped = by === 'owner' || (!!a && a.groups > 0 && sections.some((g) => g.id !== REST));
   const isOpen = (g: Section) => !shut.includes(g.id);
-  const { live, total } = useLive(list ? (grouped ? sections.filter(isOpen).flatMap((g) => g.items) : list.items).map((s) => s.identifier) : null, type);
+  const shown = grouped ? sections.filter(isOpen).flatMap((g) => g.items) : list?.items ?? [];
+  const { live, total } = useLive(list ? shown.map((s) => s.identifier) : null, type);
   const allOpen = sections.every(isOpen);
   /** Collapse all and Expand all: groups on other pages stay as they are. */
   const closeAll = (yes: boolean) => {
@@ -307,6 +192,9 @@ export default function Dashboard() {
     );
   }
 
+  // Picked by the admin in the theme studio, for everyone.
+  const view: ServersView = look.value.servers;
+  const shownSort = sort ?? a?.sort;
   const few = count <= 4;
   return (
     <div class="container">
@@ -315,22 +203,6 @@ export default function Dashboard() {
         sub={type ? 'Every server on this panel.' : 'Servers you own or have access to.'}
         actions={
           <>
-            <div class="segments srv-views" role="radiogroup" aria-label="How servers are shown">
-              {VIEWS.map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={view === id}
-                  onClick={() => {
-                    setView(id);
-                    localStorage.setItem('rx-servers-look', id);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             <SearchInput
               value={query}
               onValue={(v) => {
@@ -402,16 +274,20 @@ export default function Dashboard() {
           </Empty>
         </div>
       ) : (
-        <div class="srv-groups">
-          {grouped
-            ? sections.map((g) => (
-                <GroupSection key={g.id} g={g} live={live} open={isOpen(g)} onToggle={() => toggle(g)}>
-                  <ServerItems items={g.items} view={view} live={live} few={few} single={count === 1} />
-                </GroupSection>
-              ))
-            : <ServerItems items={list.items} view={view} live={live} few={few} single={count === 1} />}
-          <Pager page={list.pagination.current_page} totalPages={list.pagination.total_pages} total={list.pagination.total_pages > 1 ? list.pagination.total : undefined} onPage={go} />
-        </div>
+        <WithDetails on={view === 'details'} items={shown} live={live}>
+          {(details) => (
+            <div class="srv-groups">
+              {grouped
+                ? sections.map((g) => (
+                    <GroupSection key={g.id} g={g} live={live} open={isOpen(g)} onToggle={() => toggle(g)}>
+                      <ServerItems items={g.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />
+                    </GroupSection>
+                  ))
+                : <ServerItems items={list.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />}
+              <Pager page={list.pagination.current_page} totalPages={list.pagination.total_pages} total={list.pagination.total_pages > 1 ? list.pagination.total : undefined} onPage={go} />
+            </div>
+          )}
+        </WithDetails>
       )}
     </div>
   );

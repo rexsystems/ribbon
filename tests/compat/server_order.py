@@ -75,9 +75,9 @@ class Minecraft(socketserver.BaseRequestHandler):
         self.request.sendall(varint(len(packet)) + packet)
 
 
-def put(user, body):
+def put(user, body, path="/api/client/server-list"):
     code, _ = user.call("/sanctum/csrf-cookie")
-    r = urllib.request.Request(URL + "/api/client/server-list", method="PUT", data=json.dumps(body).encode(), headers={"Accept": "application/json", "Content-Type": "application/json"})
+    r = urllib.request.Request(URL + path, method="PUT", data=json.dumps(body).encode(), headers={"Accept": "application/json", "Content-Type": "application/json"})
     for c in user.jar:
         if c.name == "XSRF-TOKEN":
             r.add_header("X-XSRF-TOKEN", urllib.parse.unquote(c.value))
@@ -216,6 +216,15 @@ def main():
         got = zoe.list(arrange="name", type="admin-all", include="owner")
         check("sorted inside each owner", [s["name"] for s in got[0]][:4] == n(121, 122, 1, 2) and base.owners(got[0])[:3] == ["zoe", "zoe", "alice"], [s["name"] for s in got[0]][:4])
         check("nobody but admins gets everything", carol.list(arrange="mine", type="admin-all")[0] == [] and len(json.dumps(carol.call("/api/client/server-list?type=admin-all")[1])) < 1000)
+
+        # How the list looks is the admin's choice, for everyone.
+        theme = "/api/application/theme"
+        look = lambda: (carol.call("/api/ribbon/config")[1].get("look") or {}).get("servers")
+        code, _ = put(alice, {"look": {"servers": "rows"}}, theme)
+        check("only admins change the look", code in (401, 403) and look() is None, (code, look()))
+        code, _ = put(zoe, {"look": {"servers": "details"}}, theme)
+        check("and everyone gets it", code == 200 and look() == "details", (code, look()))
+        put(zoe, {"look": None}, theme)
 
         # The cards.
         short = lambda *x: ",".join(ids[s][:8] for s in n(*x))

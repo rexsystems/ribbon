@@ -73,6 +73,8 @@ servers.forEach((s, i) => (states[s.identifier] ??= i % 9 === 5 ? 'offline' : 'r
 
 // ---- the server list: own order, groups and what the cards show ----
 const REST = { id: 'rest', name: '' };
+/** Published in the theme studio; MOCK_LIST=rows starts with another look of the list. */
+let look = process.env.MOCK_LIST ? { servers: process.env.MOCK_LIST } : null;
 let saved = { version: 0, sort: 'mine', groups: [{ ...REST, servers: servers.map((s) => s.uuid) }] };
 if (process.env.MOCK_GROUPS) {
   const of = (re) => servers.filter((s) => re.test(s.name)).map((s) => s.uuid);
@@ -212,7 +214,11 @@ const server = http.createServer(async (req, res) => {
   try { body = raw ? JSON.parse(raw) : {}; } catch { body = raw; }
 
   if (p === '/sanctum/csrf-cookie') return send(res, 204, null, { 'Set-Cookie': 'XSRF-TOKEN=mock-token; Path=/' });
-  if (p === '/api/ribbon/config') return send(res, 200, { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' } });
+  if (p === '/api/ribbon/config') return send(res, 200, { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' }, look });
+  if (p === '/api/application/theme') {
+    if (m === 'PUT') look = body.look;
+    return send(res, 200, { look });
+  }
   if (p === '/auth/login' && m === 'POST') {
     if (body.password !== 'Password123') return send(res, 422, { errors: [{ code: 'DisplayException', status: '422', detail: 'These credentials do not match our records.' }] });
     loggedIn = true;

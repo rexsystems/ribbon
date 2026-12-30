@@ -36,7 +36,8 @@ reset mail, reCAPTCHA and the admin area.
 On top of that: a library of about 200 eggs (Minecraft, languages, Discord bots,
 databases, self-hosted apps, Steam and other games) that a new panel starts with
 and an existing one can pick from in Admin > Nests > Egg library; a full file
-editor; and a theme studio with presets, colors, five navigation styles,
+editor; a server list in your own order and groups; and a theme studio with
+presets, colors, five navigation styles, four looks for the server list,
 backgrounds, icon sets, branding, the sign-in page, announcements and custom CSS.
 
 Optional extensions for Minecraft servers, all off until you turn them on in

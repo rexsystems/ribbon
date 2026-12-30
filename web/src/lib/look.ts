@@ -19,6 +19,7 @@ export const DENSITIES = ['compact', 'normal', 'roomy'] as const;
 export const BUTTONS = ['solid', 'gradient', 'glow', 'outline'] as const;
 export const FONTS = ['system', 'rounded', 'humanist', 'serif', 'mono'] as const;
 export const TERMS = ['theme', 'black', 'matrix', 'amber', 'dracula', 'nord'] as const;
+export const SERVER_LISTS = ['cards', 'rows', 'details', 'compact'] as const;
 export const LOGINS = ['center', 'left', 'right'] as const;
 export const NOTICES = ['info', 'ok', 'warn', 'danger'] as const;
 type Of<T extends readonly string[]> = T[number];
@@ -56,6 +57,8 @@ export interface Look {
   border: Of<typeof BORDERS>;
   shadow: Of<typeof SHADOWS>;
   density: Of<typeof DENSITIES>;
+  /** How everyone's server list looks. */
+  servers: Of<typeof SERVER_LISTS>;
   button: Of<typeof BUTTONS>;
   font: Of<typeof FONTS>;
   fontSize: number;
@@ -109,6 +112,7 @@ export const DEFAULT_LOOK: Look = {
   border: 'normal',
   shadow: 'soft',
   density: 'normal',
+  servers: 'cards',
   button: 'solid',
   font: 'system',
   fontSize: 15,
@@ -179,6 +183,7 @@ const CHOICES: Partial<Record<keyof Look, readonly string[]>> = {
   border: BORDERS,
   shadow: SHADOWS,
   density: DENSITIES,
+  servers: SERVER_LISTS,
   button: BUTTONS,
   font: FONTS,
   icons: ICON_PACKS,

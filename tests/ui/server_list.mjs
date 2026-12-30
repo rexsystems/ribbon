@@ -1,6 +1,6 @@
-// The server list in a real Chrome, against web/dev/mock-server.mjs: every view with one, a few
+// The server list in a real Chrome, against web/dev/mock-server.mjs: every look with one, a few
 // and many servers, on a computer and a phone, dark and light; and arranging with the mouse,
-// a finger and the keyboard. Pictures go to $OUT (default /tmp/ribbon-ui).
+// a finger and the keyboard; and picking the look in the theme studio. Pictures go to $OUT (default /tmp/ribbon-ui).
 //
 //     cd web && npm ci && npm run build && npm i --no-save playwright-core && node ../tests/ui/server_list.mjs
 import { spawn } from 'node:child_process';
@@ -36,15 +36,13 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const SIZES = { pc: { viewport: { width: 1440, height: 900 } }, laptop: { viewport: { width: 1100, height: 800 } }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
 async function open(url, size, { theme = 'dark', view, look } = {}) {
   const ctx = await browser.newContext(SIZES[size]);
-  await ctx.addInitScript(([t, v]) => {
-    localStorage.setItem('rx-theme', t);
-    if (v && !localStorage.getItem('rx-servers-look')) localStorage.setItem('rx-servers-look', v);
-  }, [theme, view]);
+  await ctx.addInitScript((t) => localStorage.setItem('rx-theme', t), theme);
+  if (view) look = { ...look, servers: view };
   if (look) await ctx.route('**/api/ribbon/config', (r) => r.fulfill({ json: { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' }, look } }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => check('no errors on the page', false, String(e)));
   await page.goto(url);
-  await page.waitForSelector('.sv-card .sv-fact, .srv-row .badge, .srv-line .badge');
+  await page.waitForSelector('.sv-card .sv-fact, .sv-row .sv-fact, .sv-detail .sv-fact, .srv-line .badge');
   await page.waitForTimeout(500);
   return page;
 }
@@ -54,7 +52,7 @@ const layout = (page) =>
   page.evaluate(() => {
     const bad = [];
     if (document.documentElement.scrollWidth > innerWidth) bad.push(`page ${document.documentElement.scrollWidth} > ${innerWidth}`);
-    for (const box of document.querySelectorAll('.sv-card, .srv-row, .srv-line, .sv-sum-cell, .srv-bar, .arr-row, .arr-head, .arr-bar')) {
+    for (const box of document.querySelectorAll('.sv-card, .sv-row, .sv-pick, .sv-detail, .srv-line, .sv-sum-cell, .srv-bar, .arr-row, .arr-head, .arr-bar')) {
       const b = box.getBoundingClientRect();
       for (const el of box.querySelectorAll('*')) {
         const r = el.getBoundingClientRect();
@@ -73,7 +71,7 @@ const describe = (page) =>
     const out = { boxes: {}, overlaps: [], cut: [], faint: [] };
     const seen = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
     const size = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map(Math.round).join(' '); };
-    for (const sel of ['.page-head', '.srv-views', '.page-head .search-input', '.sv-sum', '.sv-sum-cell', '.srv-bar', '.srv-group-head', '.sv-card', '.srv-row', '.srv-line', '.sv-tile', '.sv-plot', '.sv-idle', '.sv-facts', '.sv-fact', '.arr-group', '.arr-head', '.arr-row', '.arr-grip', '.arr-bar']) {
+    for (const sel of ['.page-head', '.page-head .search-input', '.sv-sum', '.sv-sum-cell', '.srv-bar', '.srv-group-head', '.sv-card', '.sv-row', '.sv-pick', '.sv-side', '.sv-detail', '.srv-line', '.sv-tile', '.sv-plot', '.sv-idle', '.sv-facts', '.sv-fact', '.arr-group', '.arr-head', '.arr-row', '.arr-grip', '.arr-bar']) {
       const all = [...document.querySelectorAll(sel)].filter(seen);
       if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
     }
@@ -109,13 +107,18 @@ const describe = (page) =>
 
 try {
   const [one, three, many] = await Promise.all([panel(1), panel(3, true), panel(60, true)]);
+  const CUSTOM = { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 };
   const looks = [
     ['one-pc', one, 'pc'], ['one-phone', one, 'phone'], ['three-pc', three, 'pc'], ['three-phone', three, 'phone', {}, true], ['three-light-pc', three, 'pc', { theme: 'light' }],
     ['many-pc', many, 'pc', {}, true], ['many-laptop', many, 'laptop'], ['many-phone', many, 'phone'], ['many-light-phone', many, 'phone', { theme: 'light' }],
-    ['list-pc', many, 'pc', { view: 'list' }], ['list-phone', many, 'phone', { view: 'list' }], ['compact-pc', many, 'pc', { view: 'compact' }], ['compact-phone', many, 'phone', { view: 'compact' }],
-    ['theme-pc', three, 'pc', { look: { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 } }],
+    ...['rows', 'details'].flatMap((view) => [
+      [`${view}-one-pc`, one, 'pc', { view }], [`${view}-one-phone`, one, 'phone', { view }, true], [`${view}-three-pc`, three, 'pc', { view }], [`${view}-three-light-pc`, three, 'pc', { view, theme: 'light' }], [`${view}-three-phone`, three, 'phone', { view }, true],
+      [`${view}-pc`, many, 'pc', { view }, true], [`${view}-laptop`, many, 'laptop', { view }], [`${view}-phone`, many, 'phone', { view }], [`${view}-theme-pc`, three, 'pc', { view, look: CUSTOM }],
+    ]),
+    ['compact-pc', many, 'pc', { view: 'compact' }], ['compact-phone', many, 'phone', { view: 'compact' }],
+    ['theme-pc', three, 'pc', { look: CUSTOM }],
   ];
-  await Promise.all(looks.map(async ([name, url, size, opts, full]) => {
+  const check1 = async ([name, url, size, opts, full]) => {
     const page = await open(url, size, opts);
     const bad = await layout(page);
     check(`${name}: everything fits`, !bad.length, bad);
@@ -130,7 +133,64 @@ try {
     check(`${name}: cards next to each other line up`, !uneven.length, uneven.slice(0, 3));
     await shot(page, name, full);
     await page.context().close();
-  }));
+  };
+  // A few at a time: all at once would be too much for a small runner.
+  const queue = [...looks];
+  await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await check1(queue.shift()); }));
+
+  // The list with details, and its place on a phone.
+  const det = await open(three, 'pc', { view: 'details' });
+  const about = (page, box) => page.locator(`${box} h2`).textContent();
+  check('details: the first server is open', (await about(det, '.sv-side')) === (await det.locator('.sv-pick .srv-name').first().textContent()));
+  const second = await det.locator('.sv-pick .srv-name').nth(1).textContent();
+  await det.locator('.sv-pick').nth(1).focus();
+  await det.keyboard.press('Enter');
+  check('details: another one opens with the keyboard', (await about(det, '.sv-side')) === second && (await det.locator('.sv-inline').isVisible()) === false, await about(det, '.sv-side'));
+  await det.locator('.sv-side .btn.primary').click();
+  check('details: Open goes to the server', /\/server\/\w+/.test(det.url()), det.url());
+  await det.goBack();
+  await det.waitForSelector('.sv-side h2');
+  check('details: coming back shows the same one', (await about(det, '.sv-side')) === second, await about(det, '.sv-side'));
+  await det.context().close();
+  const small = await open(three, 'phone', { view: 'details' });
+  await small.locator('.sv-pick').nth(1).tap();
+  const [rowBox, inline] = [await small.locator('.sv-pick').nth(1).boundingBox(), await small.locator('.sv-inline').boundingBox()];
+  check('details on a phone: they open under the row', (await small.locator('.sv-side').isVisible()) === false && Math.abs(inline.y - rowBox.y - rowBox.height) < 2 && inline.width > 340, [rowBox, inline]);
+  await small.context().close();
+
+  // Only the theme studio changes the look, for everyone.
+  const own = await panel(3);
+  const admin = await open(own, 'pc');
+  check('no look to pick on the page itself', (await admin.locator('.srv-views, .page-head [role=radiogroup]').count()) === 0);
+  await admin.goto(`${own}admin/theme`);
+  await admin.click('.studio-tabs >> text=Server list');
+  for (const [label, sel] of [['Full rows', '.sv-row'], ['Compact', '.srv-line'], ['Wide cards', '.sv-card'], ['List with details', '.sv-side']]) {
+    await admin.getByRole('radio', { name: label }).click();
+    check(`studio: ${label} shows in the preview`, await admin.locator(`.studio-preview ${sel}`).first().isVisible());
+    const bad = await layout(admin);
+    check(`studio: ${label} fits`, !bad.length, bad);
+    const d = await describe(admin);
+    check(`studio: ${label}, no text runs into another`, !d.overlaps.length, d.overlaps);
+    console.log(`INFO studio-${label} ${JSON.stringify(d)}`);
+    await shot(admin, `studio-${label.replace(/ /g, '-').toLowerCase()}`);
+  }
+  await admin.locator('.studio-preview .sv-pick').nth(2).click();
+  check('studio: the preview works', (await about(admin, '.studio-preview .sv-side')) === 'Discord bot');
+  await admin.locator('.studio-preview .sv-side .btn.primary').click();
+  check('studio: but does not leave the studio', admin.url().endsWith('/admin/theme'), admin.url());
+  const other = await open(own, 'phone');
+  check('others keep the old look until it is published', (await other.locator('.sv-card').count()) === 3);
+  await admin.getByRole('button', { name: 'Publish' }).click();
+  await admin.waitForSelector('.studio-bar', { state: 'detached' });
+  await other.reload();
+  await other.waitForSelector('.sv-pick');
+  check('published: everyone sees it', (await other.locator('.sv-pick').count()) === 3);
+  await admin.goto(`${own}admin/theme`);
+  await admin.click('.studio-tabs >> text=Presets');
+  await admin.click('.presets >> text=Midnight');
+  await admin.click('.studio-tabs >> text=Server list');
+  check('a preset leaves it alone', (await admin.getByRole('radio', { name: 'List with details' }).getAttribute('aria-checked')) === 'true');
+  await Promise.all([admin.context().close(), other.context().close()]);
 
   // Arranging, on a panel of its own.
   const url = await panel(12);

@@ -1,7 +1,7 @@
 import { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useLocation } from 'wouter-preact';
-import { Bell, Code2, Compass, Download, ImagePlus, LogIn, Palette, RotateCcw, Shapes, Sparkles, Square, Tag, Terminal, Trash2, Upload, Wallpaper } from 'lucide-preact';
+import { Bell, Code2, Compass, Download, ImagePlus, LogIn, Palette, RotateCcw, Server, Shapes, Sparkles, Square, Tag, Terminal, Trash2, Upload, Wallpaper } from 'lucide-preact';
 import { themeApi } from '@/api/admin';
 import { applyLook, DEFAULT_LOOK, hueColor, isDefault, Look, look, normalizeLook, publishLook, safeImage, savedLook } from '@/lib/look';
 import { ICON_PACKS, IconPack, loadIcons } from '@/lib/icons';
@@ -12,14 +12,15 @@ import { toast } from '@/lib/toast';
 import { Badge, Button, Checkbox, ConfirmModal, Input, Meter, PageHead, Panel, Select, Switch, Textarea } from '@/components/ui';
 import { ColorField, Slider } from '@/components/ColorField';
 import { Mark, Wordmark } from '@/components/Logo';
+import { ServersPreview } from '@/components/servers/Preview';
 import { LazyCodeEditor } from '@/components/LazyCodeEditor';
 import { ACCENTS, PRESETS } from './theme-presets';
 
 type Set = (patch: Partial<Look>) => void;
 type Section = { id: string; label: string; icon: any; body: (l: Look, set: Set) => ComponentChildren };
 
-/** What a preset leaves alone: names, texts, images and custom CSS are the admin's own. */
-const OWN: (keyof Look)[] = ['logo', 'logoSize', 'hideName', 'icon', 'login', 'loginTitle', 'loginText', 'footer', 'notice', 'noticeKind', 'noticeLink', 'css', 'image'];
+/** What a preset leaves alone: the server list, names, texts, images and custom CSS are the admin's own. */
+const OWN: (keyof Look)[] = ['servers', 'logo', 'logoSize', 'hideName', 'icon', 'login', 'loginTitle', 'loginText', 'footer', 'notice', 'noticeKind', 'noticeLink', 'css', 'image'];
 const usePreset = (cur: Look, p: Partial<Look>): Partial<Look> => ({ ...DEFAULT_LOOK, ...Object.fromEntries(OWN.map((k) => [k, cur[k]])), ...p });
 
 export default function ThemeStudio() {
@@ -103,7 +104,7 @@ export default function ThemeStudio() {
           </>
         }
       />
-      <div class="studio">
+      <div class={cls('studio', tab === 'servers' && 'wide')}>
         <nav class="studio-tabs" aria-label="Theme settings">
           {SECTIONS.map((s) => (
             <button type="button" key={s.id} class={cls(s.id === tab && 'active')} aria-current={s.id === tab} onClick={() => setTab(s.id)}>
@@ -116,7 +117,7 @@ export default function ThemeStudio() {
             {section.body(l, set)}
           </div>
         </Panel>
-        <div class="studio-preview">{tab === 'login' ? <LoginPreview l={l} /> : <Preview />}</div>
+        <div class="studio-preview">{tab === 'login' ? <LoginPreview l={l} /> : tab === 'servers' ? <ServersPreview view={l.servers} /> : <Preview />}</div>
       </div>
       {dirty ? (
         <div class="studio-bar" role="status">
@@ -293,7 +294,7 @@ const SECTIONS: Section[] = [
             </button>
           ))}
         </div>
-        <p class="faint small">A preset is a starting point: change anything after picking one. Your logo, texts and custom CSS stay.</p>
+        <p class="faint small">A preset is a starting point: change anything after picking one. Your server list, logo, texts and custom CSS stay.</p>
         <Button onClick={() => set(shuffle(l))}>
           <Sparkles /> Surprise me
         </Button>
@@ -338,6 +339,17 @@ const SECTIONS: Section[] = [
         <Slider label="Side menu width" value={l.sideWidth} min={200} max={320} step={4} unit="px" onValue={(sideWidth) => set({ sideWidth })} />
         <Switch checked={l.sideRight} onChange={(sideRight) => set({ sideRight })} label="Side menu on the right" />
         <p class="faint small">On phones the panel always uses the compact bar.</p>
+      </>
+    ),
+  },
+  {
+    id: 'servers',
+    label: 'Server list',
+    icon: Server,
+    body: (l, set) => (
+      <>
+        <Cards label="Look" kind="servers" value={l.servers} onValue={(servers) => set({ servers })} options={[{ value: 'cards', label: 'Wide cards' }, { value: 'rows', label: 'Full rows' }, { value: 'details', label: 'List with details' }, { value: 'compact', label: 'Compact' }]} />
+        <p class="faint small">Everyone sees their servers this way. Sorting, order and groups stay each person's own.</p>
       </>
     ),
   },

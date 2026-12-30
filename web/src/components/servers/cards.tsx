@@ -3,7 +3,7 @@ import { Link } from 'wouter-preact';
 import { Archive, Blocks, CalendarClock, Clock, Database, HardDrive, Network, Power, Server as ServerIcon, Terminal, Users } from 'lucide-preact';
 import { Server } from '@/api/client';
 import { ago, bytes, cls, dateTime, mb, pct, plural } from '@/lib/format';
-import { Live, Totals } from '@/lib/serverlist';
+import { Live, Sort, Totals } from '@/lib/serverlist';
 import { CopyText, Meter } from '@/components/ui';
 import { primaryAddress } from '@/components/CommandPalette';
 import { ServerStatus, stateKind } from '@/components/status';
@@ -11,7 +11,7 @@ import { ServerStatus, stateKind } from '@/components/status';
 const MB = 1024 * 1024;
 export const isOn = (l?: Live) => !!l && l.state !== null && l.state !== 'offline';
 /** Nothing runs on it now, whatever its last state was. */
-const isBlocked = (s: Server) => s.is_suspended || !!s.status || s.is_transferring;
+export const isBlocked = (s: Server) => s.is_suspended || !!s.status || s.is_transferring;
 
 export function shortUptime(ms: number): string {
   const m = Math.floor(ms / 60000);
@@ -31,11 +31,11 @@ function gameIcon(game: string) {
 }
 
 /** The server's own icon where it has one, otherwise one for its kind, with its state in the corner. */
-export function Tile({ s, live }: { s: Server; live?: Live }) {
+export function Tile({ s, live, size }: { s: Server; live?: Live; size?: 'sm' | 'lg' }) {
   const Icon = gameIcon(live?.game || '');
   const kind = isBlocked(s) ? 'warn' : stateKind(live?.state);
   return (
-    <span class={cls('sv-tile', kind && `is-${kind}`)} aria-hidden="true">
+    <span class={cls('sv-tile', size, kind && `is-${kind}`)} aria-hidden="true">
       {live?.icon ? <img src={live.icon} alt="" /> : <Icon />}
     </span>
   );
@@ -101,8 +101,8 @@ interface Fact {
   value: string;
   title?: string;
 }
-/** The first `n` that apply; what this person may not see leaves its place to the next. */
-function facts(s: Server, live: Live, n: number): Fact[] {
+/** The first `n` that apply; what this person may not see leaves its place to the next. Sorted by disk use, that is first. */
+function facts(s: Server, live: Live, n: number, sort?: Sort): Fact[] {
   const on = isOn(live);
   const { players: p, backup, next } = live;
   const out: (Fact | false | null | undefined)[] = [
@@ -114,8 +114,13 @@ function facts(s: Server, live: Live, n: number): Fact[] {
     { icon: ServerIcon, label: 'Node', value: s.node },
     next === null && { icon: CalendarClock, label: 'Next schedule', value: 'None' },
   ];
-  return out.filter((x): x is Fact => !!x).slice(0, n);
+  const list = out.filter((x): x is Fact => !!x);
+  if (sort === 'disk') list.sort((a, b) => +(b.icon === HardDrive) - +(a.icon === HardDrive));
+  return list.slice(0, n);
 }
+
+const POWERED: Record<string, string> = { start: 'Started', stop: 'Stopped', restart: 'Restarted', kill: 'Killed' };
+export const lastPower = (p: NonNullable<Live['power']>) => `${POWERED[p.event] ?? 'Started'}${p.by ? ` by ${p.by}` : ''}`;
 
 function idleText(s: Server, live: Live): [string, string] {
   if (s.is_suspended || s.status === 'suspended') return ['Suspended', 'An admin has to unsuspend it before it can run.'];
@@ -126,10 +131,8 @@ function idleText(s: Server, live: Live): [string, string] {
   if (live.state === null) return ['The node doesn’t answer', `Nothing is known about it until ${s.node} is back.`];
   const p = live.power;
   if (!p) return ['Not running', 'Open the server to start it.'];
-  const by = p.by ? ` by ${p.by}` : '';
-  if (p.event === 'stop') return ['Not running', `Stopped${by} ${ago(p.at)}`];
-  if (p.event === 'kill') return ['Not running', `Killed${by} ${ago(p.at)}`];
-  return ['Not running', `Last ${p.event === 'restart' ? 'restarted' : 'started'}${by} ${ago(p.at)}`];
+  const text = `${lastPower(p)} ${ago(p.at)}`;
+  return ['Not running', p.event === 'stop' || p.event === 'kill' ? text : `Last ${text[0].toLowerCase()}${text.slice(1)}`];
 }
 
 /** In place of graphs that would be flat zeros. */
@@ -146,8 +149,41 @@ function Idle({ s, live }: { s: Server; live: Live }) {
   );
 }
 
+/** The graphs, or why there is nothing to draw. */
+export function Body({ s, live }: { s: Server; live?: Live }) {
+  if (!live) return <div class="sv-body"><div class="skeleton sv-body-wait" /></div>;
+  return (
+    <div class="sv-body">
+      {isOn(live) && !isBlocked(s) ? (
+        <>
+          <Usage s={s} live={live} kind="cpu" />
+          <Usage s={s} live={live} kind="memory" />
+        </>
+      ) : (
+        <Idle s={s} live={live} />
+      )}
+    </div>
+  );
+}
+
+export function Facts({ s, live, n, sort }: { s: Server; live?: Live; n: number; sort?: Sort }) {
+  return (
+    <div class="sv-facts">
+      {live
+        ? facts(s, live, n, sort).map((f, i) => (
+            <div class="sv-fact" key={i} title={f.title}>
+              <f.icon aria-hidden="true" />
+              <span class="sv-fact-label truncate">{f.label}</span>
+              <span class="sv-fact-value truncate">{f.value}</span>
+            </div>
+          ))
+        : null}
+    </div>
+  );
+}
+
 // ---------- a server as a card ----------
-export function ServerCard({ s, live }: { s: Server; live?: Live }) {
+export function ServerCard({ s, live, sort }: { s: Server; live?: Live; sort?: Sort }) {
   return (
     <Link href={`/server/${s.identifier}`} class="panel sv-card">
       <div class="sv-card-in">
@@ -159,29 +195,8 @@ export function ServerCard({ s, live }: { s: Server; live?: Live }) {
           </div>
           <Status s={s} live={live} />
         </div>
-        <div class="sv-body">
-          {!live ? (
-            <div class="skeleton sv-body-wait" />
-          ) : isOn(live) && !isBlocked(s) ? (
-            <>
-              <Usage s={s} live={live} kind="cpu" />
-              <Usage s={s} live={live} kind="memory" />
-            </>
-          ) : (
-            <Idle s={s} live={live} />
-          )}
-        </div>
-        <div class="sv-facts">
-          {live
-            ? facts(s, live, 4).map((f, i) => (
-                <div class="sv-fact" key={i} title={f.title}>
-                  <f.icon aria-hidden="true" />
-                  <span class="sv-fact-label truncate">{f.label}</span>
-                  <span class="sv-fact-value truncate">{f.value}</span>
-                </div>
-              ))
-            : null}
-        </div>
+        <Body s={s} live={live} />
+        <Facts s={s} live={live} n={4} sort={sort} />
       </div>
     </Link>
   );

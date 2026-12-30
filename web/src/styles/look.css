@@ -95,13 +95,11 @@
 [data-density='compact'] .table th { padding: 8px 12px; }
 [data-density='compact'] .content { padding: 22px 26px 40px; }
 [data-density='compact'] .sidenav a { height: 33px; }
-[data-density='compact'] .srv-row { padding: 11px 18px; }
 [data-density='roomy'] .panel-body { padding: 24px; }
 [data-density='roomy'] .table td { padding: 16px 20px; }
 [data-density='roomy'] .table th { padding: 14px 20px; }
 [data-density='roomy'] .content { padding: 40px 48px 72px; }
 [data-density='roomy'] .sidenav a { height: 43px; }
-[data-density='roomy'] .srv-row { padding: 23px 26px; }
 
 [data-button='gradient'] .btn.primary { background: linear-gradient(135deg, var(--accent-strong), var(--accent) 45%, color-mix(in srgb, var(--accent) 72%, #000)); }
 [data-button='gradient'] .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
