@@ -11,13 +11,16 @@ table at the end and exits non-zero if anything failed.
 """
 import asyncio
 import base64
+import hashlib
 import http.cookiejar
+import http.server
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -173,7 +176,7 @@ def install_panel():
         r = run([RIBBON, "--env", env_path, "key:generate"])
         check("install: key:generate", r.returncode == 0, r.stderr)
     with open(env_path, "a") as f:
-        f.write("\nAPP_BACKUP_DRIVER=wings\nMAIL_MAILER=log\n")
+        f.write("\nAPP_BACKUP_DRIVER=wings\nMAIL_MAILER=log\n# Progress is asked for often.\nAPP_API_CLIENT_RATELIMIT=100000\nAPP_API_APPLICATION_RATELIMIT=100000\n")
     r = run([RIBBON, "--env", env_path, "migrate"])
     tables = mariadb("SHOW TABLES;", DB).split()
     check("install: migrate creates schema + eggs", r.returncode == 0 and "servers" in tables and int(mariadb("SELECT COUNT(*) FROM eggs;", DB)) > 0, r.stderr[-300:])
@@ -271,9 +274,10 @@ def start_daemon(h, app, i, node):
         "machine_id": {"enabled": False, "directory": f"{base}/machine-id"},
         "activity_send_interval": 2, "activity_send_count": 100,
         "check_permissions_on_boot": False,
-        # The S3 gateway of the test runs on localhost, which daemons refuse by default.
+        # The S3 gateway and the download server of the test run on localhost, which daemons refuse by default.
         "backups": {"restore_host_allowlist": ["127.0.0.1"]},
     })
+    cfg["api"]["remote_download_allowlist"] = ["127.0.0.1"]
     for d in ("root", "logs", "volumes", "archives", "backups", "tmp"):
         os.makedirs(f"{base}/{d}", exist_ok=True)
     # YAML is a superset of JSON, so the daemon reads this as is.
@@ -284,6 +288,150 @@ def start_daemon(h, app, i, node):
     check(f"node {i}: ribbon-wings online (panel -> daemon)", online)
     boot = wait_until(lambda: "marking installing/restoring servers as normal" in open(f"{base}/daemon.log").read(), 15)
     check(f"node {i}: daemon booted via Remote API (servers list + reset)", boot, open(f"{base}/daemon.log").read()[-400:])
+
+
+class SlowFile(http.server.BaseHTTPRequestHandler):
+    """/slow.bin takes about three seconds, anything else is not there."""
+    def do_GET(self):
+        if self.path != "/slow.bin":
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Length", str(30 << 20))
+        self.end_headers()
+        for _ in range(30):
+            self.wfile.write(b"x" * (1 << 20))
+            time.sleep(0.1)
+
+    def log_message(self, *a):
+        pass
+
+
+def file_progress(h, client, ident, volume):
+    """Compress, extract and download in the background, with archives large enough to watch."""
+    files = f"/api/client/servers/{ident}/files"
+
+    def watch(name, st, body, timeout=120):
+        """Follows an operation to its end and returns it with every progress seen on the way."""
+        opid = ((body or {}).get("attributes") or {}).get("id") if isinstance(body, dict) else None
+        check(f"{name}: accepted at once with an id", st == 202 and opid, (st, body))
+        seen, op, end = [], None, time.time() + timeout
+        while opid and time.time() < end:
+            st, ops = h.call("GET", f"{files}/operations", key=client)
+            op = next((o["attributes"] for o in (ops or {}).get("data", []) if o["attributes"]["id"] == opid), None)
+            if st != 200 or not op or op["state"] != "running":
+                break
+            seen.append((op["checking"], op["progress"]))
+            time.sleep(0.05)
+        return op or {}, seen
+
+    def moves(seen, checking=False):
+        part = [p for c, p in seen if c == checking and p is not None]
+        return part == sorted(part) and len({round(p, 3) for p in part if 0 < p < 1}) >= 3
+
+    os.makedirs(f"{volume}/big/sub", exist_ok=True)
+    for i in range(4):
+        with open(f"{volume}/big/sub/{i}.bin", "wb") as f:
+            for _ in range(48):
+                f.write(os.urandom(1 << 20))
+    size = 4 * 48 << 20
+    run(["chown", "-R", "--reference", volume, f"{volume}/big"])
+
+    t = time.time()
+    st, body = h.call("POST", f"{files}/compress", {"root": "/", "files": ["big"], "background": True}, key=client)
+    took = time.time() - t
+    op, seen = watch("compress", st, body)
+    archive = op.get("result")
+    check("compress: progress moves up to the size of the files", moves(seen) and op.get("total") == size, (took, op, seen[:20], len(seen)))
+    check("compress: done, and names the archive", op.get("state") == "done" and archive and op["progress"] == 1 and os.path.getsize(f"{volume}/{archive}") > size * 0.9, op)
+    h.call("POST", f"{files}/delete", {"root": "/", "files": ["big"]}, key=client)
+
+    st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": archive, "background": True}, key=client)
+    op, seen = watch("extract", st, body)
+    check("extract: checks the size first, then extracts, and both move", moves(seen, True) and moves(seen), (op, seen[:40], len(seen)))
+    check("extract: done, all files are back", op.get("state") == "done" and all(os.path.getsize(f"{volume}/big/sub/{i}.bin") == 48 << 20 for i in range(4)), op)
+
+    st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": "e2e.txt", "background": True}, key=client)
+    op, _ = watch("extract of a text file", st, body)
+    check("extract of a text file: says that it is no archive", op.get("state") == "failed" and "kind of archive" in (op.get("error") or ""), op)
+
+    # Pterodactyl's way: no word about the background, an answer when it is finished.
+    st, body = h.call("POST", f"{files}/compress", {"root": "/", "files": ["e2e.txt"]}, key=client)
+    small = (body or {}).get("attributes", {}).get("name") if isinstance(body, dict) else None
+    check("compress without background: answers like Pterodactyl", st == 200 and body["object"] == "file_object" and small, (st, body))
+    st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": small}, key=client)
+    check("extract without background: answers like Pterodactyl", st == 204, (st, body))
+    st, body = h.call("POST", f"{files}/decompress", {"root": "/", "file": "e2e.txt"}, key=client)
+    check("extract without background: refuses a text file like Pterodactyl", st == 400 and "format Wings does not understand" in json.dumps(body), (st, body))
+    h.call("POST", f"{files}/delete", {"root": "/", "files": ["big", archive or "x", small or "x"]}, key=client)
+
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), SlowFile)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{web.server_port}"
+    st, body = h.call("POST", f"{files}/pull", {"url": f"{url}/slow.bin", "directory": "/", "background": True}, key=client)
+    op, seen = watch("download", st, body)
+    check("download: progress moves, done", moves(seen) and op.get("state") == "done" and op.get("result") == "slow.bin" and os.path.getsize(f"{volume}/slow.bin") == 30 << 20, (op, len(seen)))
+    st, body = h.call("POST", f"{files}/pull", {"url": f"{url}/gone.bin", "directory": "/", "background": True}, key=client)
+    op, _ = watch("download of nothing", st, body)
+    check("download of nothing: says why", op.get("state") == "failed" and "404" in (op.get("error") or ""), op)
+    st, body = h.call("POST", f"{files}/pull", {"url": f"{url}/slow.bin", "directory": "/", "filename": "b.bin"}, key=client)
+    check("download without background: answers like Pterodactyl", st == 204, (st, body))
+    wait_until(lambda: os.path.exists(f"{volume}/b.bin") and os.path.getsize(f"{volume}/b.bin") == 30 << 20, 20)
+    h.call("POST", f"{files}/delete", {"root": "/", "files": ["slow.bin", "b.bin"]}, key=client)
+    web.shutdown()
+
+    # A copy: in the background and like Pterodactyl.
+    with open(f"{volume}/world.bin", "wb") as f:
+        for _ in range(100):
+            f.write(os.urandom(1 << 20))
+    run(["chown", "--reference", volume, f"{volume}/world.bin"])
+    st, body = h.call("POST", f"{files}/copy", {"location": "/world.bin", "background": True}, key=client)
+    op, seen = watch("copy", st, body)
+    same = lambda a, b: run(["cmp", f"{volume}/{a}", f"{volume}/{b}"]).returncode == 0
+    check("copy: done, names the copy, and it is the same file", op.get("state") == "done" and op.get("result") == "world copy.bin" and op.get("total") == 100 << 20 and same("world.bin", "world copy.bin"), (op, len(seen)))
+    st, body = h.call("POST", f"{files}/copy", {"location": "/e2e.txt"}, key=client)
+    check("copy without background: answers like Pterodactyl", st == 204 and same("e2e.txt", "e2e copy.txt"), (st, body))
+    h.call("POST", f"{files}/delete", {"root": "/", "files": ["world.bin", "world copy.bin", "e2e copy.txt"]}, key=client)
+
+
+def seen_while(call, running, timeout=120):
+    """What `call` says, asked again and again until `running` is false."""
+    seen, end = [], time.time() + timeout
+    while time.time() < end:
+        v = call()
+        if v is not None:
+            seen.append(v)
+        if not running():
+            break
+        time.sleep(0.03)
+    return seen
+
+
+def grows(seen, stage):
+    """The progress of that stage goes up, with something between nothing and all."""
+    part = [w["progress"] for w in seen if w["stage"] == stage and w["progress"] is not None]
+    return part == sorted(part) and any(0 < p < 1 for p in part)
+
+
+def make_big(volume):
+    """Files that take a moment; gives their checksums."""
+    os.makedirs(f"{volume}/big/sub", exist_ok=True)
+    for i in range(6):
+        with open(f"{volume}/big/sub/{i}.bin", "wb") as f:
+            for _ in range(48):
+                f.write(os.urandom(1 << 20))
+    run(["chown", "-R", "--reference", volume, f"{volume}/big"])
+    return sums(volume)
+
+
+def sums(volume):
+    out = {}
+    for i in range(6):
+        try:
+            with open(f"{volume}/big/sub/{i}.bin", "rb") as f:
+                out[i] = hashlib.file_digest(f, "sha256").hexdigest()
+        except OSError as e:
+            out[i] = str(e)
+    return out
 
 
 EGG = {
@@ -433,6 +581,8 @@ async def lifecycle(h, app, client, nodes):
     st, body = h.call("GET", f"/api/client/servers/{ident}/files/contents?file=%2Fdenied.txt", key=client)
     check("files: egg file_denylist enforced", st in (403, 400, 404) and st != 200, (st, body))
 
+    file_progress(h, client, ident, f"{WORK}/node1/volumes/{uuid}")
+
     # SFTP through the daemon, authenticated by the panel's /api/remote/sftp/auth.
     try:
         t = paramiko.Transport(("127.0.0.1", node1["sftp"]))
@@ -466,6 +616,14 @@ async def lifecycle(h, app, client, nodes):
     check("activity: daemon events stored via Remote API", got, activity_has())
 
     # Backup + restore.
+    volume = f"{WORK}/node1/volumes/{uuid}"
+    big = make_big(volume)
+
+    def work(kind):
+        st, r = h.call("GET", f"/api/client/servers/{ident}/backups/progress", key=client)
+        ops = [o["attributes"] for o in (r or {}).get("data", [])] if st == 200 else []
+        return next((o for o in ops if o["kind"] == kind and o["backup"] == buuid and o["state"] == "running"), None)
+
     st, b = h.call("POST", f"/api/client/servers/{ident}/backups", {"name": "e2e backup"}, key=client)
     check("backup: create", st == 200, (st, b))
     buuid = b["attributes"]["uuid"]
@@ -473,6 +631,8 @@ async def lifecycle(h, app, client, nodes):
     def backup_done():
         st, x = h.call("GET", f"/api/client/servers/{ident}/backups/{buuid}", key=client)
         return x["attributes"]["completed_at"] and x["attributes"]
+    seen = seen_while(lambda: work("backup"), lambda: not backup_done())
+    check("backup: progress goes up while the files are packed", grows(seen, "archiving"), seen[:20])
     done = wait_until(backup_done, 60, 1)
     check("backup: daemon reported completion (checksum, size)", done and done["is_successful"] and done["checksum"] and done["bytes"] > 0, done)
     st, _ = h.call("POST", f"/api/client/servers/{ident}/files/write?file=%2Fafter-backup.txt", raw=b"x", key=client, ctype="text/plain")
@@ -484,10 +644,13 @@ async def lifecycle(h, app, client, nodes):
     def restored():
         row = mariadb(f"SELECT IFNULL(status, 'null') FROM servers WHERE id = {sid};", DB).strip()
         return row == "null"
+    seen = seen_while(lambda: work("restore"), lambda: not restored())
+    check("backup: restore tells how far it is while the server is locked", grows(seen, "restoring"), seen[:20])
     check("backup: restore finished (status cleared via Remote API)", wait_until(restored, 60, 1))
     st, listing = h.call("GET", f"/api/client/servers/{ident}/files/list?directory=%2F", key=client)
     names = [f["attributes"]["name"] for f in (listing or {}).get("data", [])]
     check("backup: restored files (truncated, backup contents back)", "e2e.txt" in names and "after-backup.txt" not in names, names)
+    check("backup: every restored byte is right", sums(volume) == big, (sums(volume), big))
     st, a = h.call("GET", f"/api/client/servers/{ident}/activity?per_page=100", key=client)
     events = {x["attributes"]["event"] for x in (a or {}).get("data", [])}
     check("activity: backup complete + restore complete logged", {"server:backup.complete", "server:backup.restore-complete"} <= events, sorted(events))
@@ -504,6 +667,8 @@ async def lifecycle(h, app, client, nodes):
         check("s3: backup create", st == 200, (st, b))
         s3uuid = b["attributes"]["uuid"]
         buuid = s3uuid
+        seen = seen_while(lambda: work("backup"), lambda: not backup_done())
+        check("s3: progress of the upload", grows(seen, "uploading"), seen[-20:])
         done = wait_until(backup_done, 90, 1)
         check("s3: daemon uploaded parts and panel completed the multipart upload", done and done["is_successful"] and done["bytes"] > 0, done)
         row = mariadb(f"SELECT disk, upload_id IS NOT NULL FROM backups WHERE uuid = '{s3uuid}';", DB).split()
@@ -517,6 +682,7 @@ async def lifecycle(h, app, client, nodes):
         st, listing = h.call("GET", f"/api/client/servers/{ident}/files/list?directory=%2F", key=client)
         names = [f["attributes"]["name"] for f in (listing or {}).get("data", [])]
         check("s3: restored files from the bucket", "e2e.txt" in names and "after-s3.txt" not in names, names)
+        check("s3: every restored byte is right", sums(volume) == big, (sums(volume), big))
     else:
         print("SKIP s3 backups (no S3 image; set E2E_S3_IMAGE or pull chrislusf/seaweedfs)")
 
@@ -559,6 +725,12 @@ async def lifecycle(h, app, client, nodes):
     def moved():
         st, s = h.call("GET", f"/api/application/servers/{sid}", key=app)
         return s["attributes"]["node"] == node2["id"] and s["attributes"]["allocation"] == target["id"]
+    def moving():
+        st, t = h.call("GET", f"/api/application/servers/{sid}/transfer", key=app)
+        a = (t or {}).get("attributes") if st == 200 else None
+        return a and a["successful"] is None and a["new_node_name"] and a["progress"]
+    seen = seen_while(lambda: moving() or None, lambda: not moved())
+    check("transfer: admin sees how far it is", grows(seen, "sending"), seen[:20])
     check("transfer: panel moved server to node 2 (Remote API success)", wait_until(moved, 120, 1))
     row = mariadb(f"SELECT successful FROM server_transfers WHERE server_id = {sid} ORDER BY id DESC LIMIT 1;", DB).strip()
     check("transfer: transfer row marked successful", row == "1", row)
@@ -575,6 +747,7 @@ async def lifecycle(h, app, client, nodes):
             return e.code == 404
     check("transfer: old node deleted its copy", wait_until(gone_from_node1, 30, 1))
     st, body = h.call("GET", f"/api/client/servers/{ident}/files/contents?file=%2Fe2e.txt", key=client)
+    check("transfer: every byte arrived", sums(f"{WORK}/node2/volumes/{uuid}") == big, big)
     check("transfer: files present on node 2", st == 200 and b"written by e2e" in (body if isinstance(body, bytes) else b""), (st, body))
     con = Console(h, client, ident)
     if not check("transfer: websocket on node 2", await con.connect(), con.error):

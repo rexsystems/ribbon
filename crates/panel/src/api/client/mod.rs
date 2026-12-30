@@ -21,6 +21,8 @@ pub mod sshkey;
 mod subusers;
 mod transform;
 
+pub use transform::operation_progress;
+
 pub fn routes() -> Router<AppState> {
     let server = Router::new()
         .route("/websocket", get(servers::websocket))
@@ -82,6 +84,7 @@ pub fn routes() -> Router<AppState> {
                 .delete(subusers::delete),
         )
         .route("/backups", get(backups::index).post(backups::store))
+        .route("/backups/progress", get(backups::progress))
         .route(
             "/backups/{backup}",
             get(backups::view).delete(backups::delete),

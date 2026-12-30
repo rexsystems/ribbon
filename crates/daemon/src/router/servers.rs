@@ -226,7 +226,7 @@ pub async fn post_backup(
     };
     tokio::spawn(async move {
         if let Err(e) = backup::run_backup(s.clone(), adapter, id, data.ignore).await {
-            tracing::error!(server = %s.id(), error = %e, "router: failed to generate server backup");
+            tracing::error!(server = %s.id(), error = %format!("{e:#}"), "router: failed to generate server backup");
         }
     });
     Ok(empty(StatusCode::ACCEPTED))
@@ -331,6 +331,7 @@ pub async fn post_restore_backup(
             format!("The provided backup link is not a supported content type. \"{ct}\" is not application/x-gzip."),
         ));
     }
+    let size = res.content_length().unwrap_or(0);
     let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(8);
     tokio::spawn(async move {
         let mut stream = res.bytes_stream();
@@ -343,8 +344,8 @@ pub async fn post_restore_backup(
     let reader: Box<dyn Read + Send> = Box::new(crate::transfer::ChannelReader::new(rx));
     tokio::spawn(async move {
         tracing::info!(server = %s.id(), "starting restoration process for server backup using S3 driver");
-        if let Err(e) = backup::restore(s.clone(), id, data.truncate_directory, Some(reader)).await
-        {
+        let remote = Some((reader, size));
+        if let Err(e) = backup::restore(s.clone(), id, data.truncate_directory, remote).await {
             tracing::error!(server = %s.id(), error = %e, "failed to restore remote S3 backup to server");
         }
         s.events.publish_str(

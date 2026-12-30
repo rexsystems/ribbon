@@ -658,7 +658,12 @@ impl FromRequestParts<AppState> for Srv {
                 || route.ends_with("/servers/{server}");
             let is_resources = route.ends_with("/servers/{server}/resources");
             let is_ws = route.ends_with("/servers/{server}/websocket");
-            if !is_view {
+            // Ribbon only: how far the restore is, while it runs.
+            let is_progress = route.ends_with("/servers/{server}/backups/progress")
+                && server.status.as_deref()
+                    == Some(crate::services::servers::STATUS_RESTORING_BACKUP)
+                && !node.maintenance_mode;
+            if !is_view && !is_progress {
                 let suspended_or_maint = server.status.as_deref()
                     == Some(crate::services::servers::STATUS_SUSPENDED)
                     || node.maintenance_mode;

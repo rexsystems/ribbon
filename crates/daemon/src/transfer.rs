@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +15,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::events;
-use crate::filesystem::archive::{self, ArchiveOptions, CompressionLevel};
+use crate::filesystem::archive::{self, ArchiveOptions, CompressionLevel, Progress};
+use crate::operations::{self, Kind};
 use crate::server::Server;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +160,24 @@ pub async fn push_archive_to_target(
     url: String,
     token: String,
 ) -> anyhow::Result<()> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let op = operations::begin(t.server.id(), id, Kind::Transfer, "/", &[]);
+    let res = push_archive(t.clone(), url, token, &op.progress).await;
+    op.finish(match &res {
+        Ok(()) => Ok(None),
+        Err(_) if t.cancel.is_cancelled() => Err("It was cancelled.".to_string()),
+        // Only admins see this one, and it is about their own nodes.
+        Err(e) => Err(format!("{e:#}").chars().take(400).collect()),
+    });
+    res
+}
+
+async fn push_archive(
+    t: Arc<Transfer>,
+    url: String,
+    token: String,
+    progress: &Arc<Progress>,
+) -> anyhow::Result<()> {
     t.send_message("Preparing to stream server data to destination...");
     t.set_status(Status::Processing);
     let fs = t.server.fs.clone();
@@ -171,7 +190,7 @@ pub async fn push_archive_to_target(
     };
     t.send_message("Streaming archive to destination...");
 
-    let progress = Arc::new(AtomicU64::new(0));
+    progress.stage("sending", total);
     let done = CancellationToken::new();
     {
         let t = t.clone();
@@ -184,7 +203,7 @@ pub async fn push_archive_to_target(
                 tokio::select! {
                     _ = done.cancelled() => break,
                     _ = t.cancel.cancelled() => break,
-                    _ = tick.tick() => t.send_message(&format!("Uploading {}", progress_bar(progress.load(Ordering::Relaxed), total, 25))),
+                    _ = tick.tick() => t.send_message(&format!("Uploading {}", progress_bar(progress.done.load(Ordering::Relaxed), total, 25))),
                 }
             }
         });
@@ -223,10 +242,13 @@ pub async fn push_archive_to_target(
                 skip_denylisted: false,
                 compression: CompressionLevel::BestSpeed,
             };
-            let w = archive::stream_archive(&fs, &opts, &mut w, Some(&cancelled), Some(&progress))
-                .map_err(|e| anyhow::anyhow!("failed to stream archive to pipe: {e}"))?;
+            let w =
+                archive::stream_archive(&fs, &opts, &mut w, Some(&cancelled), Some(&progress.done))
+                    .map_err(|e| anyhow::anyhow!("failed to stream archive to pipe: {e}"))?;
             use std::io::Write;
             w.flush()?;
+            // What is left is up to the other node.
+            progress.stage("finishing", 0);
             let sum = hex::encode(std::mem::take(&mut w.hasher).finalize());
             let trailer = format!(
                 "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"checksum\"\r\n\r\n{sum}\r\n--{boundary}--\r\n"

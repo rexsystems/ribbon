@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from 'preact/hooks';
 import { Route, Switch, useParams } from 'wouter-preact';
 import { Terminal, Folder, Database, CalendarClock, Users, Archive, Network as NetIcon, Rocket, Settings as Cog, History, ExternalLink, Blocks, Boxes, Layers, SlidersHorizontal, UsersRound } from 'lucide-preact';
-import { getServer } from '@/api/client';
-import { useApi, invalidate } from '@/lib/hooks';
+import { backups, getServer } from '@/api/client';
+import { useApi, useInterval, invalidate } from '@/lib/hooks';
 import { ServerSocket } from '@/lib/socket';
 import { user } from '@/lib/store';
 import { lazy } from '@/lib/lazy';
@@ -10,7 +10,8 @@ import { Sidebar, ShellMain } from '@/components/Shell';
 import { currentServer, notePower } from '@/lib/servers';
 import { Alert, ErrorBlock, Loading } from '@/components/ui';
 import { stateKind } from '@/components/status';
-import { ServerContext, makeCan, ServerCtx } from './context';
+import { WorkProgress } from '@/components/WorkProgress';
+import { ServerContext, makeCan, ServerCtx, useServer } from './context';
 import { NotFound } from '@/app';
 import Databases from './Databases';
 import Schedules, { ScheduleView } from './Schedules';
@@ -162,9 +163,34 @@ function ServerBanner() {
   if (s.status === 'installing') return <div class="mb"><Alert kind="warn" title="Installing">The server is being installed. Some features are unavailable until it finishes.</Alert></div>;
   if (s.status === 'install_failed' || s.status === 'reinstall_failed') return <div class="mb"><Alert kind="danger" title="Installation failed">The install script did not finish. Try reinstalling from Settings.</Alert></div>;
   if (s.is_transferring) return <div class="mb"><Alert kind="warn" title="Transferring">This server is moving to another node. It is unavailable until the transfer completes.</Alert></div>;
-  if (s.status === 'restoring_backup') return <div class="mb"><Alert kind="warn" title="Restoring backup">A backup is being restored.</Alert></div>;
+  if (s.status === 'restoring_backup') return <RestoreBanner />;
   if (s.is_node_under_maintenance) return <div class="mb"><Alert kind="warn" title="Node maintenance">The node running this server is under maintenance.</Alert></div>;
   return null;
+}
+
+/** The restore and how far it is. The status is asked for too: the console, which
+ *  tells when it ends, can't be opened during a restore. */
+function RestoreBanner() {
+  const { id, can, reload } = useServer();
+  const { data: work } = useApi(can('backup.read') ? `restore-work:${id}` : null, () => backups.progress(id), { interval: 1500 });
+  const now = work?.filter((w) => w.kind === 'restore').pop();
+  useInterval(reload, now?.state === 'running' ? 15000 : 4000);
+  useEffect(
+    () => () => {
+      invalidate(`backups:${id}`);
+      invalidate(`files:${id}:`);
+      invalidate(`restore-work:${id}`);
+    },
+    [id]
+  );
+  return (
+    <div class="mb">
+      <Alert kind="warn" title="Restoring backup">
+        The server's files are being restored from a backup. It can be used again when this ends.
+        {now?.state === 'running' ? <WorkProgress work={now} label="Restore" /> : null}
+      </Alert>
+    </div>
+  );
 }
 
 import { useContext } from 'preact/hooks';

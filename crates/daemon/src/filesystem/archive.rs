@@ -49,7 +49,7 @@ pub struct ArchiveOptions {
 }
 
 /// How far making or unpacking an archive is, in bytes read. `total` stays 0
-/// while it isn't known.
+/// while it isn't known. Longer work has stages, each counted from its start.
 #[derive(Default)]
 pub struct Progress {
     pub done: AtomicU64,
@@ -57,9 +57,19 @@ pub struct Progress {
     /// An archive is read through once to see whether it fits before anything
     /// is unpacked.
     pub checking: AtomicBool,
+    pub stage: parking_lot::Mutex<&'static str>,
 }
 
 impl Progress {
+    pub fn stage(&self, name: &'static str, total: u64) {
+        *self.stage.lock() = name;
+        self.start(total, false);
+    }
+
+    pub fn add(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     pub fn start(&self, total: u64, checking: bool) {
         self.done.store(0, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
@@ -68,9 +78,15 @@ impl Progress {
 }
 
 /// Counts what is read from an archive that is being unpacked.
-struct Counted<R> {
+pub struct Counted<R> {
     inner: R,
     progress: Arc<Progress>,
+}
+
+impl<R> Counted<R> {
+    pub fn new(inner: R, progress: Arc<Progress>) -> Self {
+        Self { inner, progress }
+    }
 }
 
 impl Counted<std::fs::File> {
@@ -168,7 +184,7 @@ impl<'a> Picked<'a> {
 }
 
 /// How many bytes of files `stream_archive` will read.
-fn archive_size(fs: &Filesystem, opts: &ArchiveOptions) -> FsResult<u64> {
+pub fn archive_size(fs: &Filesystem, opts: &ArchiveOptions) -> FsResult<u64> {
     let picked = Picked::new(fs, opts);
     let base_dir = fs.root().open_dir(clean_rel(&opts.base_dir))?;
     let mut size = 0u64;
@@ -1057,9 +1073,20 @@ mod tests {
         let out = stream_archive(&fs, &opts, Vec::new(), None, None).unwrap();
         fs.truncate_root().unwrap();
         let mut seen = vec![];
-        restore_tar_gz(&fs, Cursor::new(out), |n| seen.push(n.to_string())).unwrap();
+        let p = Arc::new(Progress::default());
+        p.stage("restoring", out.len() as u64);
+        let input = Counted::new(Cursor::new(out.clone()), p.clone());
+        restore_tar_gz(&fs, input, |n| seen.push(n.to_string())).unwrap();
+        assert_eq!(p.done.load(Ordering::Relaxed), out.len() as u64);
         assert_eq!(seen, vec!["world/level.dat"]);
         assert!(fs.path().join("world/level.dat").exists());
         assert!(!fs.path().join("logs").exists());
+        assert_eq!(
+            std::fs::read(fs.path().join("world/level.dat")).unwrap(),
+            b"lvl"
+        );
+        // A backup that was cut short is an error, not a restore that looks fine.
+        let cut = Cursor::new(out[..out.len() / 2].to_vec());
+        assert!(restore_tar_gz(&fs, cut, |_| {}).is_err());
     }
 }

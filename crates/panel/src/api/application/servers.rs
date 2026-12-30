@@ -10,7 +10,7 @@ use super::transform::{list_rel, one, render_databases, render_servers, transfer
 use crate::auth::{AppResource, Auth};
 use crate::error::{as_bool, as_i64, ApiError, ApiResult};
 use crate::fractal::{item, ListQuery};
-use crate::models::{Database, DatabaseHost, Server};
+use crate::models::{Database, DatabaseHost, Server, ServerTransfer};
 use crate::services::servers as svc;
 use crate::state::AppState;
 
@@ -618,6 +618,83 @@ pub async fn transfer(
     )
     .await?;
     Ok(created(item("server_transfer", transfer_attrs(&t))))
+}
+
+/// Ribbon: `GET /servers/{id}/transfer`: the last transfer (null when there was
+/// none) and, while it runs, how far the old node is with it.
+pub async fn transfer_status(
+    State(st): State<AppState>,
+    auth: Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    let server = find(&st, &id).await?;
+    acl(&auth, AppResource::Servers, false)?;
+    let last: Option<ServerTransfer> = sqlx::query_as(
+        "SELECT * FROM server_transfers WHERE server_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(server.id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some(t) = last else {
+        return Ok(ok(item("server_transfer", Value::Null)));
+    };
+    let mut attrs = transfer_attrs(&t);
+    attrs["new_node_name"] = json!(crate::wings::node_by_id(&st, t.new_node)
+        .await
+        .ok()
+        .map(|n| n.name));
+    // The node remembers how it ended for a few minutes: why, when it failed.
+    let recent = t
+        .updated_at
+        .is_some_and(|at| (chrono::Utc::now() - at).num_seconds() < 300);
+    let mut found = Progress::default();
+    if t.successful.is_none() || (t.successful == Some(false) && recent) {
+        if let Ok(old) = crate::wings::node_by_id(&st, t.old_node).await {
+            found = transfer_progress(&st, &old, &server.uuid).await;
+        }
+    }
+    attrs["progress"] = found.operation.unwrap_or(Value::Null);
+    attrs["progress_supported"] = json!(found.supported);
+    Ok(ok(item("server_transfer", attrs)))
+}
+
+#[derive(Default)]
+struct Progress {
+    /// None when the node didn't answer.
+    supported: Option<bool>,
+    operation: Option<Value>,
+}
+
+async fn transfer_progress(st: &AppState, node: &crate::models::Node, uuid: &str) -> Progress {
+    let path = format!("/api/servers/{uuid}/progress");
+    let Ok(rb) = crate::wings::Wings::new(st, node).request(reqwest::Method::GET, &path) else {
+        return Progress::default();
+    };
+    let Ok(resp) = rb.timeout(std::time::Duration::from_secs(5)).send().await else {
+        return Progress::default();
+    };
+    if !resp.status().is_success() {
+        // Pterodactyl's Wings and older Ribbon nodes can't tell.
+        let unknown = resp.status() == reqwest::StatusCode::NOT_FOUND;
+        return Progress {
+            supported: unknown.then_some(false),
+            operation: None,
+        };
+    }
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    let last = v
+        .get("operations")
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().rev().find(|o| o["kind"] == "transfer"));
+    Progress {
+        supported: Some(true),
+        operation: last.map(|o| {
+            json!({
+                "state": o["state"], "stage": o["stage"], "bytes": o["bytes"], "total": o["total"],
+                "progress": crate::api::client::operation_progress(o), "error": o["error"],
+            })
+        }),
+    }
 }
 
 // ---------- databases ----------

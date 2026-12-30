@@ -197,7 +197,7 @@ try {
       const last = files.page.getByRole('button', { name: /^Actions for / }).last();
       await last.click();
       await files.page.locator(MENU).getByRole('button', { name: 'Copy' }).click();
-      await files.page.getByText('File copied.').waitFor({ timeout: 3000 });
+      await files.page.getByText('was copied.').waitFor({ timeout: 3000 });
       check(`${size}: Copy copies the file, and doesn't open it`, files.calls.includes('POST files/copy') && files.page.url().endsWith('/files'), [files.calls, files.page.url()]);
       await last.click();
       await files.page.locator(MENU).getByRole('button', { name: 'Rename or move' }).click();

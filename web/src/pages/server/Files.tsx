@@ -84,22 +84,13 @@ export default function Files() {
     });
   const allSelected = shown.length > 0 && shown.every((f) => selected.has(f.name));
 
-  const run = async (fn: () => Promise<unknown>, ok?: string) => {
-    try {
-      await fn();
-      if (ok) toast(ok);
-      setSelected(new Set());
-      reload();
-    } catch (e) {
-      toast.error(e);
-    }
-  };
-
   const compress = (names: string[]) => {
     setSelected(new Set());
     startTask(id, { kind: 'compress', directory: dir, files: names }, () => api.compress(id, dir, names));
   };
   const extract = (name: string) => startTask(id, { kind: 'decompress', directory: dir, files: [name] }, () => api.decompress(id, dir, name));
+
+  const copy = (name: string) => startTask(id, { kind: 'copy', directory: dir, files: [name] }, () => api.copy(id, join(dir, name)));
 
   // ---------- uploads ----------
   const startUploads = async (fl: FileList | File[]) => {
@@ -340,7 +331,7 @@ export default function Files() {
                           can={can}
                           onRename={() => setModal({ kind: 'rename', file: f })}
                           onChmod={() => setModal({ kind: 'chmod', file: f })}
-                          onCopy={() => run(() => api.copy(id, join(dir, f.name)), 'File copied.')}
+                          onCopy={() => copy(f.name)}
                           onDownload={() => download(f)}
                           onCompress={() => compress([f.name])}
                           onDecompress={() => extract(f.name)}
@@ -540,6 +531,7 @@ const TASK: Record<FileOperationKind, { icon: any; doing: string; done: string; 
   compress: { icon: Archive, doing: 'Compressing', done: 'Compressed', failed: 'Could not compress' },
   decompress: { icon: PackageOpen, doing: 'Extracting', done: 'Extracted', failed: 'Could not extract' },
   pull: { icon: Link2, doing: 'Downloading', done: 'Downloaded', failed: 'Could not download' },
+  copy: { icon: Copy, doing: 'Copying', done: 'Copied', failed: 'Could not copy' },
 };
 
 /** Something the node works on: what, where, and how far it is. */

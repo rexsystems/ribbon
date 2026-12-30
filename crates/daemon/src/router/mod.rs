@@ -424,6 +424,7 @@ pub fn router(state: AppState) -> Router {
             "/api/servers/{server}/files/operations",
             get(files::get_operations),
         )
+        .route("/api/servers/{server}/progress", get(files::get_progress))
         .merge(pull)
         .route("/api/servers/{server}/backup", post(servers::post_backup))
         .route(

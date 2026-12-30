@@ -219,7 +219,7 @@ export const sendCommand = (id: string, command: string) => http.post(`${S(id)}/
 export const setPower = (id: string, signal: string) => http.post(`${S(id)}/power`, { signal });
 
 // ---------- files ----------
-export type FileOperationKind = 'compress' | 'decompress' | 'pull';
+export type FileOperationKind = 'compress' | 'decompress' | 'pull' | 'copy';
 export interface FileOperation {
   id: string;
   kind: FileOperationKind;
@@ -248,7 +248,7 @@ export const files = {
   download: (id: string, file: string) => http.get<FractalItem<{ url: string }>>(`${S(id)}/files/download`, { file }).then((r) => r.attributes.url),
   uploadUrl: (id: string) => http.get<FractalItem<{ url: string }>>(`${S(id)}/files/upload`).then((r) => r.attributes.url),
   rename: (id: string, root: string, list: { from: string; to: string }[]) => http.put(`${S(id)}/files/rename`, { root, files: list }),
-  copy: (id: string, location: string) => http.post(`${S(id)}/files/copy`, { location }),
+  copy: (id: string, location: string) => http.post(`${S(id)}/files/copy`, { location, background: true }, { timeout: 900000 }).then(operationId),
   remove: (id: string, root: string, list: string[]) => http.post(`${S(id)}/files/delete`, { root, files: list }),
   createFolder: (id: string, root: string, name: string) => http.post(`${S(id)}/files/create-folder`, { root, name }),
   compress: (id: string, root: string, list: string[]) =>
@@ -314,8 +314,25 @@ export const getPermissions = () =>
   http.get<{ attributes: { permissions: PermissionMap } }>('/api/client/permissions').then((r) => r.attributes.permissions);
 
 // ---------- backups ----------
+/** Long work of the node: how far it is. `total` and `progress` are null while it can't tell. */
+export interface NodeWork {
+  state: 'running' | 'done' | 'failed';
+  stage: string | null;
+  bytes: number | null;
+  total: number | null;
+  progress: number | null;
+  error: string | null;
+}
+export interface BackupWork extends NodeWork {
+  id: string;
+  kind: 'backup' | 'restore';
+  /** the backup's uuid */
+  backup: string;
+}
 export const backups = {
   list: (id: string, page = 1) => http.get<FractalList<Backup>>(`${S(id)}/backups`, { page }).then(paginated),
+  /** Empty on a node that can't tell. */
+  progress: (id: string) => http.get<FractalList<BackupWork>>(`${S(id)}/backups/progress`).then(items),
   create: (id: string, body: { name?: string; ignored?: string; is_locked?: boolean }) =>
     http.post<FractalItem<Backup>>(`${S(id)}/backups`, body).then((r) => r.attributes),
   download: (id: string, uuid: string) => http.get<FractalItem<{ url: string }>>(`${S(id)}/backups/${uuid}/download`).then((r) => r.attributes.url),

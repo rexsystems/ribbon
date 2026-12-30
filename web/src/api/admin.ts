@@ -1,4 +1,5 @@
 import { http } from '@/lib/http';
+import type { NodeWork } from './client';
 import { FractalItem, FractalList, items, paginated, Paginated } from './fractal';
 
 const A = '/api/application';
@@ -247,6 +248,16 @@ export const nodes = {
   addAllocations: (id: number, body: { ip: string; alias?: string | null; ports: string[] }) => http.post(`${A}/nodes/${id}/allocations`, body),
   removeAllocation: (id: number, aid: number) => http.delete(`${A}/nodes/${id}/allocations/${aid}`),
 };
+export interface ServerTransfer {
+  id: number;
+  /** null while it runs */
+  successful: boolean | null;
+  new_node: number;
+  new_node_name: string | null;
+  progress: NodeWork | null;
+  /** false: the old node can't tell; null: it didn't answer */
+  progress_supported: boolean | null;
+}
 export const servers = {
   ...resource<AdminServer, Record<string, any>>(`${A}/servers`),
   details: (id: number, body: { name: string; user: number; external_id?: string | null; description?: string }) =>
@@ -259,6 +270,8 @@ export const servers = {
   reinstall: (id: number) => http.post(`${A}/servers/${id}/reinstall`),
   destroy: (id: number, force: boolean) => http.delete(`${A}/servers/${id}${force ? '/force' : ''}`),
   transfer: (id: number, body: { node_id: number; allocation_id: number; allocation_additional: number[] }) => http.post(`${A}/servers/${id}/transfer`, body),
+  /** The last transfer, null when there was none. */
+  transferStatus: (id: number) => http.get<FractalItem<ServerTransfer | null>>(`${A}/servers/${id}/transfer`).then((r) => r.attributes),
   addMount: (id: number, mount_id: number) => http.post(`${A}/servers/${id}/mounts`, { mount_id }),
   removeMount: (id: number, mount: number) => http.delete(`${A}/servers/${id}/mounts/${mount}`),
   databases: (id: number) => http.get<FractalList<ServerDatabase>>(`${A}/servers/${id}/databases`, { include: 'host,password' }).then(items),

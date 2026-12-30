@@ -5,6 +5,7 @@ import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { toast } from '@/lib/toast';
 import { ago, bytes, dateTime } from '@/lib/format';
+import { WorkProgress } from '@/components/WorkProgress';
 import { Badge, Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, Menu, PageHead, Pager, Panel, Textarea, Switch, Alert } from '@/components/ui';
 
 export default function Backups() {
@@ -18,6 +19,9 @@ export default function Backups() {
   const limit = data.server.feature_limits.backups;
   const total = res?.pagination.total ?? 0;
   const inProgress = res?.items.some((b) => !b.completed_at);
+  const restoring = data.server.status === 'restoring_backup';
+  const { data: work } = useApi(inProgress ? `backup-work:${id}` : null, () => backups.progress(id), { interval: 1500 });
+  const workOn = (b: Backup) => (inProgress ? work?.find((w) => w.kind === 'backup' && w.backup === b.uuid && w.state === 'running') : undefined);
 
   useEffect(() => socket.on('backup completed', () => reload()), [socket]);
   useEffect(() => {
@@ -41,10 +45,15 @@ export default function Backups() {
           ) : null
         }
       />
-      <ErrorBlock error={error} retry={reload} />
+      {/* The panel gives no list during a restore; the banner says how far that is. */}
+      {restoring ? null : <ErrorBlock error={error} retry={reload} />}
       <Panel flush>
         {loading && !res ? (
           <Loading />
+        ) : restoring && !res ? (
+          <Empty title="A backup is being restored" icon={<Archive />}>
+            The list is back when the restore ends.
+          </Empty>
         ) : !res?.items.length ? (
           <Empty title="No backups" icon={<Archive />}>
             Backups capture the server's files so you can restore them later.
@@ -69,6 +78,7 @@ export default function Backups() {
                         {b.is_locked ? <Lock size={13} class="faint" aria-label="Locked" /> : null}
                         <span>{b.name}</span>
                       </div>
+                      {!b.completed_at && workOn(b) ? <WorkProgress work={workOn(b)!} label={`Backup ${b.name}`} /> : null}
                       {b.checksum ? <div class="faint xs mono truncate" style={{ maxWidth: 360 }}>{b.checksum}</div> : null}
                     </td>
                     <td class="num">{b.completed_at ? bytes(b.bytes) : '—'}</td>
@@ -194,7 +204,7 @@ function CreateBackup({ open, onClose, onCreated }: { open: boolean; onClose: ()
 }
 
 function RestoreBackup({ backup, onClose }: { backup: Backup | null; onClose: () => void }) {
-  const { id } = useServer();
+  const { id, reload } = useServer();
   const [truncate, setTruncate] = useState(false);
   useEffect(() => {
     if (backup) setTruncate(false);
@@ -209,6 +219,7 @@ function RestoreBackup({ backup, onClose }: { backup: Backup | null; onClose: ()
       onSubmit={async () => {
         await backups.restore(id, backup!.uuid, truncate);
         toast('Restore started. The server is stopped while it runs.');
+        reload();
       }}
     >
       <Alert kind="warn">The server will be stopped while <strong>{backup?.name}</strong> is restored. Files in the backup overwrite existing ones.</Alert>

@@ -64,7 +64,10 @@ pub fn routes() -> Router<AppState> {
         .route("/servers/{id}/suspend", post(servers::suspend))
         .route("/servers/{id}/unsuspend", post(servers::unsuspend))
         .route("/servers/{id}/reinstall", post(servers::reinstall))
-        .route("/servers/{id}/transfer", post(servers::transfer))
+        .route(
+            "/servers/{id}/transfer",
+            get(servers::transfer_status).post(servers::transfer),
+        )
         .route("/servers/{id}/mounts", post(admin::server_mount_add))
         .route(
             "/servers/{id}/mounts/{mount}",

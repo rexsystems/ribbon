@@ -105,7 +105,7 @@ jobs:
     # Skipped unless started by hand with the "e2e" input: it needs Docker,
     # a MariaDB container and takes several minutes.
     if: github.event_name == 'workflow_dispatch' && inputs.e2e
-    needs: [rust, web]
+    needs: [web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,12 +128,13 @@ jobs:
           docker run -d --name ptero-db -e MARIADB_ROOT_PASSWORD=root -p 127.0.0.1:3306:3306 mariadb:11
           docker build -t ribbon-wings/yolk:test tests/e2e/yolk
           docker pull alpine:3.20
+          docker pull chrislusf/seaweedfs
           for i in $(seq 60); do docker exec ptero-db mariadb -uroot -proot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
       - name: Python deps
         run: python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install paramiko websockets
       - name: Run full_stack.py
         run: |
-          sudo -E env "PATH=$PATH" E2E_S3=0 \
+          sudo -E env "PATH=$PATH" \
             RIBBON_BIN="$PWD/target/debug/ribbon" \
             RIBBON_WINGS_BIN="$PWD/target/release/ribbon-wings" \
             /tmp/rx-e2e-venv/bin/python tests/e2e/full_stack.py

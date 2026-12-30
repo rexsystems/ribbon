@@ -140,6 +140,8 @@ fn split_parent(rel: &Path) -> (PathBuf, String) {
     (parent, name)
 }
 
+const COPY_PIECE: u64 = 16 * 1024 * 1024;
+
 pub struct Filesystem {
     root_path: PathBuf,
     root: Dir,
@@ -864,7 +866,8 @@ impl Filesystem {
     }
 
     /// Duplicates a file next to itself as "name copy.ext", "name copy 1.ext", …
-    pub fn copy(&self, p: &str) -> FsResult<()> {
+    /// Gives the name of the copy.
+    pub fn copy(&self, p: &str, progress: &archive::Progress) -> FsResult<String> {
         let rel = clean_rel(p);
         let (parent, name) = split_parent(&rel);
         let dir = self.root.open_dir(&parent)?;
@@ -875,6 +878,7 @@ impl Filesystem {
         }
         let size = st.size;
         self.reserve(size)?;
+        progress.start(size.max(0) as u64, false);
         let base = st.name.clone();
         let (mut stem, mut ext) = match base.rfind('.') {
             Some(i) if i > 0 => (base[..i].to_string(), base[i..].to_string()),
@@ -911,8 +915,24 @@ impl Filesystem {
         }
         let res = (|| -> FsResult<i64> {
             let mut dst = dir.open_with(&new_name, &opts)?.into_std();
-            let n = io::copy(&mut (&mut src).take(size as u64), &mut dst)?;
-            Ok(n as i64)
+            // In pieces, to tell how far it is. The kernel still does the copying.
+            let copied = (|| {
+                let mut left = size.max(0) as u64;
+                while left > 0 {
+                    let n = io::copy(&mut (&mut src).take(left.min(COPY_PIECE)), &mut dst)?;
+                    if n == 0 {
+                        break;
+                    }
+                    left -= n;
+                    progress.add(n);
+                }
+                Ok::<_, io::Error>(size - left as i64)
+            })();
+            // Part of a file under a name that looks finished helps nobody.
+            if copied.is_err() {
+                let _ = dir.remove_file(&new_name);
+            }
+            copied.map_err(FsError::from)
         })();
         let used = *res.as_ref().unwrap_or(&0);
         self.release(size, used);
@@ -923,7 +943,7 @@ impl Filesystem {
             parent.join(&new_name)
         };
         self.chown_path(&new_rel)?;
-        Ok(())
+        Ok(new_name)
     }
 
     pub fn set_times(&self, p: &str, mtime: SystemTime) -> FsResult<()> {
@@ -1197,9 +1217,11 @@ mod tests {
         let (_tmp, fs) = fs_with_limit(0);
         fs.write_sync("dir/file.tar.gz", &b"abc"[..], 3, 0o644)
             .unwrap();
-        fs.copy("dir/file.tar.gz").unwrap();
+        let p = archive::Progress::default();
+        let copy = |f: &str| fs.copy(f, &p);
+        assert_eq!(copy("dir/file.tar.gz").unwrap(), "file copy.tar.gz");
         assert!(fs.path().join("dir/file copy.tar.gz").exists());
-        fs.copy("dir/file.tar.gz").unwrap();
+        copy("dir/file.tar.gz").unwrap();
         assert!(fs.path().join("dir/file copy 1.tar.gz").exists());
         fs.rename("dir/file.tar.gz", "other/moved.tar.gz").unwrap();
         assert!(fs.path().join("other/moved.tar.gz").exists());
@@ -1210,6 +1232,27 @@ mod tests {
         fs.delete("dir").unwrap();
         assert!(!fs.path().join("dir").exists());
         assert!(fs.delete("/").is_err());
+    }
+
+    #[test]
+    fn copies_a_big_file_whole_and_counts_it() {
+        let (_tmp, fs) = fs_with_limit(100 << 20);
+        let size = COPY_PIECE as usize * 2 + 12345;
+        let data: Vec<u8> = (0..size).map(|i| (i / 7 % 251) as u8).collect();
+        fs.write_sync("world.zip", &data[..], size as i64, 0o600)
+            .unwrap();
+        let p = archive::Progress::default();
+        assert_eq!(fs.copy("world.zip", &p).unwrap(), "world copy.zip");
+        assert!(std::fs::read(fs.path().join("world copy.zip")).unwrap() == data);
+        assert!(std::fs::read(fs.path().join("world.zip")).unwrap() == data);
+        assert_eq!(p.total.load(Ordering::Relaxed), size as u64);
+        assert_eq!(p.done.load(Ordering::Relaxed), size as u64);
+        assert_eq!(fs.cached_usage(), 2 * size as i64);
+        // No room for another one: nothing is left behind.
+        fs.set_disk_limit(2 * size as i64 + 10);
+        assert!(matches!(fs.copy("world.zip", &p), Err(FsError::DiskSpace)));
+        assert!(!fs.path().join("world copy 1.zip").exists());
+        assert_eq!(fs.cached_usage(), 2 * size as i64);
     }
 
     #[test]

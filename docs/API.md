@@ -83,6 +83,7 @@ can call them.
 | POST | `/api/application/nests/{id}/eggs/{egg}/variables` | `{ "name", "description", "env_variable", "default_value", "user_viewable", "user_editable", "rules" }` |
 | PATCH / DELETE | `/api/application/nests/{id}/eggs/{egg}/variables/{variable}` | |
 | POST | `/api/application/servers/{id}/transfer` | `{ "node_id", "allocation_id", "allocation_additional": [] }` |
+| GET | `/api/application/servers/{id}/transfer` | The last transfer, `attributes` null when there was none. `successful` is null while it runs. Adds `new_node_name`, `progress` (`state`, `stage`: `sending` or `finishing`, `bytes`, `total`, `progress` from 0 to 1, `error`; from the old node, also for five minutes after a failure) and `progress_supported` (false on a node that can't tell, null when it doesn't answer) |
 | POST | `/api/application/servers/{id}/mounts` | `{ "mount_id" }`, DELETE `/mounts/{mount}` |
 
 ## Ribbon-only client routes
@@ -95,16 +96,17 @@ can call them.
 | GET | `/api/client/server-list` | The whole order at once: `{ "version", "sort", "groups": [{ "id", "name", "servers": [{ "uuid", "identifier", "name", "node" }] }] }`. The group `rest` holds every server that is in no other one. `?type=admin-all` for admins |
 | PUT | `/api/client/server-list` | `{ "sort" }` and/or `{ "version", "groups": [{ "id", "name", "servers": [uuid] }] }`. 409 when `version` isn't the newest any more. Servers the caller can't see are dropped, saved ones they can't see right now keep their place |
 | GET | `/api/client/server-list/live?servers={identifiers}` | What the cards show, for up to 100 servers: state, usage, the last hour (`history`, one sample every `every` seconds, null before the first), the egg's name, for Minecraft `version`, `icon` and `players`, and with the permission for it `backup`, `next` (schedule) and `power` (who stopped it). `total` sums up the whole list |
-| GET | `/api/client/servers/{server}/files/operations` | What the node is compressing, extracting or downloading for the server, and what ended in the last five minutes: `id`, `kind` (`compress`, `decompress`, `pull`), `state` (`running`, `done`, `failed`), `directory`, `files` (the first five), `file_count`, `checking` (an archive is first read through to see whether it fits), `bytes`, `total` (null while it isn't known), `progress` (0 to 1), `result` (the file that was made) and `error`. `meta.supported` is false on a node that can't tell, such as Pterodactyl's Wings: then only running downloads are listed, with `id` and `progress`. Needs `file.read` |
+| GET | `/api/client/servers/{server}/files/operations` | What the node is compressing, extracting, downloading or copying for the server, and what ended in the last five minutes: `id`, `kind` (`compress`, `decompress`, `pull`, `copy`), `state` (`running`, `done`, `failed`), `directory`, `files` (the first five), `file_count`, `checking` (an archive is first read through to see whether it fits), `bytes`, `total` (null while it isn't known), `progress` (0 to 1), `result` (the file that was made) and `error`. `meta.supported` is false on a node that can't tell, such as Pterodactyl's Wings: then only running downloads are listed, with `id` and `progress`. Needs `file.read` |
+| GET | `/api/client/servers/{server}/backups/progress` | How far the backups being made and a restore are, also during the restore: `kind` (`backup`, `restore`), `backup` (its uuid), `state`, `stage` (`archiving`, `checksum`, `uploading`; `stopping`, `deleting`, `restoring`), `bytes`, `total`, `progress` and `error`. `meta.supported` is false on a node that can't tell. Needs `backup.read` |
 | GET | `/api/client/servers/{server}/console` | `{ "state", "lines": [] }`: the last 100 console lines, without a websocket. Needs `websocket.connect` |
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
 and `default_startup_command` to `meta` on those servers only.
 
-`POST .../files/compress`, `.../files/decompress` and `.../files/pull` take
+`POST .../files/compress`, `.../files/decompress`, `.../files/copy` and `.../files/pull` take
 `"background": true`: the answer is then 202 with `{ "object": "file_operation",
 "attributes": { "id" } }` at once, and the work goes on in the list above. A node that
-doesn't know it finishes first, and the answer is Pterodactyl's. Without it all three
+doesn't know it finishes first, and the answer is Pterodactyl's. Without it they all
 answer exactly like Pterodactyl.
 
 Orders and groups are personal and give no access to anything. They are in a table

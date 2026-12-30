@@ -300,9 +300,7 @@ pub fn file_object(v: &Value) -> Value {
 /// What a node says about an archive or a download it works on (Ribbon only).
 pub fn file_operation(v: &Value) -> Value {
     let get = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
-    let bytes = v.get("bytes").and_then(Value::as_f64).unwrap_or(0.0);
-    let total = v.get("total").and_then(Value::as_f64).unwrap_or(0.0);
-    let progress = (total > 0.0).then(|| (bytes / total).clamp(0.0, 1.0));
+    let progress = operation_progress(v);
     item(
         "file_operation",
         json!({
@@ -320,6 +318,36 @@ pub fn file_operation(v: &Value) -> Value {
             "error": get("error"),
         }),
     )
+}
+
+/// From 0 to 1, or None while the node doesn't know the total.
+pub fn operation_progress(v: &Value) -> Option<f64> {
+    let bytes = v.get("bytes").and_then(Value::as_f64).unwrap_or(0.0);
+    let total = v.get("total").and_then(Value::as_f64).unwrap_or(0.0);
+    (total > 0.0).then(|| (bytes / total).clamp(0.0, 1.0))
+}
+
+/// A backup being made or restored, from the node's list; None for anything else.
+pub fn backup_operation(v: &Value) -> Option<Value> {
+    let kind = v.get("kind").and_then(Value::as_str)?;
+    if !matches!(kind, "backup" | "restore") {
+        return None;
+    }
+    let get = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+    Some(item(
+        "backup_operation",
+        json!({
+            "id": get("id"),
+            "kind": kind,
+            "backup": v.pointer("/files/0"),
+            "state": get("state"),
+            "stage": get("stage"),
+            "bytes": get("bytes"),
+            "total": get("total"),
+            "progress": operation_progress(v),
+            "error": get("error"),
+        }),
+    ))
 }
 
 /// A download in the list that Wings keeps: only its id and how far it is.

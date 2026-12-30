@@ -167,6 +167,9 @@ pub async fn rename(
 pub struct CopyBody {
     #[serde(default)]
     location: String,
+    /// Ribbon only: answer right away with the operation's identifier.
+    #[serde(default)]
+    background: bool,
 }
 
 pub async fn copy(
@@ -175,7 +178,24 @@ pub async fn copy(
 ) -> ApiResult<Response> {
     s.fs.is_ignored(&[&data.location])?;
     let fs = s.fs.clone();
-    tokio::task::spawn_blocking(move || fs.copy(&data.location))
+    if data.background {
+        let (dir, name) = match data.location.trim_end_matches('/').rsplit_once('/') {
+            Some((dir, name)) => (format!("/{}", dir.trim_start_matches('/')), name),
+            None => ("/".to_string(), data.location.as_str()),
+        };
+        let files = [name.to_string()];
+        let location = data.location.clone();
+        let (id, _) = operations::run(
+            s.id(),
+            Kind::Copy,
+            &dir,
+            &files,
+            move |progress| fs.copy(&location, progress),
+            |name| Some(name.clone()),
+        );
+        return Ok(in_background(&id));
+    }
+    tokio::task::spawn_blocking(move || fs.copy(&data.location, &Default::default()))
         .await
         .map_err(ApiError::internal)??;
     Ok(empty(StatusCode::NO_CONTENT))
@@ -392,13 +412,24 @@ pub async fn create_directory(
     }
 }
 
-/// What is being compressed, extracted or downloaded, and how far it is (Ribbon only).
-pub async fn get_operations(ServerExt(s): ServerExt) -> Json<Value> {
-    let ops: Vec<Value> = operations::by_server(s.id())
+fn operations_of(server: &str, files: bool) -> Json<Value> {
+    let ops: Vec<Value> = operations::by_server(server)
         .iter()
+        .filter(|o| o.kind.of_files() == files)
         .map(|o| o.to_json())
         .collect();
     Json(json!({ "operations": ops }))
+}
+
+/// What is being compressed, extracted, downloaded or copied, and how far it is
+/// (Ribbon only).
+pub async fn get_operations(ServerExt(s): ServerExt) -> Json<Value> {
+    operations_of(s.id(), true)
+}
+
+/// How far backups, a restore and a move to another node are (Ribbon only).
+pub async fn get_progress(ServerExt(s): ServerExt) -> Json<Value> {
+    operations_of(s.id(), false)
 }
 
 fn in_background(id: &str) -> Response {

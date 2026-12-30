@@ -1,6 +1,7 @@
-//! What the file manager is busy with on each server: archives being made or
-//! unpacked and files being downloaded, and how far each one is. Ribbon only.
-//! Wings has no such list, and the routes it does have answer as they always did.
+//! What the node is busy with on each server: archives being made or unpacked,
+//! files being downloaded or copied, backups, restores and moves to another node,
+//! and how far each one is. Ribbon only. Wings has no such list, and the routes it
+//! does have answer as they always did.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -27,6 +28,33 @@ pub enum Kind {
     Compress,
     Decompress,
     Pull,
+    Copy,
+    Backup,
+    Restore,
+    Transfer,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Compress => "compress",
+            Self::Decompress => "decompress",
+            Self::Pull => "pull",
+            Self::Copy => "copy",
+            Self::Backup => "backup",
+            Self::Restore => "restore",
+            Self::Transfer => "transfer",
+        }
+    }
+
+    /// What the Files page lists. A panel from before the others existed asks for
+    /// that list too and wouldn't know them.
+    pub fn of_files(self) -> bool {
+        matches!(
+            self,
+            Self::Compress | Self::Decompress | Self::Pull | Self::Copy
+        )
+    }
 }
 
 struct End {
@@ -38,7 +66,7 @@ struct End {
 pub struct Operation {
     pub id: String,
     server: String,
-    kind: Kind,
+    pub kind: Kind,
     directory: String,
     files: Mutex<Vec<String>>,
     file_count: usize,
@@ -75,11 +103,8 @@ impl Operation {
         };
         json!({
             "id": self.id,
-            "kind": match self.kind {
-                Kind::Compress => "compress",
-                Kind::Decompress => "decompress",
-                Kind::Pull => "pull",
-            },
+            "kind": self.kind.name(),
+            "stage": *self.progress.stage.lock(),
             "state": state,
             "directory": self.directory,
             "files": *self.files.lock(),
@@ -173,6 +198,15 @@ where
     (id, handle)
 }
 
+/// The same for an error from further up. Only what the filesystem said is passed
+/// on: the rest can hold addresses that are signed.
+pub fn reason_of(kind: Kind, e: &anyhow::Error) -> String {
+    match e.downcast_ref::<FsError>() {
+        Some(e) => reason(kind, e),
+        None => "The node ran into a problem. Its log says more.".to_string(),
+    }
+}
+
 /// Why it failed, for the person who asked for it.
 fn reason(kind: Kind, e: &FsError) -> String {
     use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
@@ -262,6 +296,24 @@ mod tests {
         );
         assert!(work.await.unwrap().is_err());
         assert_eq!(list("ops-c")[1]["state"], "failed");
+    }
+
+    #[test]
+    fn backups_are_not_work_on_files() {
+        let op = begin("ops-e", "x".into(), Kind::Backup, "/", &["uuid".into()]);
+        op.progress.stage("archiving", 10);
+        let v = op.to_json();
+        assert_eq!(
+            (&v["kind"], &v["stage"], &v["total"]),
+            (&json!("backup"), &json!("archiving"), &json!(10))
+        );
+        assert!(!op.kind.of_files() && Kind::Copy.of_files());
+        let signed = anyhow::anyhow!("put https://bucket/x?X-Amz-Signature=abc failed");
+        assert!(!reason_of(Kind::Backup, &signed).contains("Signature"));
+        assert_eq!(
+            reason_of(Kind::Restore, &FsError::DiskSpace.into()),
+            FsError::DiskSpace.message().unwrap()
+        );
     }
 
     #[test]

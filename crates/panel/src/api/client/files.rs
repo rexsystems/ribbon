@@ -194,17 +194,25 @@ pub async fn copy(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .rules("location", "required|string")
         .run_sync()?;
     let location = input.data.get("location").cloned().unwrap_or(Value::Null);
-    srv.daemon()
+    let mut body = json!({ "location": location });
+    if in_background(&input) {
+        body["background"] = json!(true);
+    }
+    let answer = srv
+        .daemon()
         .call(
             Method::POST,
             &format!("/api/servers/{}/files/copy", srv.server.uuid),
-            Some(&json!({ "location": location })),
+            Some(&body),
         )
         .await?;
     srv.activity("server:file.copy")
         .prop("file", location)
         .log(&srv.state)
         .await;
+    if in_background(&input) && answer.get("identifier").is_some() {
+        return Ok(started(&answer));
+    }
     Ok(no_content())
 }
 
@@ -246,8 +254,8 @@ fn started(v: &Value) -> Response {
     (StatusCode::ACCEPTED, axum::Json(body)).into_response()
 }
 
-/// Ribbon only: what the node is compressing, extracting or downloading for this
-/// server, and what ended in the last minutes.
+/// Ribbon only: what the node is compressing, extracting, downloading or copying for
+/// this server, and what ended in the last minutes.
 pub async fn operations(srv: Srv) -> ApiResult<Response> {
     srv.authorize("file.read")?;
     let d = srv.daemon();

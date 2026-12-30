@@ -133,6 +133,8 @@
 @keyframes meter-busy { from { translate: 0 0; } to { translate: 186% 0; } }
 /* Without the movement a short bar would read as a part that is done. */
 @media (prefers-reduced-motion: reduce) { .meter.busy > span { width: 100%; opacity: 0.35; animation: none; } }
+.work-progress { margin-top: 6px; max-width: 420px; }
+.work-progress .meter { margin-top: 4px; }
 /* ---------- editor ---------- */
 .editor-page { display: flex; flex-direction: column; height: calc(100dvh - var(--topbar) - 60px); min-height: 380px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; }
 .editor-page.full { position: fixed; inset: 0; z-index: 90; height: auto; border: 0; border-radius: 0; }

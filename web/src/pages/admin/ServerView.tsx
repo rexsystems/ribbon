@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Link, Route, Switch, useLocation } from 'wouter-preact';
 import { ExternalLink, Plus, Trash2, RotateCw, KeyRound } from 'lucide-preact';
 import { servers as api, databaseHosts as dbHostApi, mounts as mountsApi, AdminServer, AdminUser, Mount } from '@/api/admin';
@@ -11,6 +11,7 @@ import { Alert, Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormModal, In
 import { UserPicker, num } from './common';
 import { AllocationPicker, ImagePicker, VariableInputs, eggVars, useNestsWithEggs, useNodes } from './shared-server';
 import { adminStatus } from './Servers';
+import { WorkProgress } from '@/components/WorkProgress';
 
 const INCLUDE = 'user,node,allocations,egg,nest,variables,location';
 
@@ -37,6 +38,7 @@ export default function ServerView({ id }: { id: number }) {
           </Link>
         }
       />
+      <TransferStatus id={id} reload={reload} />
       <Tabs
         items={[
           { href: base, label: 'About', exact: true },
@@ -77,6 +79,48 @@ export default function ServerView({ id }: { id: number }) {
       </Switch>
     </div>
   );
+}
+
+/** A move to another node: how far it is, and why it failed. */
+function TransferStatus({ id, reload }: { id: number; reload: () => void }) {
+  const [running, setRunning] = useState(false);
+  const { data: t } = useApi(`admin:server-transfer:${id}`, () => api.transferStatus(id), { interval: running ? 2000 : undefined });
+  const seen = useRef<number | null>(null);
+  useEffect(() => {
+    if (!t) return;
+    const now = t.successful === null;
+    setRunning(now);
+    if (now) seen.current = t.id;
+    else if (seen.current === t.id) {
+      seen.current = null;
+      if (t.successful) toast(`The server is on ${t.new_node_name ?? 'the new node'} now.`);
+      reload();
+    }
+  }, [t]);
+  if (!t) return null;
+  const node = t.new_node_name ?? `node #${t.new_node}`;
+  if (t.successful === null) {
+    const work = t.progress?.state === 'running' ? t.progress : null;
+    return (
+      <div class="mb">
+        <Alert kind="info" title={`Moving to ${node}`}>
+          The server is offline until this ends.
+          {work ? <WorkProgress work={work} label={`Moving to ${node}`} /> : null}
+          {t.progress_supported === false ? <div class="xs faint">The old node can't tell how far it is. Update ribbon-wings there to see it.</div> : null}
+          {t.progress_supported === null ? <div class="xs faint">The old node isn't answering, so it's unknown how far this is.</div> : null}
+        </Alert>
+      </div>
+    );
+  }
+  if (t.successful === false && t.progress?.error)
+    return (
+      <div class="mb">
+        <Alert kind="danger" title={`Moving to ${node} failed`}>
+          <span style={{ overflowWrap: 'anywhere' }}>{t.progress.error}</span> The server stays on its old node.
+        </Alert>
+      </div>
+    );
+  return null;
 }
 
 function About({ s }: { s: AdminServer }) {
@@ -640,6 +684,7 @@ function Manage({ s, reload }: { s: AdminServer; reload: () => void }) {
         onSubmit={async () => {
           await api.transfer(s.id, { node_id: target!, allocation_id: alloc!, allocation_additional: extra });
           toast('Transfer started.');
+          invalidate(`admin:server-transfer:${s.id}`);
           reload();
         }}
       >

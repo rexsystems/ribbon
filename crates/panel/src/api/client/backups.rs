@@ -362,6 +362,25 @@ pub async fn store(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     Ok(ok(transform::backup(&b)))
 }
 
+/// Ribbon only: how far the backups being made and a restore are.
+pub async fn progress(srv: Srv) -> ApiResult<Response> {
+    srv.authorize("backup.read")?;
+    let path = format!("/api/servers/{}/progress", srv.server.uuid);
+    let (supported, data) = match srv.daemon().call_raw(Method::GET, &path, None).await {
+        Ok(v) => {
+            let ops = v.get("operations").and_then(Value::as_array);
+            let ops = ops.map(|l| l.iter().filter_map(transform::backup_operation).collect());
+            (true, ops.unwrap_or_default())
+        }
+        // Pterodactyl's Wings and older Ribbon nodes can't tell.
+        Err(f) if f.status == Some(404) => (false, vec![]),
+        Err(f) => return Err(f.into_api(true)),
+    };
+    let mut res = crate::fractal::list(data);
+    res["meta"] = json!({ "supported": supported });
+    Ok(ok(res))
+}
+
 pub async fn view(srv: Srv) -> ApiResult<Response> {
     srv.authorize("backup.read")?;
     let b = srv.backup.as_ref().ok_or_else(model_not_found)?;

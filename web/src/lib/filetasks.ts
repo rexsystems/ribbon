@@ -6,7 +6,7 @@ import { ApiError } from './http';
 import { basename, normalize } from './files';
 import { toast } from './toast';
 
-// Archives being made or unpacked and files being downloaded by the node. They go
+// Archives being made or unpacked and files being downloaded or copied by the node. They go
 // on when the page is left, so what is known about them lives here and not in the
 // page, and it is asked for until everything started in this tab has ended.
 
@@ -103,11 +103,13 @@ const DONE: Record<FileOperationKind, (t: FileTask) => string> = {
   compress: (t) => (t.result ? `Archive created: ${t.result}` : 'Archive created.'),
   decompress: (t) => `${taskName(t)} was extracted.`,
   pull: (t) => `${t.result || taskName(t)} was downloaded.`,
+  copy: (t) => (t.result ? `Copied to ${t.result}.` : `${taskName(t)} was copied.`),
 };
 const FAILED: Record<FileOperationKind, (t: FileTask) => string> = {
   compress: (t) => `Could not compress ${taskName(t)}`,
   decompress: (t) => `Could not extract ${taskName(t)}`,
   pull: (t) => `Could not download ${taskName(t)}`,
+  copy: (t) => `Could not copy ${taskName(t)}`,
 };
 
 /** Shows how it ended. Who started it is told wherever they are in the panel. */
