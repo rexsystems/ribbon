@@ -2,6 +2,7 @@
 // and screenshots when no real backend is running. Not used in production.
 //   node dev/mock-server.mjs            (listens on 127.0.0.1:8111)
 //   RIBBON_API=http://127.0.0.1:8111 npm run dev
+// MOCK_SERVERS=60 makes that many servers, MOCK_GROUPS=1 starts with some of them in groups.
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
@@ -55,7 +56,58 @@ const servers = [
   mkServer(2, 'Velocity proxy', '', 'node-ams-1', 1024),
   mkServer(3, 'Modded 1.20', 'All the Mods 9', 'node-ams-1', 12288, 'installing'),
 ];
+const KINDS = [['Skyblock', 'Paper', 6144], ['Modded', 'Fabric', 10240], ['Discord bot', 'Node.js Generic', 512], ['Player data', 'MariaDB 11', 2048], ['Rust weekly', 'Rust', 12288], ['Minigames', 'Purpur', 4096]];
+for (let i = servers.length; i < Number(process.env.MOCK_SERVERS || 4); i++) {
+  const [name, , mem] = KINDS[i % KINDS.length];
+  const id = (0x2a000000 + i * 7919 * 4099).toString(16).slice(0, 8);
+  const s = mkServer(0, `${name} ${1 + Math.floor(i / KINDS.length)}`, '', i % 3 ? 'node-fra-1' : 'node-ams-1', mem);
+  servers.push({ ...s, identifier: id, internal_id: i + 1, uuid: `${id}-259b-452e-8b4e-cecc464142ca`, relationships: { allocations: list('allocation', [{ ...allocs[0], id: 100 + i, port: 25600 + i, ip_alias: null }]) } });
+}
+servers.length = Math.min(servers.length, Number(process.env.MOCK_SERVERS || 4));
 const states = { '1a7ce997': 'running', '5f2b09d4': 'running', c31e8a20: 'offline', '9d04b6f1': 'offline' };
+servers.forEach((s, i) => (states[s.identifier] ??= i % 9 === 5 ? 'offline' : 'running'));
+
+// ---- the server list: own order, groups and what the cards show ----
+const REST = { id: 'rest', name: '' };
+let saved = { version: 0, sort: 'mine', groups: [{ ...REST, servers: servers.map((s) => s.uuid) }] };
+if (process.env.MOCK_GROUPS) {
+  const of = (re) => servers.filter((s) => re.test(s.name)).map((s) => s.uuid);
+  const groups = [{ id: 'net', name: 'My network', servers: of(/Survival|Creative|proxy/) }, { id: 'bots', name: 'Bots and databases', servers: of(/bot|data/) }].filter((g) => g.servers.length);
+  const placed = groups.flatMap((g) => g.servers);
+  saved.groups = [...groups, { ...REST, servers: saved.groups[0].servers.filter((u) => !placed.includes(u)) }];
+}
+const wave = (i, base, swing) => Array.from({ length: 120 }, (_, n) => Math.max(0, base + swing * (Math.sin((n + i * 17) / 9) + 0.6 * Math.sin((n * (i + 3)) / 5) + 0.3 * Math.sin(n * 1.7 + i))));
+const PIXELS = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFUlEQVR42mNUiJ7zgIGBgYmBgQEADkcBuEl7zHkAAAAASUVORK5CYII=';
+function liveOf(s) {
+  const i = servers.indexOf(s);
+  const on = states[s.identifier] === 'running';
+  const mb = 1048576;
+  const game = i < 4 ? ['Paper', 'Paper', 'Velocity', 'Forge Minecraft'][i] : KINDS[i % KINDS.length][1];
+  const cpu = wave(i, 30 + ((i * 37) % 90), 9 + (i % 5) * 3).map((n) => (on ? n : 0));
+  const memory = wave(i + 5, s.limits.memory * mb * (0.4 + (i % 5) / 10), s.limits.memory * mb * 0.03).map((n) => (on ? Math.round(n) : 0));
+  const mc = /Paper|Velocity|Fabric|Purpur/.test(game);
+  return {
+    state: s.status ? 'offline' : states[s.identifier], cpu: cpu.at(-1), memory: memory.at(-1), disk: (1.2 + (i % 7)) * 1e9, uptime: on ? 3.6e6 * (5 + i * 13) : 0, every: 30, history: { cpu, memory }, game,
+    ...(on && mc ? { version: game === 'Velocity' ? null : '1.21.11', icon: i % 3 === 0 ? PIXELS : null, players: { online: (i * 7) % 23, max: 40, names: ['Mara', 'Jonas'] } } : {}),
+    backup: i % 4 === 3 ? null : ago(200 + i * 377), next: i % 3 === 0 ? { name: 'Nightly restart', at: ago(-190 - i * 11) } : null,
+    ...(on ? {} : { power: { event: 'stop', at: ago(180), by: 'mara' } }),
+  };
+}
+function arranged(url, found) {
+  const p = url.searchParams;
+  const sort = p.get('arrange') === 'saved' ? saved.sort : p.get('arrange');
+  const closed = (p.get('closed') || '').split(',');
+  const order = saved.groups.flatMap((g) => g.servers);
+  const value = { name: (s) => s.name, newest: (s) => -s.internal_id, running: (s) => (states[s.identifier] === 'running' ? 0 : 1), cpu: (s) => -liveOf(s).cpu, memory: (s) => -liveOf(s).memory, disk: (s) => -liveOf(s).disk }[sort] || (() => 0);
+  const cmp = (a, b) => (typeof value(a) === 'string' ? value(a).localeCompare(value(b), 'en', { numeric: true }) : value(a) - value(b)) || order.indexOf(a.uuid) - order.indexOf(b.uuid);
+  const groups = saved.groups.map((g) => ({ ...g, all: found.filter((s) => g.servers.includes(s.uuid)).sort(cmp) })).filter((g) => g.all.length);
+  const shown = groups.filter((g) => !closed.includes(g.id)).flatMap((g) => g.all);
+  const pages = Math.max(1, Math.ceil(shown.length / 50));
+  const page = Math.min(pages, Number(p.get('page') || 1));
+  const here = shown.slice((page - 1) * 50, page * 50);
+  const sections = groups.map((g) => ({ id: g.id, name: g.name, total: g.all.length, servers: here.filter((s) => g.all.includes(s)).map((s) => s.uuid) })).filter((g) => g.servers.length || closed.includes(g.id));
+  return { ...list('server', here), meta: { pagination: { total: shown.length, count: here.length, per_page: 50, current_page: page, total_pages: pages, links: {} }, arrangement: { sort, total: found.length, groups: saved.groups.length - 1, sections } } };
+}
 
 const files = {
   '/': [
@@ -172,12 +224,29 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/client/account/ssh-keys') return send(res, 200, list('ssh_key', [{ name: 'laptop', fingerprint: 'SHA256:2a4f0f6pB0lO0l5v3aQ7mK3n1xV0c8y2Z9e4r7t6u5w', public_key: 'ssh-ed25519 AAAA...', created_at: ago(7000) }]));
   if (p === '/api/client/account/activity') return send(res, 200, list('activity_log', activityRows));
   if (p === '/api/client/permissions') return send(res, 200, { object: 'system_permissions', attributes: { permissions: perms } });
+  if (p === '/api/client/server-list/live') {
+    const ids = (url.searchParams.get('servers') || '').split(',');
+    const all = servers.map((s) => ({ s, l: liveOf(s) }));
+    const on = all.filter((x) => x.l.state === 'running');
+    const sum = (f) => on.reduce((n, x) => n + f(x.l), 0);
+    return send(res, 200, {
+      servers: Object.fromEntries(all.filter((x) => ids.includes(x.s.identifier)).map((x) => [x.s.identifier, x.l])),
+      total: { servers: all.length, running: on.length, unknown: 0, cpu: sum((l) => l.cpu), memory: sum((l) => l.memory), memory_limit: servers.reduce((n, s) => n + s.limits.memory * 1048576, 0), players: sum((l) => l.players?.online || 0), players_on: on.filter((x) => x.l.players).length, next: { name: 'Nightly restart', at: ago(-190), server: servers[0].name } },
+    });
+  }
+  if (p === '/api/client/server-list' && m === 'PUT') {
+    if (body.groups && body.version !== saved.version) return send(res, 409, { errors: [{ code: 'ConflictHttpException', status: '409', detail: 'The list was changed somewhere else in the meantime.' }] });
+    if (body.groups) saved = { ...saved, version: saved.version + 1, groups: body.groups };
+    if (body.sort) saved.sort = body.sort;
+    return send(res, 200, { version: saved.version, sort: saved.sort });
+  }
+  if (p === '/api/client/server-list') return send(res, 200, { ...saved, groups: saved.groups.map((g) => ({ ...g, servers: g.servers.map((u) => servers.find((s) => s.uuid === u)).map((s) => ({ uuid: s.uuid, identifier: s.identifier, name: s.name, node: s.node })) })) });
   if (p === '/api/client') {
     const q = (url.searchParams.get('filter[*]') || '').toLowerCase();
     const found = servers.filter((s) => !q || s.name.toLowerCase().includes(q));
-    if (url.searchParams.get('include') !== 'owner') return send(res, 200, list('server', found));
+    if (url.searchParams.get('include') !== 'owner') return send(res, 200, url.searchParams.get('arrange') ? arranged(url, found) : list('server', found));
     const withOwner = found.map((s) => {
-      const u = users.find((u) => u.id === adminServers.find((a) => a.uuid === s.uuid).user);
+      const u = users.find((u) => u.id === adminServers.find((a) => a.uuid === s.uuid)?.user) || users[s.internal_id % users.length];
       return { ...s, server_owner: u.id === me.id, relationships: { ...s.relationships, owner: { object: 'user', attributes: { id: u.id, uuid: u.uuid, username: u.username, email: u.email, name: `${u.first_name} ${u.last_name}` } } } };
     });
     return send(res, 200, list('server', withOwner.sort((a, b) => b.server_owner - a.server_owner || a.relationships.owner.attributes.id - b.relationships.owner.attributes.id)));

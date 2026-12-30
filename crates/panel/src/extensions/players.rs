@@ -317,21 +317,24 @@ async fn ping(srv: &Srv) -> Option<Value> {
         .await
         .ok()??;
     let port = u16::try_from(a.port).ok()?;
-    let mut hosts = vec![];
-    if !matches!(a.ip.as_str(), "0.0.0.0" | "::") {
-        hosts.push(a.ip);
-    }
-    hosts.push(srv.node.fqdn.clone());
-    for host in hosts {
-        let res = tokio::time::timeout(Duration::from_secs(2), status(&host, port)).await;
+    raw_status(&a.ip, port, &srv.node.fqdn)
+        .await
+        .map(|v| read_status(&v))
+}
+
+/// The whole answer: version, players, the message and the icon.
+pub async fn raw_status(ip: &str, port: u16, node: &str) -> Option<Value> {
+    let any = matches!(ip, "0.0.0.0" | "::");
+    for host in [(!any).then_some(ip), Some(node)].into_iter().flatten() {
+        let res = tokio::time::timeout(Duration::from_secs(2), status(host, port)).await;
         if let Ok(Ok(v)) = res {
-            return Some(read_status(&v));
+            return Some(v);
         }
     }
     None
 }
 
-fn read_status(v: &Value) -> Value {
+pub fn read_status(v: &Value) -> Value {
     let p = &v["players"];
     // Plugins put advertising lines in the sample, with names no player can have.
     let sample: Vec<Value> = p["sample"]

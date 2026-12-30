@@ -182,13 +182,15 @@ export const auth = {
 };
 
 // ---------- servers ----------
-export async function listServers(params: { query?: string; page?: number; type?: string; per_page?: number; include?: string }): Promise<Paginated<Server>> {
+export async function listServers(params: { query?: string; page?: number; type?: string; per_page?: number; include?: string; arrange?: string; closed?: string }): Promise<Paginated<Server>> {
   const res = await http.get<FractalList<Server>>('/api/client', {
     'filter[*]': params.query || undefined,
     page: params.page,
     type: params.type,
     per_page: params.per_page,
     include: params.include,
+    arrange: params.arrange,
+    closed: params.closed,
   });
   return paginated(res);
 }

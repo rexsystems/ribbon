@@ -1,0 +1,182 @@
+// The server list in a real Chrome, against web/dev/mock-server.mjs: every view with one, a few
+// and many servers, on a computer and a phone, dark and light; and arranging with the mouse,
+// a finger and the keyboard. Pictures go to $OUT (default /tmp/ribbon-ui).
+//
+//     cd web && npm ci && npm i --no-save playwright-core && node ../tests/ui/server_list.mjs
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const web = fileURLToPath(new URL('../../web/', import.meta.url));
+const { chromium } = createRequire(web)('playwright-core');
+const OUT = process.env.OUT || '/tmp/ribbon-ui';
+mkdirSync(OUT, { recursive: true });
+let failed = 0;
+const check = (name, ok, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `  [${JSON.stringify(detail)}]`}`);
+  if (!ok) failed++;
+};
+const kids = [];
+const run = (args, env) => kids.push(spawn(process.execPath, args, { cwd: web, env: { ...process.env, ...env }, stdio: 'ignore' }));
+const up = async (url) => {
+  for (let i = 0; i < 150; i++) {
+    if (await fetch(url).then((r) => r.ok, () => false)) return url;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`${url} did not start`);
+};
+let port = 8200;
+async function panel(servers, groups) {
+  const api = port++;
+  const ui = port++;
+  run(['dev/mock-server.mjs'], { MOCK_PORT: String(api), MOCK_AUTOLOGIN: '1', MOCK_SERVERS: String(servers), ...(groups ? { MOCK_GROUPS: '1' } : {}) });
+  run(['node_modules/vite/bin/vite.js', '--port', String(ui), '--strictPort', '--host', '127.0.0.1'], { RIBBON_API: `http://127.0.0.1:${api}` });
+  return up(`http://127.0.0.1:${ui}/`);
+}
+
+const browser = await chromium.launch({ channel: 'chrome' });
+const SIZES = { pc: { viewport: { width: 1440, height: 900 } }, laptop: { viewport: { width: 1100, height: 800 } }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } };
+async function open(url, size, { theme = 'dark', view, look } = {}) {
+  const ctx = await browser.newContext(SIZES[size]);
+  await ctx.addInitScript(([t, v]) => {
+    localStorage.setItem('rx-theme', t);
+    if (v && !localStorage.getItem('rx-servers-look')) localStorage.setItem('rx-servers-look', v);
+  }, [theme, view]);
+  if (look) await ctx.route('**/api/ribbon/config', (r) => r.fulfill({ json: { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' }, look } }));
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => check('no errors on the page', false, String(e)));
+  await page.goto(url);
+  await page.waitForSelector('.sv-card .sv-fact, .srv-row .meter, .srv-line .badge');
+  await page.waitForTimeout(500);
+  return page;
+}
+const shot = (page, name, fullPage = false) => page.screenshot({ path: `${OUT}/${name}.png`, fullPage });
+/** Nothing wider than the screen, and nothing sticking out of its card or row. */
+const layout = (page) =>
+  page.evaluate(() => {
+    const bad = [];
+    if (document.documentElement.scrollWidth > innerWidth) bad.push(`page ${document.documentElement.scrollWidth} > ${innerWidth}`);
+    for (const box of document.querySelectorAll('.sv-card, .srv-row, .srv-line, .sv-sum-cell, .srv-bar, .arr-row, .arr-head, .arr-bar')) {
+      const b = box.getBoundingClientRect();
+      for (const el of box.querySelectorAll('*')) {
+        const r = el.getBoundingClientRect();
+        if (r.width && (r.right > b.right + 1 || r.left < b.left - 1 || r.bottom > b.bottom + 4)) {
+          bad.push(`${box.className} > ${el.className?.baseVal ?? el.className} ${Math.round(r.left - b.left)}..${Math.round(r.right - b.left)} of ${Math.round(b.width)}, ${Math.round(r.bottom - b.bottom)} below`);
+          break;
+        }
+      }
+    }
+    return [...new Set(bad)].slice(0, 6);
+  });
+
+try {
+  const [one, three, many] = await Promise.all([panel(1), panel(3, true), panel(60, true)]);
+  const looks = [
+    ['one-pc', one, 'pc'], ['one-phone', one, 'phone'], ['three-pc', three, 'pc'], ['three-phone', three, 'phone', {}, true], ['three-light-pc', three, 'pc', { theme: 'light' }],
+    ['many-pc', many, 'pc', {}, true], ['many-laptop', many, 'laptop'], ['many-phone', many, 'phone'], ['many-light-phone', many, 'phone', { theme: 'light' }],
+    ['list-pc', many, 'pc', { view: 'list' }], ['list-phone', many, 'phone', { view: 'list' }], ['compact-pc', many, 'pc', { view: 'compact' }], ['compact-phone', many, 'phone', { view: 'compact' }],
+    ['theme-pc', three, 'pc', { look: { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 } }],
+  ];
+  await Promise.all(looks.map(async ([name, url, size, opts, full]) => {
+    const page = await open(url, size, opts);
+    const bad = await layout(page);
+    check(`${name}: everything fits`, !bad.length, bad);
+    await shot(page, name, full);
+    await page.context().close();
+  }));
+
+  // Arranging, on a panel of its own.
+  const url = await panel(12);
+  const names = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
+  const groups = (page) => page.$$eval('.arr-group', (gs) => gs.map((g) => [g.querySelector('.arr-name')?.value ?? g.querySelector('.arr-name')?.textContent ?? '', ...[...g.querySelectorAll('.arr-row .srv-name')].map((n) => n.textContent)]));
+  const pc = await open(url, 'pc');
+  await pc.click('text=Arrange');
+  await pc.waitForSelector('.arr-row');
+  const mid = async (page, sel) => {
+    const b = await page.locator(sel).first().boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2, b];
+  };
+  const row = (n) => `.arr-row:has-text("${n}")`;
+  let [x, y] = await mid(pc, row('Creative'));
+  await pc.mouse.move(x, y);
+  await pc.mouse.down();
+  await pc.mouse.move(x, y - 20, { steps: 3 });
+  const [, top, box] = await mid(pc, row('Survival'));
+  await pc.mouse.move(x, top - box.height / 4, { steps: 4 });
+  await pc.waitForTimeout(80);
+  check('a line shows where it goes', await pc.locator('.arr-line').isVisible());
+  await shot(pc, 'drag-pc');
+  await pc.mouse.up();
+  check('dragged with the mouse', (await groups(pc))[0].slice(1, 3).join() === 'Creative,Survival', (await groups(pc))[0].slice(0, 4));
+  check('and not picked by that', (await pc.locator('.arr-row.picked').count()) === 0);
+  await pc.click('text=New group');
+  await pc.keyboard.type('Bots');
+  await pc.keyboard.press('Enter');
+  for (const n of ['Discord bot 1', 'Player data 1', 'Discord bot 2']) if (await pc.locator(row(n)).count()) await pc.click(`${row(n)} .srv-name`);
+  await shot(pc, 'picked-pc');
+  check('arranging: everything fits', !(await layout(pc)).length, await layout(pc));
+  await pc.getByLabel('Move to a group').click();
+  await pc.getByRole('option', { name: 'Bots' }).click();
+  const bots = (await groups(pc)).find((g) => g[0] === 'Bots');
+  check('picked ones go to a group together', bots?.length >= 2, await groups(pc));
+  await pc.locator('.arr-grip').first().focus();
+  await pc.keyboard.press('ArrowDown');
+  check('a group moves with the keyboard', (await groups(pc)).at(-1)[0] === 'Bots', await groups(pc));
+  await pc.waitForTimeout(300);
+
+  // The same account on a phone sees it, and drags with a finger.
+  const phone = await open(url, 'phone');
+  check('the phone shows the same groups', (await names(phone, '.srv-group-name')).join() === 'Other servers,Bots', await names(phone, '.srv-group-name'));
+  await phone.tap('text=Arrange');
+  await phone.waitForSelector('.arr-row');
+  check('arranging on a phone: everything fits', !(await layout(phone)).length, await layout(phone));
+  const cdp = await phone.context().newCDPSession(phone);
+  const touch = (type, tx, ty) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tx, y: ty }] });
+  const before = await groups(phone);
+  const moving = before[0].at(2);
+  [x, y] = await mid(phone, `${row(moving)} .arr-grip`);
+  const [, to, tb] = await mid(phone, row(before[0].at(4)));
+  await touch('touchStart', x, y);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', x, y + ((to + tb.height / 4 - y) * i) / 8);
+  await phone.waitForTimeout(120);
+  await shot(phone, 'drag-phone');
+  await touch('touchEnd');
+  await phone.waitForTimeout(80);
+  check('dragged with a finger', (await groups(phone))[0].indexOf(moving) === 4, [before[0], (await groups(phone))[0]]);
+  // On the row itself a finger scrolls.
+  const was = JSON.stringify(await groups(phone));
+  [x, y] = await mid(phone, `${row(moving)} .srv-name`);
+  await touch('touchStart', x, y);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', x, y - i * 25);
+  await touch('touchEnd');
+  await phone.waitForTimeout(200);
+  check('a finger on a row scrolls', JSON.stringify(await groups(phone)) === was && (await phone.evaluate(() => scrollY)) > 20, await phone.evaluate(() => scrollY));
+  await phone.evaluate(() => scrollTo(0, 0));
+  await phone.tap(`${row(moving)} .srv-name`);
+  await shot(phone, 'picked-phone');
+  check('picking on a phone: everything fits', !(await layout(phone)).length, await layout(phone));
+  await phone.tap('text=Done');
+  await phone.waitForSelector('.srv-group');
+  check('the list has the new order', (await names(phone, '.sv-card .srv-name'))[3] === moving, await names(phone, '.sv-card .srv-name'));
+
+  // Sorting and closing.
+  await pc.click('text=Done');
+  await pc.waitForSelector('.srv-group');
+  await pc.getByLabel('Sort by').click();
+  await shot(pc, 'sort-pc');
+  await pc.getByRole('option', { name: 'Name' }).click();
+  await pc.waitForTimeout(400);
+  const sorted = await names(pc, '.srv-group:first-child .srv-name');
+  check('sorted by name', sorted.join() === [...sorted].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).join(), sorted);
+  await pc.locator('.srv-group-head button').first().click();
+  await pc.waitForTimeout(300);
+  check('a closed group stays closed after a reload', (await pc.reload(), await pc.waitForSelector('.srv-group'), await pc.locator('.srv-group').first().locator('.sv-card').count()) === 0);
+} catch (e) {
+  check('ran to the end', false, String(e.stack || e));
+} finally {
+  await browser.close();
+  kids.forEach((k) => k.kill());
+}
+console.log(`\n${failed} failed, pictures in ${OUT}`);
+process.exit(failed ? 1 : 0);

@@ -4,6 +4,7 @@ import './styles/base.css';
 import './styles/ui.css';
 import './styles/layout.css';
 import './styles/pages.css';
+import './styles/servers.css';
 import './styles/extensions.css';
 import './styles/assistant.css';
 import './styles/studio.css';

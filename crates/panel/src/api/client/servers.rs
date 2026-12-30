@@ -122,7 +122,7 @@ pub async fn index(
             }
         }
     }
-    let accessible = "SELECT servers.id FROM servers LEFT JOIN subusers ON subusers.server_id = servers.id WHERE servers.owner_id = ? OR subusers.user_id = ?";
+    let accessible = super::list::ACCESSIBLE;
     let me = auth.user.id.to_string();
     match input.get("type").and_then(|v| v.as_str()) {
         Some("admin") | Some("admin-all") => {
@@ -148,6 +148,29 @@ pub async fn index(
             binds.push(me);
         }
     }
+    if let Some(sort) = input.get("arrange").and_then(|v| v.as_str()) {
+        let closed = input.get("closed").and_then(|v| v.as_str());
+        let page = (current_page(&q), per_page(&q, 50, 100));
+        let from = format!("{join}{where_sql}");
+        let found =
+            super::list::arranged(&st, &auth, &from, &binds, sort, closed, with_owner, page)
+                .await?;
+        let mut data = transform::render_servers(&st, &auth, &found.servers, &inc).await?;
+        if with_owner {
+            add_owners(&st, &found.servers, &mut data).await?;
+        }
+        let mut out = paginate(
+            &st,
+            data,
+            found.total,
+            found.page,
+            page.1,
+            "/api/client",
+            &uri,
+        );
+        out["meta"]["arrangement"] = found.meta;
+        return Ok(ok(out));
+    }
     let count_sql = format!("SELECT COUNT(DISTINCT servers.id) FROM servers{join}{where_sql}");
     let mut cq = sqlx::query_scalar::<_, i64>(&count_sql);
     for b in &binds {
@@ -169,33 +192,8 @@ pub async fn index(
     }
     let servers = sq.fetch_all(&st.db).await?;
     let mut data = transform::render_servers(&st, &auth, &servers, &inc).await?;
-    if with_owner && !servers.is_empty() {
-        let marks = vec!["?"; servers.len()].join(",");
-        let sql = format!("SELECT id, uuid, username, email, name_first, name_last FROM users WHERE id IN ({marks})");
-        let mut oq = sqlx::query_as::<
-            _,
-            (u32, String, String, String, Option<String>, Option<String>),
-        >(&sql);
-        for s in &servers {
-            oq = oq.bind(s.owner_id);
-        }
-        let owners = oq.fetch_all(&st.db).await?;
-        for (s, item) in servers.iter().zip(data.iter_mut()) {
-            let Some(o) = owners.iter().find(|o| o.0 as u64 == s.owner_id as u64) else {
-                continue;
-            };
-            let name = [o.4.as_deref(), o.5.as_deref()]
-                .into_iter()
-                .flatten()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            item["attributes"]["relationships"]["owner"] = json!({
-                "object": "user",
-                "attributes": { "id": o.0, "uuid": o.1, "username": o.2, "email": o.3, "name": name },
-            });
-        }
+    if with_owner {
+        add_owners(&st, &servers, &mut data).await?;
     }
     Ok(ok(paginate(
         &st,
@@ -206,6 +204,40 @@ pub async fn index(
         "/api/client",
         &uri,
     )))
+}
+
+/// `relationships.owner`, for admins.
+async fn add_owners(st: &AppState, servers: &[Server], data: &mut [Value]) -> ApiResult<()> {
+    if servers.is_empty() {
+        return Ok(());
+    }
+    let marks = vec!["?"; servers.len()].join(",");
+    let sql = format!(
+        "SELECT id, uuid, username, email, name_first, name_last FROM users WHERE id IN ({marks})"
+    );
+    let mut oq =
+        sqlx::query_as::<_, (u32, String, String, String, Option<String>, Option<String>)>(&sql);
+    for s in servers {
+        oq = oq.bind(s.owner_id);
+    }
+    let owners = oq.fetch_all(&st.db).await?;
+    for (s, item) in servers.iter().zip(data.iter_mut()) {
+        let Some(o) = owners.iter().find(|o| o.0 as u64 == s.owner_id as u64) else {
+            continue;
+        };
+        let name = [o.4.as_deref(), o.5.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        item["attributes"]["relationships"]["owner"] = json!({
+            "object": "user",
+            "attributes": { "id": o.0, "uuid": o.1, "username": o.2, "email": o.3, "name": name },
+        });
+    }
+    Ok(())
 }
 
 pub async fn permissions(_auth: Auth) -> ApiResult<Response> {

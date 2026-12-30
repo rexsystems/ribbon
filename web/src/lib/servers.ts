@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { listServers, getResources, Server } from '@/api/client';
+import { listServers, Server } from '@/api/client';
 import { http } from './http';
 import { user } from './store';
 
@@ -11,7 +11,7 @@ let indexing: Promise<void> | null = null;
 export function loadServerIndex(force = false): Promise<void> {
   if (indexing) return indexing;
   if (!force && serverIndex.value && Date.now() - indexAt < 60_000) return Promise.resolve();
-  indexing = listServers({ per_page: 100 })
+  indexing = listServers({ per_page: 100, arrange: 'mine' })
     .then((p) => {
       serverIndex.value = p.items;
       indexAt = Date.now();
@@ -32,7 +32,7 @@ export function notePower(id: string, state: string | null | undefined) {
   powerStates.value = { ...powerStates.peek(), [id]: { state, at: Date.now() } };
 }
 
-/** Refresh states that nobody else updated recently (capped, only while the tab is visible). */
+/** Refresh states that nobody else updated recently, with one request (only while the tab is visible). */
 export async function refreshPowerStates() {
   const list = serverIndex.peek();
   if (!list || document.visibilityState !== 'visible') return;
@@ -42,9 +42,14 @@ export async function refreshPowerStates() {
     .filter((s) => {
       const p = powerStates.peek()[s.identifier];
       return !p || now - p.at > 50_000;
-    })
-    .slice(0, 30);
-  await Promise.all(stale.map((s) => getResources(s.identifier).then((r) => notePower(s.identifier, r.current_state)).catch(() => {})));
+    });
+  if (!stale.length) return;
+  try {
+    const res = await http.get<{ servers: Record<string, { state: string | null }> }>('/api/client/server-list/live', { servers: stale.map((s) => s.identifier).join(',') });
+    for (const [id, s] of Object.entries(res.servers)) notePower(id, s.state);
+  } catch {
+    /* next time */
+  }
 }
 
 // ---------- node health for admins ----------

@@ -13,6 +13,7 @@ pub mod cron;
 mod databases;
 mod files;
 pub mod hashids;
+mod list;
 mod network;
 mod schedules;
 pub mod servers;
@@ -97,6 +98,8 @@ pub fn routes() -> Router<AppState> {
 
     Router::new()
         .route("/", get(servers::index))
+        .route("/server-list", get(list::view).put(list::save))
+        .route("/server-list/live", get(list::live))
         .route("/permissions", get(servers::permissions))
         .route("/account", get(account::index))
         .route(
@@ -132,5 +135,6 @@ pub fn routes() -> Router<AppState> {
 /// Background jobs owned by the client side (schedules). Started once at boot.
 pub fn start_background(state: AppState) {
     common::set_global(state.clone());
+    list::start(state.clone());
     schedules::start(state);
 }

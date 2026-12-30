@@ -1,0 +1,112 @@
+/* ---------- server list: cards, the numbers above them, arranging ---------- */
+.sv-tile { position: relative; display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: var(--r); background: var(--accent-soft); color: var(--accent); }
+.sv-tile svg { width: 22px; height: 22px; }
+.sv-tile img { display: block; width: 100%; height: 100%; border-radius: inherit; image-rendering: pixelated; }
+.sv-tile::after { content: ''; position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--surface); background: var(--text-3); }
+.sv-tile.is-ok::after { background: var(--ok); }
+.sv-tile.is-warn::after { background: var(--warn); }
+.sv-tile.is-danger::after { background: var(--danger); }
+.sv-tile.is-danger:has(img) img { filter: grayscale(1); opacity: 0.6; }
+.sv-tile.is-danger:not(:has(img)) { background: var(--surface-3); color: var(--text-3); }
+
+.sv-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.sv-head .srv-main { flex: 1; min-width: 0; }
+.sv-head > .badge, .sv-head > .btn { flex: none; }
+.sv-sub { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; }
+.sv-sub > * { max-width: 100%; }
+.sv-usage { min-width: 0; }
+.sv-usage-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: var(--fs-sm); white-space: nowrap; }
+.sv-plot { display: block; width: 100%; height: 64px; border-bottom: 1px solid var(--border); overflow: hidden; }
+.sv-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-content: center; }
+.sv-idle { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; min-height: 92px; padding: 14px 16px; border: 1px dashed var(--border-strong); border-radius: var(--r); color: var(--text-2); font-size: var(--fs-sm); }
+.sv-idle > svg { flex: none; width: 20px; height: 20px; color: var(--text-3); }
+.sv-idle > div { display: flex; flex-direction: column; min-width: 0; line-height: 1.45; }
+.sv-idle strong { color: var(--text); font-weight: 600; }
+.sv-status-wait { width: 72px; height: 23px; flex: none; }
+.sv-body-wait { grid-column: 1 / -1; height: 92px; }
+.sv-facts { min-height: 94px; align-content: start; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.sv-fact { display: grid; grid-template-columns: 17px minmax(0, 1fr); column-gap: 10px; align-items: center; font-size: var(--fs-sm); }
+.sv-fact svg { grid-row: 1 / 3; align-self: center; width: 17px; height: 17px; color: var(--text-3); }
+.sv-fact-label { grid-column: 2; font-size: 12.5px; color: var(--text-3); line-height: 1.35; }
+.sv-fact-value { grid-column: 2; font-weight: 550; line-height: 1.35; }
+
+/* the numbers above the list */
+.sv-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 18px; overflow: hidden; }
+.sv-sum-cell { display: flex; flex-direction: column; min-width: 0; padding: 15px 18px; box-shadow: 1px 1px 0 var(--border); }
+.sv-sum-cell b { margin: 3px 0 1px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; }
+.sv-sum-cell b .faint { font-size: 15px; font-weight: 550; letter-spacing: 0; }
+.sv-sum-sub { font-size: 13px; color: var(--text-2); }
+.sv-sum-sub .meter { margin-top: 8px; }
+
+/* cards */
+.sv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.sv-grid.few { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.sv-card { container-type: inline-size; display: block; color: var(--text); transition: border-color var(--t-fast) var(--ease); }
+.sv-card:hover { border-color: var(--accent-line); color: var(--text); }
+.sv-card:hover .srv-name { color: var(--accent); }
+.sv-card-in { display: grid; gap: 18px; padding: 18px; }
+.sv-card .sv-facts { padding-top: 16px; border-top: 1px solid var(--border-soft); }
+@container (min-width: 760px) {
+  .sv-card .sv-card-in { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr); gap: 22px 32px; padding: 24px; }
+  .sv-card .sv-head { grid-column: 1; }
+  .sv-card .sv-facts { grid-column: 1; align-content: center; }
+  .sv-card .sv-body { grid-column: 2; grid-row: 1 / 3; gap: 28px; }
+  .sv-card .sv-plot { height: 118px; }
+}
+
+[data-density='compact'] .sv-card-in { gap: 14px; padding: 14px; }
+[data-density='roomy'] .sv-card-in { gap: 22px; padding: 24px; }
+
+/* sorting and arranging */
+.srv-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.srv-bar .field { margin: 0; flex: 0 1 auto; }
+.srv-bar .select { width: auto; min-width: 128px; }
+.srv-bar .btn { flex: none; }
+.srv-groups > .pagination { border-top: 0; padding-inline: 4px; }
+
+.arr { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.arr-find { margin-bottom: 14px; }
+.arr-group { overflow: hidden; }
+.arr-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 4px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.arr-name { flex: 1; min-width: 0; font-weight: 650; }
+span.arr-name { padding-left: 10px; font-size: var(--fs-sm); }
+.arr-head .input.arr-name { font-size: var(--fs-sm); background: transparent; border-color: transparent; }
+.arr-head .input.arr-name:hover { border-color: var(--border-strong); }
+.arr-head .input.arr-name:focus { background: var(--input-bg); border-color: var(--accent); }
+.arr-count { flex: none; font-size: 13px; color: var(--text-2); }
+.arr-row { display: flex; align-items: center; min-height: 46px; padding-left: 4px; border-bottom: 1px solid var(--border-soft); user-select: none; -webkit-user-select: none; cursor: grab; }
+.arr-row:last-child { border-bottom: 0; }
+.arr-row:hover { background: var(--hover); }
+.arr-row.picked { background: var(--accent-soft); }
+.arr-row.held, .arr-group.held { opacity: 0.4; }
+.arr-grip { display: grid; place-items: center; flex: none; width: 40px; height: 44px; padding: 0; border: 0; border-radius: var(--r); background: none; color: var(--text-3); cursor: grab; touch-action: none; }
+.arr-grip:hover { color: var(--text); }
+.arr-grip svg { width: 18px; height: 18px; }
+.arr-pick { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 46px; padding-right: 16px; cursor: inherit; }
+.arr-pick input { flex: none; margin: 0; }
+.arr-pick .srv-name { flex: 1; font-size: var(--fs-sm); font-weight: 600; }
+.arr-node { flex: 0 1 auto; max-width: 40%; font-size: 13px; color: var(--text-2); }
+.arr-empty { padding: 16px; font-size: 13px; color: var(--text-3); text-align: center; }
+.arr.folded .arr-rows { display: none; }
+.arr.folded .arr-head { border-bottom: 0; }
+.arr.dragging, .arr.dragging * { cursor: grabbing; }
+.arr-line { position: absolute; left: 0; right: 0; height: 3px; margin-top: -1.5px; border-radius: 3px; background: var(--accent); pointer-events: none; }
+.arr-ghost { position: fixed; z-index: 80; left: 0; top: 0; max-width: 240px; padding: 8px 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--accent); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); font-size: var(--fs-sm); font-weight: 600; pointer-events: none; }
+.arr-bar { position: sticky; bottom: 14px; z-index: 5; display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; margin: 16px auto 0; padding: 8px 8px 8px 16px; border-color: var(--border-strong); box-shadow: var(--shadow); }
+.arr-bar b { flex: 1 0 auto; margin-right: 6px; font-size: var(--fs-sm); }
+.arr-bar .field { margin: 0; }
+.arr-bar .select { min-width: 116px; }
+.arr-bar .btn { flex: none; }
+.arr-retry { color: var(--accent); }
+
+@media (max-width: 560px) {
+  .sv-body { gap: 14px; }
+  .sv-usage-head { flex-direction: column; gap: 0; }
+  .srv-bar .select { min-width: 0; }
+  .arr-bar { gap: 4px; padding-left: 12px; }
+  .arr-bar b { margin-right: 2px; }
+  .sv-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sv-sum-cell { padding: 12px 14px; }
+  .sv-sum-cell b { font-size: 19px; }
+  .sv-sum-cell:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

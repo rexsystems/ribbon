@@ -55,6 +55,32 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  ui:
+    name: Server list in Chrome
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # The runner has Chrome; this only drives it.
+      - run: npm i --no-save playwright-core@1
+      - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/server_list.mjs
+        timeout-minutes: 6
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-pictures
+          path: ${{ runner.temp }}/ui
+          retention-days: 7
+
   e2e-db:
     name: Full stack e2e (optional)
     # Skipped unless started by hand with the "e2e" input: it needs Docker,

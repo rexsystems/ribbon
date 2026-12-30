@@ -91,10 +91,18 @@ can call them.
 | --- | --- | --- |
 | PUT | `/api/client/servers/{server}/startup/command` | `{ "startup": "node index.js" }`, null for the egg's own command. Needs `startup.update` and a server whose users may change it (`startup_editing` in the panel settings). Returns `{ "startup_command", "raw_startup_command" }` |
 | GET | `/api/client?type=admin-all&include=owner` | For admins: each server also has `relationships.owner` (`id`, `uuid`, `username`, `email`, `name`). Servers come sorted by owner, your own first, and `filter[*]` also matches the owner's username, email and name. Ignored for everyone else |
+| GET | `/api/client?arrange={sort}&closed={ids}` | The list in the caller's own order and groups. `sort` is `mine`, `name`, `running`, `cpu`, `memory`, `disk`, `newest` or `saved` (what the account last picked); it is right across pages, and usage comes from one request per node. Servers in the groups named in `closed` take no place on a page. Adds `meta.arrangement` (`{ "sort", "total", "groups", "sections": [{ "id", "name", "total", "servers": [uuid] }] }`, the sections of this page). With `include=owner` the order is within each owner and there are no sections |
+| GET | `/api/client/server-list` | The whole order at once: `{ "version", "sort", "groups": [{ "id", "name", "servers": [{ "uuid", "identifier", "name", "node" }] }] }`. The group `rest` holds every server that is in no other one. `?type=admin-all` for admins |
+| PUT | `/api/client/server-list` | `{ "sort" }` and/or `{ "version", "groups": [{ "id", "name", "servers": [uuid] }] }`. 409 when `version` isn't the newest any more. Servers the caller can't see are dropped, saved ones they can't see right now keep their place |
+| GET | `/api/client/server-list/live?servers={identifiers}` | What the cards show, for up to 100 servers: state, usage, the last hour (`history`, one sample every `every` seconds, null before the first), the egg's name, for Minecraft `version`, `icon` and `players`, and with the permission for it `backup`, `next` (schedule) and `power` (who stopped it). `total` sums up the whole list |
 | GET | `/api/client/servers/{server}/console` | `{ "state", "lines": [] }`: the last 100 console lines, without a websocket. Needs `websocket.connect` |
 
 `GET /api/client/servers/{server}/startup` adds `runs_code`, `startup_editable`
 and `default_startup_command` to `meta` on those servers only.
+
+Orders and groups are personal and give no access to anything. They are in a table
+of Ribbon's own, `ribbon_server_lists`, made when somebody first saves one. Without
+`arrange`, `GET /api/client` answers exactly like Pterodactyl.
 
 ## Assistant (Ribbon only)
 
