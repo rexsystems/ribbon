@@ -90,8 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # The second image is the one the egg first had, to compare.
-      - run: python3 tests/e2e/lilac_egg.py ghcr.io/pterodactyl/yolks:debian
+      # The others are the one the egg first had and one people picked by hand.
+      - run: python3 tests/e2e/lilac_egg.py ghcr.io/pterodactyl/yolks:debian ghcr.io/parkervcp/yolks:debian
         timeout-minutes: 15
 
   e2e-db:
