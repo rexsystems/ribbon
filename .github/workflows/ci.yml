@@ -56,7 +56,7 @@ jobs:
       - run: npm run build
 
   ui:
-    name: Server list, assistant and file editor in Chrome
+    name: Server list, assistant, file editor and menus in Chrome
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -78,6 +78,9 @@ jobs:
         if: always()
         timeout-minutes: 6
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/editor.mjs
+        if: always()
+        timeout-minutes: 6
+      - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/menus.mjs
         if: always()
         timeout-minutes: 6
       - name: Upload the pictures
