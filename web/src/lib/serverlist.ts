@@ -141,7 +141,7 @@ interface LiveList {
 }
 
 /**
- * One request for the whole page every 20 seconds, never one per server: that
+ * One request for up to 100 servers every 20 seconds, never one per server: that
  * would run into the API's limit. The last answer stays, so another view or a
  * page opened again starts from it.
  */
@@ -159,11 +159,15 @@ export function useLive(identifiers: string[] | null, type = ''): { live: Record
     const load = async () => {
       if (document.visibilityState === 'visible' || !last.at) {
         try {
-          const res = await http.get<LiveList>('/api/client/server-list/live', { servers: ids, type });
-          if (!alive) return;
-          last = { type, at: Date.now(), servers: { ...last.servers, ...res.servers }, total: res.total };
-          for (const [id, l] of Object.entries(res.servers)) notePower(id, l.state);
-          redraw((n) => n + 1);
+          // More than one part only while arranging, which has every page at once.
+          const all = ids.split(',');
+          for (let i = 0; i < all.length; i += 100) {
+            const res = await http.get<LiveList>('/api/client/server-list/live', { servers: all.slice(i, i + 100).join(','), type });
+            if (!alive) return;
+            last = { type, at: Date.now(), servers: { ...last.servers, ...res.servers }, total: res.total };
+            for (const [id, l] of Object.entries(res.servers)) notePower(id, l.state);
+            redraw((n) => n + 1);
+          }
         } catch {
           /* keep what is on screen and try again */
         }

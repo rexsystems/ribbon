@@ -52,7 +52,7 @@ const layout = (page) =>
   page.evaluate(() => {
     const bad = [];
     if (document.documentElement.scrollWidth > innerWidth) bad.push(`page ${document.documentElement.scrollWidth} > ${innerWidth}`);
-    for (const box of document.querySelectorAll('.sv-card, .sv-row, .sv-pick, .sv-detail, .srv-line, .sv-sum-cell, .srv-bar, .arr-row, .arr-head, .arr-bar')) {
+    for (const box of document.querySelectorAll('.sv-card, .sv-row, .sv-pick, .sv-detail, .srv-line, .sv-sum-cell, .srv-bar, .arr-cell, .arr-head, .arr-bar')) {
       const b = box.getBoundingClientRect();
       for (const el of box.querySelectorAll('*')) {
         const r = el.getBoundingClientRect();
@@ -71,7 +71,7 @@ const describe = (page) =>
     const out = { boxes: {}, overlaps: [], cut: [], faint: [] };
     const seen = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
     const size = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map(Math.round).join(' '); };
-    for (const sel of ['.page-head', '.page-head .search-input', '.sv-sum', '.sv-sum-cell', '.srv-bar', '.srv-group-head', '.sv-card', '.sv-row', '.sv-pick', '.sv-side', '.sv-detail', '.srv-line', '.sv-tile', '.sv-plot', '.sv-idle', '.sv-facts', '.sv-fact', '.arr-group', '.arr-head', '.arr-row', '.arr-grip', '.arr-bar']) {
+    for (const sel of ['.page-head', '.page-head .search-input', '.sv-sum', '.sv-sum-cell', '.srv-bar', '.srv-group-head', '.sv-card', '.sv-row', '.sv-pick', '.sv-side', '.sv-detail', '.srv-line', '.sv-tile', '.sv-plot', '.sv-idle', '.sv-facts', '.sv-fact', '.arr-cell', '.arr-head', '.arr-rail', '.arr-grip', '.arr-empty', '.arr-bar']) {
       const all = [...document.querySelectorAll(sel)].filter(seen);
       if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
     }
@@ -196,85 +196,153 @@ try {
   check('a preset leaves it alone', (await admin.getByRole('radio', { name: 'List with details' }).getAttribute('aria-checked')) === 'true');
   await Promise.all([admin.context().close(), other.context().close()]);
 
-  // Arranging, on a panel of its own.
-  const url = await panel(12);
+  // Arranging happens in the list itself, in every look.
   const names = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
-  const groups = (page) => page.$$eval('.arr-group', (gs) => gs.map((g) => [g.querySelector('.arr-name')?.value ?? g.querySelector('.arr-name')?.textContent ?? '', ...[...g.querySelectorAll('.arr-row .srv-name')].map((n) => n.textContent)]));
-  const pc = await open(url, 'pc');
-  await pc.click('text=Arrange');
-  await pc.waitForSelector('.arr-row');
-  const mid = async (page, sel) => {
-    const b = await page.locator(sel).first().boundingBox();
-    return [b.x + b.width / 2, b.y + b.height / 2, b];
+  const groups = (page) => page.$$eval('.arr .srv-group', (gs) => gs.map((g) => [g.querySelector('.arr-name')?.value ?? g.querySelector('.arr-name')?.textContent ?? '', ...[...g.querySelectorAll('.arr-cell .srv-name')].map((n) => n.textContent)]));
+  const box = (page, sel) => page.locator(sel).first().boundingBox();
+  const mid = async (page, sel) => { const b = await box(page, sel); return [b.x + b.width / 2, b.y + b.height / 2, b]; };
+  const row = (n) => `.arr-cell:has(.srv-name:text-is("${n}"))`;
+  const arranging = async (page, on) => {
+    await page.locator('.srv-bar .switch').click();
+    await (on ? page.waitForSelector('.arr-cell') : page.waitForSelector('.arr', { state: 'detached' }));
+    await page.waitForTimeout(250);
   };
-  const row = (n) => `.arr-row:has-text("${n}")`;
-  let [x, y] = await mid(pc, row('Creative'));
-  await pc.mouse.move(x, y);
-  await pc.mouse.down();
-  await pc.mouse.move(x, y - 20, { steps: 3 });
-  const [, top, box] = await mid(pc, row('Survival'));
-  await pc.mouse.move(x, top - box.height / 4, { steps: 4 });
-  await pc.waitForTimeout(80);
-  check('a line shows where it goes', await pc.locator('.arr-line').isVisible());
-  await shot(pc, 'drag-pc');
-  await pc.mouse.up();
-  check('dragged with the mouse', (await groups(pc))[0].slice(1, 3).join() === 'Creative,Survival', (await groups(pc))[0].slice(0, 4));
-  check('and not picked by that', (await pc.locator('.arr-row.picked').count()) === 0);
-  await pc.click('text=New group');
-  await pc.keyboard.type('Bots');
-  await pc.keyboard.press('Enter');
-  for (const n of ['Discord bot 1', 'Player data 1', 'Discord bot 2']) if (await pc.locator(row(n)).count()) await pc.click(`${row(n)} .srv-name`);
-  await shot(pc, 'picked-pc');
-  console.log(`INFO picked-pc ${JSON.stringify(await describe(pc))}`);
-  check('arranging: everything fits', !(await layout(pc)).length, await layout(pc));
-  await pc.getByLabel('Move to a group').click();
-  await pc.getByRole('option', { name: 'Bots' }).click();
-  const bots = (await groups(pc)).find((g) => g[0] === 'Bots');
-  check('picked ones go to a group together', bots?.length >= 2, await groups(pc));
-  await pc.locator('.arr-grip').first().focus();
+  const cols = (page) => page.evaluate(() => { const g = document.querySelector('.arr .sv-grid'); return g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 1; });
+  /** Where to let go to put something in front of `n`. */
+  const front = async (page, n) => { const b = await box(page, row(n)); return (await cols(page)) > 1 ? [b.x + b.width / 4, b.y + b.height / 2] : [b.x + b.width / 2, b.y + b.height / 4]; };
+  const sits = async (page, name) => {
+    const bad = await layout(page);
+    check(`${name}: everything fits`, !bad.length, bad);
+    const d = await describe(page);
+    check(`${name}: no text runs into another`, !d.overlaps.length, d.overlaps);
+    console.log(`INFO ${name} ${JSON.stringify(d)}`);
+    await shot(page, name);
+  };
+  const ITEM = { cards: '.sv-card', rows: '.sv-row', details: '.sv-pick', compact: '.srv-line:not(.srv-line-head)' };
+  const inLook = async (view) => {
+    const url = await panel(12);
+    const pc = await open(url, 'pc', { view });
+    const flat = names(pc, `${ITEM[view]} .srv-name`);
+    const before = [await flat, await box(pc, ITEM[view]), await box(pc, '.srv-bar')];
+    await arranging(pc, true);
+    const after = [(await groups(pc))[0].slice(1), await box(pc, `.arr ${ITEM[view]}`), await box(pc, '.srv-bar')];
+    check(`${view}: the same list stays where it is`, before[0].join() === after[0].join() && ['x', 'y', 'width'].every((k) => Math.abs(before[1][k] - after[1][k]) < 2) && Math.abs(before[2].height - after[2].height) < 2, [before, after]);
+    await sits(pc, `arrange-${view}-pc`);
+    let [x, y] = await mid(pc, row('Creative'));
+    await pc.mouse.move(x, y);
+    await pc.mouse.down();
+    await pc.mouse.move(x - 12, y - 12, { steps: 3 });
+    let [tx, ty] = await front(pc, 'Survival');
+    await pc.mouse.move(tx, ty, { steps: 4 });
+    await pc.waitForTimeout(80);
+    const line = await box(pc, '.arr-line').catch(() => null);
+    check(`${view}: a line shows where it goes`, !!line && ((await cols(pc)) > 1 ? line.height > 100 && line.width < 6 : line.width > 300 && line.height < 6), line);
+    await shot(pc, `drag-${view}-pc`);
+    await pc.mouse.up();
+    check(`${view}: dragged with the mouse`, (await groups(pc))[0].slice(1, 3).join() === 'Creative,Survival', (await groups(pc))[0].slice(0, 4));
+    check(`${view}: neither picked nor opened by that`, (await pc.locator('.arr-cell.picked').count()) === 0 && new URL(pc.url()).pathname === '/', pc.url());
+    await pc.waitForTimeout(300);
+    await pc.locator(`${row('Creative')} .arr-grip`).focus();
+    await pc.keyboard.press(view === 'cards' ? 'ArrowRight' : 'ArrowDown');
+    check(`${view}: moved with the keyboard, which stays on it`, (await groups(pc))[0].slice(1, 3).join() === 'Survival,Creative' && (await pc.evaluate(() => document.activeElement.closest('.arr-cell')?.querySelector('.srv-name').textContent)) === 'Creative', await groups(pc));
+    await pc.keyboard.press('End');
+    check(`${view}: and to the end`, (await groups(pc))[0].at(-1) === 'Creative', await groups(pc));
+    // Two picked ones into a new group, then the others stay.
+    await pc.click('text=New group');
+    await pc.keyboard.type('Bots');
+    await pc.keyboard.press('Enter');
+    check(`${view}: an empty group has room to drop on`, await pc.locator('.arr-empty').isVisible());
+    for (const n of ['Discord bot 1', 'Player data 1']) await pc.locator(`${row(n)}`).click();
+    await sits(pc, `picked-${view}-pc`);
+    [x, y] = await mid(pc, row('Player data 1'));
+    await pc.mouse.move(x, y);
+    await pc.mouse.down();
+    await pc.mouse.move(x, y - 20, { steps: 3 });
+    [tx, ty] = await mid(pc, '.arr-empty');
+    for (let i = 0; i < 40 && ty < 95; i++) { await pc.mouse.move(tx, 40 + (i % 2)); await pc.waitForTimeout(50); [tx, ty] = await mid(pc, '.arr-empty'); }
+    await pc.mouse.move(tx, ty, { steps: 4 });
+    await pc.waitForTimeout(80);
+    check(`${view}: the group lights up`, (await pc.locator('.srv-group.into').count()) === 1);
+    await pc.mouse.up();
+    check(`${view}: picked ones go in together`, (await groups(pc))[0].join() === 'Bots,Discord bot 1,Player data 1', await groups(pc));
+    await pc.waitForTimeout(300);
+    await arranging(pc, false);
+    const off = await groups(pc).then(() => pc.$$eval('.srv-group', (gs) => gs.map((g) => [g.querySelector('.srv-group-name').textContent, g.querySelector('.srv-name').textContent])));
+    check(`${view}: switched off, the list has the new order`, JSON.stringify(off) === '[["Bots","Discord bot 1"],["Other servers","Survival"]]', off);
+    await pc.locator(`${ITEM[view]}`).first().click();
+    check(`${view}: and servers open again`, view === 'details' ? await pc.locator('.sv-side').isVisible() : /\/server\//.test(pc.url()), pc.url());
+    await pc.context().close();
+
+    // The same account on a phone, with a finger.
+    const phone = await open(url, 'phone', { view });
+    check(`${view}: the phone shows the same groups`, (await names(phone, '.srv-group-name')).join() === 'Bots,Other servers', await names(phone, '.srv-group-name'));
+    await arranging(phone, true);
+    await sits(phone, `arrange-${view}-phone`);
+    const cdp = await phone.context().newCDPSession(phone);
+    const touch = (type, tx, ty) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tx, y: ty }] });
+    const order = await groups(phone);
+    const [, one, two] = order[0];
+    [x, y] = await mid(phone, `${row(two)} .arr-grip`);
+    [tx, ty] = await front(phone, one);
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x + ((tx - x) * i) / 8, y + ((ty - y) * i) / 8);
+    await phone.waitForTimeout(100);
+    await shot(phone, `drag-${view}-phone`);
+    await touch('touchEnd');
+    await phone.waitForTimeout(300);
+    check(`${view}: dragged with a finger`, (await groups(phone))[0].slice(1).join() === `${two},${one}`, await groups(phone));
+    // On the server itself a finger scrolls, and a tap picks.
+    const was = JSON.stringify(await groups(phone));
+    const from = await phone.evaluate(() => scrollY);
+    [x, y] = await mid(phone, row(one));
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x, y - i * 25);
+    await touch('touchEnd');
+    await phone.waitForTimeout(250);
+    check(`${view}: a finger on a server scrolls`, JSON.stringify(await groups(phone)) === was && (await phone.evaluate(() => scrollY)) > from + 20, [from, await phone.evaluate(() => scrollY)]);
+    await phone.locator(row(two)).tap();
+    check(`${view}: a tap picks`, (await phone.locator('.arr-cell.picked').count()) === 1);
+    await sits(phone, `picked-${view}-phone`);
+    await phone.context().close();
+  };
+  await Promise.all(Object.keys(ITEM).map(inLook));
+
+  // Groups themselves, closed ones, and a list of more than one page.
+  const url = await panel(60, true);
+  const pc = await open(url, 'pc');
+  await pc.locator('.srv-group-head button').first().click();
+  await arranging(pc, true);
+  const g0 = await groups(pc);
+  check('every page is there at once', g0.flat().length === 3 + 60 - 3, g0.flat().length);
+  check('a closed group stays closed', g0[0].length === 1 && (await pc.locator('.arr .srv-group.open').count()) === 2, g0[0]);
+  await pc.locator('.arr-head .arr-grip').first().focus();
   await pc.keyboard.press('ArrowDown');
-  check('a group moves with the keyboard', (await groups(pc)).at(-1)[0] === 'Bots', await groups(pc));
+  check('a group moves with the keyboard', (await groups(pc))[1][0] === g0[0][0], (await groups(pc)).map((g) => g[0]));
+  await pc.keyboard.press('ArrowUp');
+  let [gx, gy] = await mid(pc, '.arr-head .arr-grip');
+  await pc.mouse.move(gx, gy);
+  await pc.mouse.down();
+  await pc.mouse.move(gx, gy + 12, { steps: 3 });
+  await pc.waitForTimeout(80);
+  const heads = await pc.$$eval('.arr-head', (els) => els.map((e) => e.getBoundingClientRect().bottom));
+  await pc.mouse.move(gx, heads.at(-1) + 4, { steps: 4 });
+  await pc.waitForTimeout(80);
+  await shot(pc, 'drag-group-pc');
+  await pc.mouse.up();
+  check('and with the mouse', (await groups(pc)).at(-1)[0] === g0[0][0], (await groups(pc)).map((g) => g[0]));
+  const lastOne = (await groups(pc))[1].at(-1);
+  await pc.locator(`${row(lastOne)} .arr-grip`).focus();
+  await pc.keyboard.press('Home');
+  await pc.fill('.search-input input', lastOne);
+  await pc.waitForTimeout(150);
+  check('the search finds servers while arranging', (await pc.locator('.arr-cell').count()) >= 1 && (await names(pc, '.arr-cell .srv-name')).every((n) => n.includes(lastOne)), await names(pc, '.arr-cell .srv-name'));
+  await pc.fill('.search-input input', '');
+  await pc.waitForTimeout(400);
+  await arranging(pc, false);
+  check('the last of all pages came first', (await pc.locator('.srv-group').nth(1).locator('.srv-name').first().textContent()) === lastOne);
   await pc.waitForTimeout(300);
 
-  // The same account on a phone sees it, and drags with a finger.
-  const phone = await open(url, 'phone');
-  check('the phone shows the same groups', (await names(phone, '.srv-group-name')).join() === 'Other servers,Bots', await names(phone, '.srv-group-name'));
-  await phone.tap('text=Arrange');
-  await phone.waitForSelector('.arr-row');
-  check('arranging on a phone: everything fits', !(await layout(phone)).length, await layout(phone));
-  const cdp = await phone.context().newCDPSession(phone);
-  const touch = (type, tx, ty) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: tx, y: ty }] });
-  const before = await groups(phone);
-  const moving = before[0].at(2);
-  [x, y] = await mid(phone, `${row(moving)} .arr-grip`);
-  const [, to, tb] = await mid(phone, row(before[0].at(4)));
-  await touch('touchStart', x, y);
-  for (let i = 1; i <= 8; i++) await touch('touchMove', x, y + ((to + tb.height / 4 - y) * i) / 8);
-  await phone.waitForTimeout(120);
-  await shot(phone, 'drag-phone');
-  await touch('touchEnd');
-  await phone.waitForTimeout(80);
-  check('dragged with a finger', (await groups(phone))[0].indexOf(moving) === 4, [before[0], (await groups(phone))[0]]);
-  // On the row itself a finger scrolls.
-  const was = JSON.stringify(await groups(phone));
-  [x, y] = await mid(phone, `${row(moving)} .srv-name`);
-  await touch('touchStart', x, y);
-  for (let i = 1; i <= 8; i++) await touch('touchMove', x, y - i * 25);
-  await touch('touchEnd');
-  await phone.waitForTimeout(200);
-  check('a finger on a row scrolls', JSON.stringify(await groups(phone)) === was && (await phone.evaluate(() => scrollY)) > 20, await phone.evaluate(() => scrollY));
-  await phone.evaluate(() => scrollTo(0, 0));
-  await phone.tap(`${row(moving)} .srv-name`);
-  await shot(phone, 'picked-phone');
-  console.log(`INFO picked-phone ${JSON.stringify(await describe(phone))}`);
-  check('picking on a phone: everything fits', !(await layout(phone)).length, await layout(phone));
-  await phone.tap('text=Done');
-  await phone.waitForSelector('.srv-group');
-  check('the list has the new order', (await names(phone, '.sv-card .srv-name'))[3] === moving, await names(phone, '.sv-card .srv-name'));
-
   // Sorting and closing.
-  await pc.click('text=Done');
-  await pc.waitForSelector('.srv-group');
   await pc.getByLabel('Sort by').click();
   await shot(pc, 'sort-pc');
   await pc.getByRole('option', { name: 'Name' }).click();

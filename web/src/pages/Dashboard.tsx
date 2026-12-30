@@ -1,7 +1,7 @@
 import { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Link, useSearch, useLocation } from 'wouter-preact';
-import { ArrowDownUp, ChevronRight, Server as ServerIcon } from 'lucide-preact';
+import { ChevronRight, Server as ServerIcon } from 'lucide-preact';
 import { listServers, Server, ServerOwner } from '@/api/client';
 import { Paginated } from '@/api/fractal';
 import { invalidate, useApi, useDebounced, useTitle } from '@/lib/hooks';
@@ -109,7 +109,9 @@ const CLOSED = { mine: 'rx-groups-closed', owner: 'rx-owners-closed' };
 
 export default function Dashboard() {
   const [arranging, setArranging] = useState(false);
-  useTitle(arranging ? 'Arrange servers' : 'Servers');
+  /** While arranging: the servers in sight, on every page of the list. */
+  const [arranged, setArranged] = useState<string[] | null>(null);
+  useTitle('Servers');
   const [, navigate] = useLocation();
   const params = new URLSearchParams(useSearch());
   const page = Math.max(1, Number(params.get('page')) || 1);
@@ -126,11 +128,11 @@ export default function Dashboard() {
 
   // A search shows what it found, also in groups you closed. What you close then only counts for that search.
   const shut = q ? (closedIn.q === q ? closedIn.keys : []) : closed[by];
-  const close = (keys: string[]) => {
-    if (q) return setClosedIn({ q, keys });
-    setClosed({ ...closed, [by]: keys });
-    localStorage.setItem(CLOSED[by], JSON.stringify(keys));
+  const keepClosed = (which: 'mine' | 'owner', keys: string[]) => {
+    setClosed({ ...closed, [which]: keys });
+    localStorage.setItem(CLOSED[which], JSON.stringify(keys));
   };
+  const close = (keys: string[]) => (q ? setClosedIn({ q, keys }) : keepClosed(by, keys));
   const kept = useRef<{ key: string; data: Paginated<Server> } | null>(null);
   // Servers in your own closed groups take no place on the page, so the panel has to know them.
   const without = by === 'mine' ? shut.join(',') : '';
@@ -144,7 +146,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (data) kept.current = { key, data };
   }, [data, key]);
-  const list = data ?? (loading && kept.current?.key === key ? kept.current.data : undefined);
+  const list = data ?? (!error && kept.current?.key === key ? kept.current.data : undefined);
 
   const a = list?.meta.arrangement as Arrangement | undefined;
   const sections = !list ? [] : by === 'owner' ? byOwner(list.items, list.pagination.current_page, list.pagination.total_pages) : a ? byGroup(list.items, a) : [];
@@ -152,7 +154,7 @@ export default function Dashboard() {
   const grouped = by === 'owner' || (!!a && a.groups > 0 && sections.some((g) => g.id !== REST));
   const isOpen = (g: Section) => !shut.includes(g.id);
   const shown = grouped ? sections.filter(isOpen).flatMap((g) => g.items) : list?.items ?? [];
-  const { live, total } = useLive(list ? shown.map((s) => s.identifier) : null, type);
+  const { live, total } = useLive(arranging && arranged ? arranged : list ? shown.map((s) => s.identifier) : null, type);
   const allOpen = sections.every(isOpen);
   /** Collapse all and Expand all: groups on other pages stay as they are. */
   const closeAll = (yes: boolean) => {
@@ -176,26 +178,54 @@ export default function Dashboard() {
     saveSort(s).catch(toast.error);
   };
 
-  if (arranging) {
-    return (
-      <Arrange
-        type={type}
-        onDone={(ordered) => {
-          if (ordered && (sort ?? a?.sort) !== 'mine') pickSort('mine');
-          setArranging(false);
-          first();
-          kept.current = null;
-          invalidate('servers:');
-          loadServerIndex(true);
-        }}
-      />
-    );
-  }
+  const arrange = (on: boolean) => {
+    // Your groups are what you arrange, also when Show all was sorted by owner.
+    if (on && type && by === 'owner') {
+      setGrouping('mine');
+      localStorage.setItem('rx-all-group', 'mine');
+    }
+    setArranged(null);
+    setArranging(on);
+  };
+  const arrangeDone = async (ordered: boolean) => {
+    // The new order is there before the handles go, so nothing jumps.
+    const next = await listServers({ query: q, page: 1, type, per_page: 50, arrange: ordered ? 'mine' : sort ?? 'saved', closed: without }).catch(() => null);
+    kept.current = next && { key, data: next };
+    if (ordered && (sort ?? a?.sort) !== 'mine') pickSort('mine');
+    first();
+    invalidate('servers:');
+    loadServerIndex(true);
+    arrange(false);
+  };
 
   // Picked by the admin in the theme studio, for everyone.
   const view: ServersView = look.value.servers;
   const shownSort = sort ?? a?.sort;
   const few = count <= 4;
+  const body = !list ? (
+    loading || arranging ? <Waiting view={view} /> : null
+  ) : !list.items.length && !sections.length ? (
+      <div class="panel">
+        <Empty title={q ? 'No servers match your search' : 'No servers yet'} icon={<ServerIcon />}>
+          {q ? 'Try a different name, address or identifier.' : 'Servers you own or are invited to appear here.'}
+        </Empty>
+      </div>
+  ) : (
+      <WithDetails on={view === 'details'} items={shown} live={live}>
+        {(details) => (
+          <div class="srv-groups">
+            {grouped
+              ? sections.map((g) => (
+                  <GroupSection key={g.id} g={g} live={live} open={isOpen(g)} onToggle={() => toggle(g)}>
+                    <ServerItems items={g.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />
+                  </GroupSection>
+                ))
+              : <ServerItems items={list.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />}
+            <Pager page={list.pagination.current_page} totalPages={list.pagination.total_pages} total={list.pagination.total_pages > 1 ? list.pagination.total : undefined} onPage={go} />
+          </div>
+        )}
+      </WithDetails>
+  );
   return (
     <div class="container">
       <PageHead
@@ -215,6 +245,7 @@ export default function Dashboard() {
             {isAdmin ? (
               <Switch
                 checked={all}
+                disabled={arranging}
                 onChange={(v) => {
                   setAll(v);
                   localStorage.setItem('rx-show-all', v ? '1' : '0');
@@ -228,7 +259,12 @@ export default function Dashboard() {
       />
       <ErrorBlock error={error} retry={reload} />
       {total && total.servers > 1 && !q ? <Summary total={total} /> : null}
-      {list && !q && count > 1 ? (
+      {arranging ? (
+        <Arrange type={type} view={view} live={live} filter={query} shut={closed.mine} onShut={(keys) => keepClosed('mine', keys)} onShown={setArranged} onDone={arrangeDone}>
+          {body}
+        </Arrange>
+      ) : null}
+      {!arranging && list && !q && count > 1 ? (
         <div class="srv-bar">
           <Select size="sm" aria-label="Sort by" value={sort ?? a?.sort ?? 'mine'} onValue={(v) => pickSort(v as Sort)} options={SORTS.map(([value, label]) => ({ value, label }))} />
           {type ? (
@@ -250,45 +286,10 @@ export default function Dashboard() {
               {allOpen ? 'Collapse all' : 'Expand all'}
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            onClick={() => {
-              // Your groups are what you arrange, also when Show all was sorted by owner.
-              if (type && by === 'owner') {
-                setGrouping('mine');
-                localStorage.setItem('rx-all-group', 'mine');
-              }
-              setArranging(true);
-            }}
-          >
-            <ArrowDownUp /> Arrange
-          </Button>
+          <Switch checked={false} onChange={() => arrange(true)} label="Arrange" />
         </div>
       ) : null}
-      {!list ? (
-        loading ? <Waiting view={view} /> : null
-      ) : !list.items.length && !sections.length ? (
-        <div class="panel">
-          <Empty title={q ? 'No servers match your search' : 'No servers yet'} icon={<ServerIcon />}>
-            {q ? 'Try a different name, address or identifier.' : 'Servers you own or are invited to appear here.'}
-          </Empty>
-        </div>
-      ) : (
-        <WithDetails on={view === 'details'} items={shown} live={live}>
-          {(details) => (
-            <div class="srv-groups">
-              {grouped
-                ? sections.map((g) => (
-                    <GroupSection key={g.id} g={g} live={live} open={isOpen(g)} onToggle={() => toggle(g)}>
-                      <ServerItems items={g.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />
-                    </GroupSection>
-                  ))
-                : <ServerItems items={list.items} view={view} live={live} few={few} single={count === 1} sort={shownSort} details={details} />}
-              <Pager page={list.pagination.current_page} totalPages={list.pagination.total_pages} total={list.pagination.total_pages > 1 ? list.pagination.total : undefined} onPage={go} />
-            </div>
-          )}
-        </WithDetails>
-      )}
+      {arranging ? null : body}
     </div>
   );
 }

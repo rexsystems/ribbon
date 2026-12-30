@@ -1,11 +1,17 @@
+import { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { FolderPlus, GripVertical, Trash2, X } from 'lucide-preact';
+import { ChevronRight, FolderPlus, GripVertical, Trash2, X } from 'lucide-preact';
+import { listServers, Server } from '@/api/client';
 import { ApiError } from '@/lib/http';
 import { cls, plural } from '@/lib/format';
-import { Entry, getSavedList, Group, moveGroup, moveServers, removeGroup, REST, saveGroups, Spot, stepServer } from '@/lib/serverlist';
+import { EASE_OUT, reducedMotion } from '@/lib/motion';
+import { Entry, getSavedList, Group, Live, moveGroup, moveServers, removeGroup, REST, saveGroups, Spot, stepServer } from '@/lib/serverlist';
 import { toast } from '@/lib/toast';
-import { Button, ConfirmModal, ErrorBlock, Loading, PageHead, SearchInput, Select } from '@/components/ui';
+import { Button, ConfirmModal, ErrorBlock, Select, Switch } from '@/components/ui';
+import { ServerItems, ServersView, WithDetails } from './views';
 
+/** Above this the big looks would be a very long way to drag: rows are used instead. */
+const MANY = 200;
 const MAX_GROUPS = 50;
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -65,20 +71,55 @@ function useSaving(onConflict: () => void) {
 
 type Held = { kind: 'server'; uuids: Set<string>; label: string } | { kind: 'group'; id: string; label: string };
 interface Target {
-  /** Where the line is drawn, from the top of the list. */
-  top: number;
   spot: Spot;
+  /** The line between two servers, from the corner of the list. */
+  line?: { left: number; top: number; width: number; height: number };
+  /** Into a group that is closed or empty. */
+  into?: string;
+}
+const GAP = 8;
+
+/** How many cards stand next to each other. */
+const columns = (rows: HTMLElement[]) => {
+  const grid = rows[0]?.closest('.sv-grid');
+  return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter((w) => parseFloat(w) > 0).length : 1;
+};
+
+/** Every server with all the list shows about it, whatever page or closed group it is in. */
+async function everyServer(type?: string): Promise<Map<string, Server>> {
+  const out = new Map<string, Server>();
+  for (let page = 1; ; page++) {
+    const res = await listServers({ type, page, per_page: 100, arrange: 'mine' });
+    for (const s of res.items) out.set(s.uuid, s);
+    if (page >= res.pagination.total_pages) return out;
+  }
+}
+
+interface Props {
+  type?: string;
+  view: ServersView;
+  live: Record<string, Live>;
+  /** What the search box holds. */
+  filter: string;
+  shut: string[];
+  onShut: (keys: string[]) => void;
+  /** Tells which servers are in sight, so their state is asked for. */
+  onShown: (identifiers: string[]) => void;
+  onDone: (ordered: boolean) => Promise<unknown>;
+  /** The list as it was, until everything is here. */
+  children: ComponentChildren;
 }
 
 /**
- * Everything on one page, whatever the list's pages are: drag servers and
- * groups, pick several and move them together, or use the arrow keys on a
- * handle. Nothing moves until it is dropped, so a finger never loses its row.
+ * The server list itself, with handles: every page of it at once, in the look
+ * the panel has. Drag servers and groups, pick several and move them together,
+ * or use the arrow keys on a handle. Nothing moves until it is dropped, so a
+ * finger never loses its server.
  */
-export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boolean) => void }) {
+export function Arrange({ type, view: look, live, filter, shut, onShut, onShown, onDone, children }: Props) {
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [filter, setFilter] = useState('');
+  const [servers, setServers] = useState<Map<string, Server>>(new Map());
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [held, setHeld] = useState<Held | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
@@ -94,9 +135,10 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
   now.current = groups || [];
 
   const load = () =>
-    getSavedList(type).then(
-      (l) => {
+    Promise.all([getSavedList(type), everyServer(type)]).then(
+      ([l, all]) => {
         saving.start(l.version);
+        setServers(all);
         setGroups(l.groups);
         setPicked(new Set());
         setError(null);
@@ -108,9 +150,31 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
     load();
   }, [type]);
 
+  // What moves glides to its new place, so the eye can follow it.
+  const was = useRef<Map<string, DOMRect> | null>(null);
+  const places = () => {
+    if (reducedMotion()) return null;
+    const out = new Map<string, DOMRect>();
+    for (const el of list.current?.querySelectorAll<HTMLElement>('[data-srv]') ?? []) out.set(el.dataset.srv!, el.getBoundingClientRect());
+    return out;
+  };
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = null;
+    if (!before) return;
+    const seen = (r: DOMRect) => r.height > 0 && r.bottom > 0 && r.top < innerHeight;
+    for (const el of list.current?.querySelectorAll<HTMLElement>('[data-srv]') ?? []) {
+      const a = before.get(el.dataset.srv!);
+      const b = el.getBoundingClientRect();
+      if (!a?.height || (!seen(a) && !seen(b)) || (Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1)) continue;
+      el.animate?.([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: 240, easing: EASE_OUT });
+    }
+  }, [groups]);
+
   const change = (next: Group[]) => {
     if (next === now.current) return;
     now.current = next;
+    was.current = places();
     setGroups(next);
     saving.save(next);
   };
@@ -152,29 +216,37 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
       const box = list.current?.getBoundingClientRect();
       if (!box || !what) return null;
       const all = [...list.current!.querySelectorAll<HTMLElement>('[data-group]')];
-      const line = (y: number, spot: Spot) => ({ top: y - box.top, spot });
+      const across = (y: number, r: DOMRect, spot: Spot): Target => ({ spot, line: { left: r.left - box.left, top: y - box.top - 1.5, width: r.width, height: 3 } });
       if (what.kind === 'group') {
         for (const el of all) {
           const r = el.getBoundingClientRect();
-          if (at.y < r.top + r.height / 2) return line(r.top - 7, { group: '', before: el.dataset.group! });
+          if (at.y < r.top + r.height / 2) return across(r.top - GAP, r, { group: '', before: el.dataset.group! });
         }
         const end = all.at(-1)?.getBoundingClientRect();
-        return end ? line(end.bottom + 5, { group: '', before: null }) : null;
+        return end ? across(end.bottom + GAP, end, { group: '', before: null }) : null;
       }
       const g = all.find((el) => at.y < el.getBoundingClientRect().bottom) || all.at(-1);
       if (!g) return null;
       const group = g.dataset.group!;
       const rows = [...g.querySelectorAll<HTMLElement>('[data-srv]')];
-      for (const el of rows) {
-        const r = el.getBoundingClientRect();
-        if (at.y < r.top + r.height / 2) return line(r.top, { group, before: el.dataset.srv! });
+      if (!rows.length) return { spot: { group, before: null }, into: group };
+      const side = columns(rows) > 1;
+      const rects = rows.map((el) => el.getBoundingClientRect());
+      const beside = (x: number, r: DOMRect, spot: Spot): Target => ({ spot, line: { left: Math.max(0, Math.min(box.width - 3, x - box.left - 1.5)), top: r.top - box.top, width: 3, height: r.height } });
+      for (const [i, r] of rects.entries()) {
+        const spot = { group, before: rows[i].dataset.srv! };
+        if (!side) {
+          if (at.y < r.top + r.height / 2) return across(r.top - (look === 'cards' && i ? GAP : 0), r, spot);
+        } else if (at.y < r.top - GAP) {
+          // Right of the last card of the row above, or above them all.
+          return i ? beside(rects[i - 1].right + GAP, rects[i - 1], spot) : beside(r.left - GAP, r, spot);
+        } else if (at.y <= r.bottom + GAP && at.x < r.left + r.width / 2) return beside(r.left - GAP, r, spot);
       }
-      const end = (rows.at(-1) || g.querySelector('.arr-empty') || g).getBoundingClientRect();
-      if (!rows.length) return line(end.top + end.height / 2, { group, before: null });
-      // Behind the last one shown, which may not be the last one while filtering.
-      const servers = now.current.find((x) => x.id === group)?.servers || [];
-      const i = servers.findIndex((s) => s.uuid === rows.at(-1)!.dataset.srv);
-      return line(end.bottom, { group, before: servers[i + 1]?.uuid ?? null });
+      // Behind the last one shown, which may not be the last one while searching.
+      const end = rects.at(-1)!;
+      const inside = now.current.find((x) => x.id === group)?.servers || [];
+      const spot = { group, before: inside[inside.findIndex((s) => s.uuid === rows.at(-1)!.dataset.srv) + 1]?.uuid ?? null };
+      return side ? beside(end.right + GAP, end, spot) : across(end.bottom + (look === 'cards' ? GAP : 0), end, spot);
     };
     const loop = () => {
       const top = 90 - at.y;
@@ -182,7 +254,7 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
       const by = top > 0 ? -Math.min(18, top / 4) : bottom > 0 ? Math.min(18, bottom / 4) : 0;
       if (by) scrollBy(0, by);
       goal = find();
-      setTarget((t) => (t?.top === goal?.top ? t : goal));
+      setTarget((t) => (JSON.stringify(t) === JSON.stringify(goal) ? t : goal));
       if (ghost.current) ghost.current.style.transform = `translate(${at.x + 14}px, ${at.y - 18}px)`;
       frame = requestAnimationFrame(loop);
     };
@@ -236,20 +308,28 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
   // ---------- keyboard ----------
   const serverKey = (e: KeyboardEvent, s: Entry) => {
     const g = now.current.find((x) => x.servers.some((y) => y.uuid === s.uuid))!;
-    const one = new Set([s.uuid]);
+    const to = (before: string | null | undefined) => moveServers(now.current, new Set([s.uuid]), { group: g.id, before: before ?? null });
+    const at = g.servers.findIndex((y) => y.uuid === s.uuid);
+    const last = g.servers.length - 1;
+    const wide = columns([(e.currentTarget as HTMLElement).closest<HTMLElement>('[data-srv]')!]);
+    const step = { ArrowUp: -wide, ArrowDown: wide, ArrowLeft: wide > 1 ? -1 : 0, ArrowRight: wide > 1 ? 1 : 0 }[e.key];
     const next =
-      e.key === 'ArrowUp' ? stepServer(now.current, s.uuid, -1)
-      : e.key === 'ArrowDown' ? stepServer(now.current, s.uuid, 1)
-      : e.key === 'Home' ? moveServers(now.current, one, { group: g.id, before: g.servers[0].uuid })
-      : e.key === 'End' ? moveServers(now.current, one, { group: g.id, before: null })
-      : null;
+      e.key === 'Home' ? to(g.servers[0].uuid)
+      : e.key === 'End' ? to(null)
+      : !step ? null
+      // Over the edge it goes on in the next group.
+      : (step < 0 ? at === 0 : at === last) ? stepServer(now.current, s.uuid, step < 0 ? -1 : 1)
+      : step < 0 ? to(g.servers[Math.max(0, at + step)].uuid)
+      : to(g.servers[at + step + 1]?.uuid);
     if (!next) return;
     e.preventDefault();
     focus.current = `[data-grip="${s.uuid}"]`;
     ordered.current = true;
     change(next);
-    const to = next.find((x) => x.servers.some((y) => y.uuid === s.uuid))!;
-    setSaid(`${s.name}, ${to.servers.findIndex((y) => y.uuid === s.uuid) + 1} of ${to.servers.length} in ${nameOf(to)}`);
+    const into = next.find((x) => x.servers.some((y) => y.uuid === s.uuid))!;
+    // The handle has to stay in sight.
+    if (shut.includes(into.id)) onShut(shut.filter((k) => k !== into.id));
+    setSaid(`${s.name}, ${into.servers.findIndex((y) => y.uuid === s.uuid) + 1} of ${into.servers.length} in ${nameOf(into)}`);
   };
   const groupKey = (e: KeyboardEvent, g: Group, i: number) => {
     const all = now.current;
@@ -276,7 +356,6 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
     focus.current = `[data-name="${id}"]`;
     change(uuids ? moveServers(next, uuids, { group: id, before: null }) : next);
     setPicked(new Set());
-    setFilter('');
   };
   const drop = (g: Group) => change(removeGroup(now.current, g.id));
   const toggle = (uuid: string) =>
@@ -302,53 +381,81 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
   };
   const done = async () => {
     setLeaving(true);
-    if (await saving.flush()) onDone(ordered.current);
+    if (await saving.flush()) await onDone(ordered.current);
     else setLeaving(false);
   };
 
   const f = filter.trim().toLowerCase();
-  const shown = useMemo(() => (groups || []).map((g) => ({ g, rows: f ? g.servers.filter((s) => `${s.name} ${s.node} ${s.identifier}`.toLowerCase().includes(f)) : g.servers })), [groups, f]);
+  const isOpen = (g: Group) => !!f || !shut.includes(g.id);
+  const shown = useMemo(() => (groups || []).map((g) => ({ g, rows: g.servers.filter((s) => servers.has(s.uuid) && (!f || `${s.name} ${s.node} ${s.identifier}`.toLowerCase().includes(f))) })), [groups, servers, f]);
+  const visible = shown.filter(({ g }) => isOpen(g)).flatMap(({ rows }) => rows);
+  const ids = groups ? visible.map((s) => s.identifier).sort().join(',') : '';
+  useEffect(() => {
+    if (groups) onShown(ids ? ids.split(',') : []);
+  }, [!groups, ids]);
+  const view = servers.size > MANY ? 'compact' : look;
   const full = now.current.length > MAX_GROUPS;
   const alone = now.current.length < 2;
 
-  return (
-    <div class="container narrow">
-      <PageHead
-        title="Arrange servers"
-        sub={
-          <span role="status">
-            {saving.state === 'failed' ? (
-              <>
-                The last change isn’t saved. <button type="button" class="linklike arr-retry" onClick={() => saving.flush()}>Try again</button>
-              </>
-            ) : saving.state === 'saving' ? 'Saving…' : 'Drag servers where you want them. Only you see this order.'}
-          </span>
-        }
-        actions={
+  const bar = (
+    <div class="srv-bar">
+      <span class="arr-hint truncate" role="status">
+        {saving.state === 'failed' ? (
           <>
-            <Button onClick={() => addGroup()} disabled={!groups || full} title={full ? 'There can be at most 50 groups' : undefined}>
-              <FolderPlus /> New group
-            </Button>
-            <Button variant="primary" onClick={done} loading={leaving}>
-              Done
-            </Button>
+            Not saved. <button type="button" class="linklike arr-retry" onClick={() => saving.flush()}>Try again</button>
           </>
-        }
-      />
+        ) : saving.state === 'saving' ? 'Saving…' : !groups ? error ? '' : 'Loading…' : 'Drag to arrange'}
+      </span>
+      <Button size="sm" onClick={() => addGroup()} disabled={!groups || full} title={full ? 'There can be at most 50 groups' : undefined}>
+        <FolderPlus /> New group
+      </Button>
+      <Switch checked={!leaving} disabled={leaving} onChange={done} label="Arrange" />
+    </div>
+  );
+  if (!groups) {
+    return (
+      <>
+        {bar}
+        <ErrorBlock error={error} retry={load} />
+        {children}
+      </>
+    );
+  }
+
+  /** The server as the list draws it, but still: a click picks it, and the handle is beside it. */
+  const wrap = (s: Entry, item: ComponentChildren) => (
+    <div class={cls('arr-cell', picked.has(s.uuid) && 'picked', held?.kind === 'server' && held.uuids.has(s.uuid) && 'held')} data-srv={s.uuid} key={s.uuid} onPointerDown={(e) => drag(e, holdServer(s), false)} onClick={() => toggle(s.uuid)}>
+      <div class="arr-still" inert>
+        {item}
+      </div>
+      <div class="arr-rail">
+        <button type="button" class="arr-grip" data-grip={s.uuid} aria-label={`Move ${s.name} with the arrow keys`} title="Drag, or use the arrow keys" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => (e.stopPropagation(), drag(e, holdServer(s), true))} onKeyDown={(e) => serverKey(e, s)}>
+          <GripVertical aria-hidden="true" />
+        </button>
+        <input type="checkbox" aria-label={`Pick ${s.name}`} checked={picked.has(s.uuid)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(s.uuid)} />
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {bar}
       <ErrorBlock error={error} retry={load} />
-      {!groups ? error ? null : <Loading /> : (
-        <>
-          {groups.reduce((n, g) => n + g.servers.length, 0) > 8 ? <SearchInput value={filter} onValue={setFilter} placeholder="Find a server" class="arr-find" /> : null}
-          <div class={cls('arr', held && 'dragging', held?.kind === 'group' && 'folded')} ref={list}>
+      <WithDetails on={view === 'details'} items={visible.map((s) => servers.get(s.uuid)!)} live={live}>
+        {(details) => (
+          <div class={cls('srv-groups arr', `arr-${view}`, held && 'dragging', held?.kind === 'group' && 'folded')} ref={list}>
             {shown.map(({ g, rows }, i) => (
-              <section class={cls('panel arr-group', held?.kind === 'group' && held.id === g.id && 'held')} data-group={g.id} key={g.id} aria-label={nameOf(g)}>
+              <section class={cls('srv-group', isOpen(g) && 'open', target?.into === g.id && 'into', held?.kind === 'group' && held.id === g.id && 'held')} data-group={g.id} key={g.id} aria-label={nameOf(g)}>
                 {alone ? null : (
                   <div class="arr-head">
                     <button type="button" class="arr-grip" data-grip={g.id} aria-label={`Move the group ${nameOf(g)} with the arrow keys`} title="Drag, or use the arrow keys" onPointerDown={(e) => drag(e, () => ({ kind: 'group', id: g.id, label: nameOf(g) }), true)} onKeyDown={(e) => groupKey(e, g, i)}>
                       <GripVertical aria-hidden="true" />
                     </button>
+                    <button type="button" class="arr-fold" aria-expanded={isOpen(g)} aria-label={`${isOpen(g) ? 'Close' : 'Open'} ${nameOf(g)}`} disabled={!!f} onClick={() => onShut(shut.includes(g.id) ? shut.filter((k) => k !== g.id) : [...shut, g.id])}>
+                      <ChevronRight aria-hidden="true" />
+                    </button>
                     {g.id === REST ? (
-                      <span class="arr-name">{nameOf(g)}</span>
+                      <span class="arr-name truncate">{nameOf(g)}</span>
                     ) : (
                       <input
                         key={g.name}
@@ -372,37 +479,31 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
                     )}
                   </div>
                 )}
-                <div class="arr-rows">
-                  {rows.map((s) => (
-                    <div class={cls('arr-row', picked.has(s.uuid) && 'picked', held?.kind === 'server' && held.uuids.has(s.uuid) && 'held')} data-srv={s.uuid} key={s.uuid} onPointerDown={(e) => drag(e, holdServer(s), false)}>
-                      <button type="button" class="arr-grip" data-grip={s.uuid} aria-label={`Move ${s.name} with the arrow keys`} title="Drag, or use the arrow keys" onPointerDown={(e) => (e.stopPropagation(), drag(e, holdServer(s), true))} onKeyDown={(e) => serverKey(e, s)}>
-                        <GripVertical aria-hidden="true" />
-                      </button>
-                      <label class="arr-pick">
-                        <input type="checkbox" checked={picked.has(s.uuid)} onChange={() => toggle(s.uuid)} />
-                        <span class="srv-name truncate">{s.name}</span>
-                        <span class="arr-node truncate">{s.node}</span>
-                      </label>
-                    </div>
-                  ))}
-                  {rows.length ? null : <div class="arr-empty">{f ? 'Nothing here matches' : g.id === REST ? 'Every server is in a group' : 'Drag servers here'}</div>}
-                </div>
+                {isOpen(g) ? (
+                  <div class="arr-rows">
+                    {rows.length ? (
+                      <ServerItems items={rows.map((s) => servers.get(s.uuid)!)} view={view} live={live} few={servers.size <= 4} single={servers.size === 1} details={details} wrap={(s, item) => wrap(s, item)} />
+                    ) : (
+                      <div class="arr-empty">{f ? 'Nothing here matches' : g.id === REST ? 'Every server is in a group' : 'Drag servers here'}</div>
+                    )}
+                  </div>
+                ) : null}
               </section>
             ))}
-            {target ? <div class="arr-line" style={{ top: target.top }} aria-hidden="true" /> : null}
+            {target?.line ? <div class="arr-line" style={target.line} aria-hidden="true" /> : null}
           </div>
-          {picked.size ? (
-            <div class="panel arr-bar" role="group" aria-label="Picked servers">
-              <b class="tabular">{picked.size} picked</b>
-              <Select aria-label="Move to a group" value="" placeholder="Move to…" onValue={(v) => v && moveTo(v)} options={[...(full ? [] : [{ value: '+', label: 'New group' }]), ...groups.filter(() => !alone).map((g) => ({ value: g.id, label: nameOf(g) }))]} />
-              <Button onClick={toTop}>To the top</Button>
-              <Button variant="ghost" icon aria-label="Pick none" title="Pick none" onClick={() => setPicked(new Set())}>
-                <X />
-              </Button>
-            </div>
-          ) : null}
-        </>
-      )}
+        )}
+      </WithDetails>
+      {picked.size ? (
+        <div class="panel arr-bar" role="group" aria-label="Picked servers">
+          <b class="tabular">{picked.size} picked</b>
+          <Select aria-label="Move to a group" value="" placeholder="Move to…" onValue={(v) => v && moveTo(v)} options={[...(full ? [] : [{ value: '+', label: 'New group' }]), ...groups.filter(() => !alone).map((g) => ({ value: g.id, label: nameOf(g) }))]} />
+          <Button onClick={toTop}>To the top</Button>
+          <Button variant="ghost" icon aria-label="Pick none" title="Pick none" onClick={() => setPicked(new Set())}>
+            <X />
+          </Button>
+        </div>
+      ) : null}
       {held ? (
         <div class="arr-ghost" ref={ghost} aria-hidden="true">
           {held.label}
@@ -412,6 +513,6 @@ export function Arrange({ type, onDone }: { type?: string; onDone: (ordered: boo
       <ConfirmModal open={!!removing} onClose={() => setRemoving(null)} title={`Remove the group ${removing?.name}?`} confirmLabel="Remove group" onConfirm={() => drop(removing!)}>
         Only the group goes away. {removing ? plural(removing.servers.length, 'server') : ''} in it will be under Other servers.
       </ConfirmModal>
-    </div>
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { ComponentChildren } from 'preact';
+import { ComponentChildren, VNode } from 'preact';
 import { useState } from 'preact/hooks';
 import { Link } from 'wouter-preact';
 import { History } from 'lucide-preact';
@@ -101,7 +101,7 @@ function Detail({ s, live }: { s: Server; live?: Live }) {
   );
 }
 
-function PickRow({ s, live, details }: { s: Server; live?: Live; details: Details }) {
+function PickRow({ s, live, details, inline }: { s: Server; live?: Live; details: Details; inline: boolean }) {
   const on = details.picked?.uuid === s.uuid;
   const r = isOn(live) && !isBlocked(s) ? live : undefined;
   return (
@@ -124,7 +124,7 @@ function PickRow({ s, live, details }: { s: Server; live?: Live; details: Detail
           <Status s={s} live={live} />
         )}
       </button>
-      {on ? (
+      {on && inline ? (
         <div class="sv-inline">
           <Detail s={s} live={live} />
         </div>
@@ -158,15 +158,21 @@ export function WithDetails({ on, items, live, children }: { on: boolean; items:
 }
 
 // ---------- any of them ----------
-export function ServerItems({ items, view, live, few, single, sort, details }: { items: Server[]; view: ServersView; live: Record<string, Live>; few: boolean; single: boolean; sort?: Sort; details: Details }) {
+interface ItemsProps {
+  items: Server[];
+  view: ServersView;
+  live: Record<string, Live>;
+  few: boolean;
+  single: boolean;
+  sort?: Sort;
+  details: Details;
+  /** While arranging: puts each server in something that can be dragged. */
+  wrap?: (s: Server, item: VNode) => VNode;
+}
+export function ServerItems({ items, view, live, few, single, sort, details, wrap: put }: ItemsProps) {
+  const wrap = put ?? ((_: Server, item: VNode) => item);
   if (view === 'cards') {
-    return (
-      <div class={cls('sv-grid', few && 'few', single && 'single')}>
-        {items.map((s) => (
-          <ServerCard s={s} live={live[s.identifier]} sort={sort} key={s.uuid} />
-        ))}
-      </div>
-    );
+    return <div class={cls('sv-grid', few && 'few', single && 'single')}>{items.map((s) => wrap(s, <ServerCard s={s} live={live[s.identifier]} sort={sort} key={s.uuid} />))}</div>;
   }
   return (
     <div class="panel srv-list">
@@ -183,9 +189,9 @@ export function ServerItems({ items, view, live, few, single, sort, details }: {
       ) : null}
       {items.map((s) => {
         const l = live[s.identifier];
-        if (view === 'rows') return <ServerRow s={s} live={l} sort={sort} key={s.uuid} />;
-        if (view === 'details') return <PickRow s={s} live={l} details={details} key={s.uuid} />;
-        return <ServerLine s={s} live={l} key={s.uuid} />;
+        if (view === 'rows') return wrap(s, <ServerRow s={s} live={l} sort={sort} key={s.uuid} />);
+        if (view === 'details') return wrap(s, <PickRow s={s} live={l} details={details} inline={!put} key={s.uuid} />);
+        return wrap(s, <ServerLine s={s} live={l} key={s.uuid} />);
       })}
     </div>
   );
