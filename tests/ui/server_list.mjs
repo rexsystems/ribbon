@@ -75,7 +75,7 @@ const describe = (page) =>
       const all = [...document.querySelectorAll(sel)].filter(seen);
       if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
     }
-    const main = document.querySelector('.container');
+    const main = document.querySelector('.container') ?? document.querySelector('.content');
     const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true]') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
     const name = (el) => `${(el.textContent || '').trim().slice(0, 30)} (${el.className})`;
     const rects = texts.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); const c = el.closest('.truncate')?.getBoundingClientRect(); return { el, l: r.left, r: Math.min(r.right, c?.right ?? 1e9), t: r.top, b: r.bottom }; }).slice(0, 400);

@@ -110,7 +110,8 @@ function facts(s: Server, live: Live, n: number, sort?: Sort): Fact[] {
     on && live.uptime > 0 && { icon: Clock, label: 'Up for', value: shortUptime(live.uptime) },
     backup !== undefined && { icon: Archive, label: 'Last backup', value: backup ? ago(backup) : 'None yet', title: backup ? dateTime(backup) : undefined },
     next && { icon: CalendarClock, label: next.name, value: ago(next.at), title: `${next.name}, ${dateTime(next.at)}` },
-    { icon: HardDrive, label: 'Disk', value: s.limits.disk ? `${bytes(live.disk)} / ${mb(s.limits.disk)}` : bytes(live.disk) },
+    // Rows have no room for the limit.
+    { icon: HardDrive, label: 'Disk', value: s.limits.disk && n > 3 ? `${bytes(live.disk)} / ${mb(s.limits.disk)}` : bytes(live.disk), title: s.limits.disk ? `of ${mb(s.limits.disk)}` : undefined },
     { icon: ServerIcon, label: 'Node', value: s.node },
     next === null && { icon: CalendarClock, label: 'Next schedule', value: 'None' },
   ];

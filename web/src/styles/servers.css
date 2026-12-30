@@ -108,6 +108,8 @@
 .sv-pick-num b { font-weight: 600; color: var(--text); }
 .sv-inline { display: none; border-bottom: 1px solid var(--border); }
 .sv-inline:last-child { border-bottom: 0; }
+/* The narrow list has room for one number in a group's name. */
+.sv-split .srv-group-count .hide-sm { display: none; }
 /* On phones the details open under the row, which has the picture already. */
 @container srv (max-width: 850px) {
   .sv-split { grid-template-columns: minmax(0, 1fr); }
