@@ -264,12 +264,14 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: 0.45; c
 /* ---------- menus ---------- */
 .menu-wrap { position: relative; display: inline-flex; }
 .menu {
-  position: absolute; z-index: 60; top: calc(100% + 6px); right: 0; min-width: 200px; padding: 6px; background: var(--surface-2); border: 1px solid var(--border-strong);
+  position: fixed; inset: 0 auto auto 0; z-index: 60; width: max-content; min-width: 200px; max-width: calc(100vw - 16px); margin: 0; padding: 6px; overflow: hidden auto; overscroll-behavior: contain;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong);
   border-radius: 10px; box-shadow: var(--shadow); animation: menu-in 180ms var(--ease); transform-origin: top right;
 }
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
-.menu.up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom right; }
-.menu.left { right: auto; left: 0; transform-origin: top left; }
+.menu.left { transform-origin: top left; }
+.menu.up { transform-origin: bottom right; }
+.menu.left.up { transform-origin: bottom left; }
 .menu button, .menu a {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 6px;
   background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background 90ms linear;

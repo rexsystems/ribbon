@@ -66,8 +66,8 @@
   [data-nav='rail'] .search-trigger { flex: none; width: 42px; height: 42px; min-width: 0; margin: 0; padding: 0; justify-content: center; }
   [data-nav='rail'] .topbar-right { flex-direction: column; margin-top: auto; gap: 6px; }
   [data-nav='rail'] .avatar-btn { margin: 4px 0 0; }
-  [data-nav='rail'] .topbar .menu { inset: auto auto 0 calc(100% + 12px); transform-origin: bottom left; }
-  [data-nav='rail'] .topbar-left .menu { inset: 0 auto auto calc(100% + 12px); transform-origin: top left; }
+  [data-nav='rail'] .topbar .menu { --menu-at: side; transform-origin: bottom left; }
+  [data-nav='rail'] .topbar-left .menu { transform-origin: top left; }
 }
 
 /* ---------- side menu ---------- */

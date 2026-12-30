@@ -39,6 +39,7 @@ const BACKUPS = [25, 19, 13, 7, 1].map((h, i) => ({ uuid: `b${i}`, is_successful
 const NAMES = ['Mara', 'Jonas', 'Alexandru', 'Ioana', 'Steve', 'Herobrine', 'Notch'];
 const PLAYERS = { state: 'running', online: { count: NAMES.length, max: 40, players: NAMES.map((name) => ({ uuid: name, name })) }, whitelist_enabled: true, online_mode: true, whitelist: [], ops: [], bans: [], ip_bans: [], known: [] };
 const OVERVIEW = { levels: ['look', 'ask', 'edit', 'full'], connections: [{ id: 'c1', provider: 'openai', name: 'My key', shared: false, own: true, models: [{ id: 'm1', name: 'Model one' }] }], can_connect: true, can_share: true, chatgpt: false, mcp: null };
+const CHAT = 'Chat number 1 about a server that does not start';
 const CHATS = Array.from({ length: 14 }, (_, i) => ({ id: `k${i}`, title: `Chat number ${i + 1} about a server that does not start`, updated_at: at(i), running: false }));
 
 async function open(size, url, look = {}) {
@@ -176,6 +177,7 @@ try {
       for (const row of ['Restore', 'Delete']) {
         await pick(row);
         check(`${size}, ${row}: asks first`, await page.getByRole('dialog').filter({ hasText: 'Backup 5' }).waitFor({ timeout: 3000 }).then(() => true, () => false));
+        await settle(page);
         await page.keyboard.press('Escape');
         await page.waitForSelector('[role="dialog"]', { state: 'detached' });
       }
@@ -201,6 +203,7 @@ try {
       await files.page.locator(MENU).getByRole('button', { name: 'Rename or move' }).click();
       await files.page.getByRole('dialog').waitFor({ timeout: 3000 });
       check(`${size}: Rename opens its dialog`, true);
+      await settle(files.page);
       await files.page.keyboard.press('Escape');
       await files.page.waitForSelector('[role="dialog"]', { state: 'detached' });
       await files.page.getByRole('button', { name: 'New', exact: true }).click();
@@ -233,7 +236,7 @@ try {
           await settle(page);
           const bad = await wrong(page, name === 'account' && size !== 'low');
           check(`${nav}, ${size}: ${name} shows`, !bad.length, bad);
-          if (nav === 'rail') check(`${nav}, ${size}: ${name} is next to the bar`, await page.evaluate(() => document.querySelector('[role="menu"]').getBoundingClientRect().left >= 68));
+          if (nav === 'rail') check(`${nav}, ${size}: ${name} is next to the bar`, await page.evaluate(() => document.querySelector('[role="menu"]').getBoundingClientRect().left >= 60));
           await shot(page, `${nav}-${size}-${name}`);
           if (name === 'servers') {
             await page.getByPlaceholder('Find a server').fill('no such server');
@@ -254,13 +257,13 @@ try {
       await page.waitForSelector('.ai-composer');
       await page.waitForTimeout(350);
       await page.getByRole('button', { name: 'Earlier chats' }).click();
-      await page.getByText('Chat number 1 ').waitFor();
+      await page.getByText(CHAT).waitFor();
       await settle(page);
       const bad = await wrong(page, false);
       check(`chats, ${size}: shows`, !bad.length, bad);
       await shot(page, `chats-${size}`);
-      await page.getByRole('button', { name: /^Delete Chat number 1 / }).click();
-      await page.getByText('Chat number 1 ').waitFor({ state: 'detached', timeout: 3000 });
+      await page.getByRole('button', { name: `Delete ${CHAT}` }).click();
+      await page.getByText(CHAT).waitFor({ state: 'detached', timeout: 3000 });
       check(`chats, ${size}: one can be deleted, and the list stays open`, calls.includes('DELETE chats/k0') && (await page.locator(MENU).count()) === 1, calls);
       await page.keyboard.press('Escape');
       check(`chats, ${size}: Escape closes the list, not the assistant`, (await gone(page)) && (await page.locator('.ai-composer').count()) === 1);

@@ -778,15 +778,66 @@ export function ConfirmModal({ open, onClose, title, children, confirmLabel = 'C
 }
 
 // ---------- menu ----------
-export function Menu({ trigger, children, align = 'right', up, panelClass }: { trigger: (p: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; align?: 'left' | 'right'; up?: boolean; panelClass?: string }) {
+/** A button that opens a panel. The panel is a popover, like the list of a
+ *  Select, so tables and cards that scroll or clip don't cut it off. */
+export function Menu({ trigger, children, align = 'right', panelClass }: { trigger: (p: { open: boolean; toggle: () => void }) => ComponentChildren; children: (close: () => void) => ComponentChildren; align?: 'left' | 'right'; panelClass?: string }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useClickOutside(ref, () => setOpen(false), open);
+  const wrap = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useClickOutside(wrap, () => setOpen(false), open);
+
+  // Under the button, or above it when there is more room there.
+  const place = () => {
+    const p = panel.current;
+    if (!p || !wrap.current) return;
+    const r = wrap.current.getBoundingClientRect();
+    if (!r.width || r.bottom < 0 || r.top > innerHeight) return setOpen(false);
+    const edge = 8;
+    // The bar at the side of the window opens its menus next to it (look.css).
+    const side = getComputedStyle(p).getPropertyValue('--menu-at').trim() === 'side';
+    const from = side ? r.top : r.bottom + 6;
+    const to = side ? r.bottom : r.top - 6;
+    const below = innerHeight - edge - from;
+    const above = to - edge;
+    const full = p.scrollHeight + 2;
+    const up = below < full && above > below;
+    const room = Math.max(120, up ? above : below);
+    p.style.maxHeight = `${room}px`;
+    const x = side ? r.right + 12 : align === 'left' ? r.left : r.right - p.offsetWidth;
+    p.style.left = `${Math.max(edge, Math.min(x, document.documentElement.clientWidth - p.offsetWidth - edge))}px`;
+    p.style.top = `${Math.max(edge, up ? to - Math.min(full, room) : from)}px`;
+    p.classList.toggle('up', up);
+  };
+  // After every render, since the row the button is in may have moved.
+  useLayoutEffect(() => {
+    const p = panel.current;
+    if (!open || !p) return;
+    if (p.showPopover && !p.matches(':popover-open')) p.showPopover();
+    place();
+  });
+  useLayoutEffect(() => {
+    const p = panel.current;
+    if (!open || !p) return;
+    const onScroll = (e: Event) => {
+      if (!p.contains(e.target as Node)) place();
+    };
+    // What it lists may still be loading when it opens.
+    const size = new ResizeObserver(place);
+    size.observe(p);
+    addEventListener('resize', place);
+    document.addEventListener('scroll', onScroll, true);
+    return () => {
+      size.disconnect();
+      removeEventListener('resize', place);
+      document.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open]);
+
   return (
-    <div class="menu-wrap" ref={ref}>
+    <div class="menu-wrap" ref={wrap}>
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
       {open ? (
-        <div class={cls('menu', align === 'left' && 'left', up && 'up', panelClass)} role="menu">
+        <div class={cls('menu', align === 'left' && 'left', panelClass)} role="menu" ref={panel} popover="manual">
           {children(() => setOpen(false))}
         </div>
       ) : null}
