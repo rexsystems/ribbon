@@ -56,7 +56,7 @@ jobs:
       - run: npm run build
 
   ui:
-    name: Server list in Chrome
+    name: Server list and assistant in Chrome
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -73,6 +73,9 @@ jobs:
       # The runner has Chrome; this only drives it.
       - run: npm i --no-save playwright-core@1
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/server_list.mjs
+        timeout-minutes: 6
+      - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/assistant.mjs
+        if: always()
         timeout-minutes: 6
       - name: Upload the pictures
         if: always()
