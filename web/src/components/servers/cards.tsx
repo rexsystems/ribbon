@@ -50,7 +50,7 @@ export function Sub({ s, live, children }: { s: Server; live?: Live; children?: 
   const address = primaryAddress(s);
   return (
     <div class="srv-sub sv-sub">
-      {live ? <span class="truncate">{live.game}{live.version ? ` ${live.version}` : ''}</span> : null}
+      {live ? <span class="sv-game truncate">{live.game}{live.version ? ` ${live.version}` : ''}</span> : null}
       {address ? <CopyText text={address} /> : null}
       {children}
     </div>

@@ -122,6 +122,12 @@ try {
     const d = await describe(page);
     check(`${name}: no text runs into another`, !d.overlaps.length, d.overlaps);
     console.log(`INFO ${name} ${JSON.stringify(d)}`);
+    const uneven = await page.evaluate(() => {
+      const rows = {};
+      for (const c of document.querySelectorAll('.sv-card')) (rows[Math.round(c.getBoundingClientRect().top)] ??= []).push(Math.round(c.querySelector('.sv-facts').getBoundingClientRect().top));
+      return Object.values(rows).filter((tops) => Math.max(...tops) - Math.min(...tops) > 1);
+    });
+    check(`${name}: cards next to each other line up`, !uneven.length, uneven.slice(0, 3));
     await shot(page, name, full);
     await page.context().close();
   }));

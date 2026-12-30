@@ -84,10 +84,10 @@ function ServerLine({ s, live }: { s: Server; live?: Live }) {
   );
 }
 
-function ServerItems({ items, view, live, few }: { items: Server[]; view: View; live: Record<string, Live>; few: boolean }) {
+function ServerItems({ items, view, live, few, single }: { items: Server[]; view: View; live: Record<string, Live>; few: boolean; single: boolean }) {
   if (view === 'cards') {
     return (
-      <div class={cls('sv-grid', few && 'few')}>
+      <div class={cls('sv-grid', few && 'few', single && 'single')}>
         {items.map((s) => (
           <ServerCard s={s} live={live[s.identifier]} key={s.uuid} />
         ))}
@@ -405,10 +405,10 @@ export default function Dashboard() {
           {grouped
             ? sections.map((g) => (
                 <GroupSection key={g.id} g={g} live={live} open={isOpen(g)} onToggle={() => toggle(g)}>
-                  <ServerItems items={g.items} view={view} live={live} few={few} />
+                  <ServerItems items={g.items} view={view} live={live} few={few} single={count === 1} />
                 </GroupSection>
               ))
-            : <ServerItems items={list.items} view={view} live={live} few={few} />}
+            : <ServerItems items={list.items} view={view} live={live} few={few} single={count === 1} />}
           <Pager page={list.pagination.current_page} totalPages={list.pagination.total_pages} total={list.pagination.total_pages > 1 ? list.pagination.total : undefined} onPage={go} />
         </div>
       )}
