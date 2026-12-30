@@ -96,7 +96,18 @@ async function loadLanguage(lang: string): Promise<Extension> {
     case 'json':
       return import('./editor/json').then((m) => m.jsonWithErrors());
     case 'json5':
-      return legacy(import('@codemirror/legacy-modes/mode/javascript').then((m) => m.json));
+      return legacy(
+        import('@codemirror/legacy-modes/mode/javascript').then((m) => {
+          const json5 = m.json as StreamParser<unknown>;
+          return {
+            ...json5,
+            token(stream, state) {
+              const token = json5.token(stream, state);
+              return token === 'string property' ? 'property' : token;
+            },
+          } satisfies StreamParser<unknown>;
+        })
+      );
     case 'yaml':
       return import('@codemirror/lang-yaml').then((m) => [
         m.yaml(),

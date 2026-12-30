@@ -36,7 +36,7 @@ const FILES = [
   ['bukkit.yml', '# main\nsettings:\n  allow-end: true\n  throttle: 4000\n  shutdown-message: Server closed\n  name: "x y"\n  worlds:\n    - world_nether\n', [['# main', 'comment'], ['settings', 'property'], ['true', 'number'], ['4000', 'number'], ['Server closed', 'string'], ['"x y"', 'string'], ['world_nether', 'string']]],
   ['config.yml.old', 'lang: en\n', [['lang', 'property'], ['en', 'string']]],
   ['ops.json', '[\n  { "name": "Alex", "level": 4, "bypass": false }\n]\n', [['"name"', 'property'], ['"Alex"', 'string'], ['4', 'number'], ['false', 'number']]],
-  ['mod.json5', '{\n  // note\n  "size": 3,\n  "on": true\n}\n', [['// note', 'comment'], ['"size"', 'property'], ['3', 'number'], ['true', 'number']]],
+  ['mod.json5', '{\n  // note\n  "size": 3,\n  name: 1,\n  "on": true\n}\n', [['// note', 'comment'], ['"size"', 'property'], ['name', 'property'], ['3', 'number'], ['true', 'number']]],
   ['velocity.toml', '# proxy\nbind = "0.0.0.0:25577"\nplayers = 500\nonline = true\n', [['# proxy', 'comment'], ['bind', 'property'], ['"0.0.0.0:25577"', 'string'], ['500', 'number'], ['true', 'number']]],
   ['latest.log', '[12:00:01] [Server thread/INFO]: Done (3.2s)!\n[12:00:02] [Server thread/WARN]: Slow\n[12:00:03] [Server thread/ERROR]: Broken\njava.lang.NullPointerException: x\n\tat a.b.C.d(C.java:1)\n', [['INFO', 'string'], ['WARN', 'number'], ['ERROR', '--danger'], ['java.lang.NullPointerException', '--danger']]],
   ['start.sh', '#!/bin/bash\n# go\nif [ -f a ]; then echo "hi"; fi\n', [['# go', 'comment'], ['if', 'keyword'], ['echo', 'function'], ['"hi"', 'string']]],
