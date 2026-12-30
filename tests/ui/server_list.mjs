@@ -44,7 +44,7 @@ async function open(url, size, { theme = 'dark', view, look } = {}) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => check('no errors on the page', false, String(e)));
   await page.goto(url);
-  await page.waitForSelector('.sv-card .sv-fact, .srv-row .meter, .srv-line .badge');
+  await page.waitForSelector('.sv-card .sv-fact, .srv-row .badge, .srv-line .badge');
   await page.waitForTimeout(500);
   return page;
 }
@@ -67,6 +67,46 @@ const layout = (page) =>
     return [...new Set(bad)].slice(0, 6);
   });
 
+/** What a picture would tell: how things sit, texts that run into each other or are cut off, and hard to read colors. */
+const describe = (page) =>
+  page.evaluate(() => {
+    const out = { boxes: {}, overlaps: [], cut: [], faint: [] };
+    const seen = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';
+    const size = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top + scrollY, r.width, r.height].map(Math.round).join(' '); };
+    for (const sel of ['.page-head', '.srv-views', '.page-head .search-input', '.sv-sum', '.sv-sum-cell', '.srv-bar', '.srv-group-head', '.sv-card', '.srv-row', '.srv-line', '.sv-tile', '.sv-plot', '.sv-idle', '.sv-facts', '.sv-fact', '.arr-group', '.arr-head', '.arr-row', '.arr-grip', '.arr-bar']) {
+      const all = [...document.querySelectorAll(sel)].filter(seen);
+      if (all.length) out.boxes[sel] = `${all.length}: ${all.slice(0, 5).map(size).join(' | ')}`;
+    }
+    const main = document.querySelector('.container');
+    const texts = [...main.querySelectorAll('*')].filter((el) => seen(el) && !el.closest('.sr-only, [aria-hidden=true]') && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim()));
+    const name = (el) => `${(el.textContent || '').trim().slice(0, 30)} (${el.className})`;
+    const rects = texts.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); const c = el.closest('.truncate')?.getBoundingClientRect(); return { el, l: r.left, r: Math.min(r.right, c?.right ?? 1e9), t: r.top, b: r.bottom }; }).slice(0, 400);
+    for (let i = 0; i < rects.length; i++)
+      for (let j = i + 1; j < rects.length; j++) {
+        const [a, b] = [rects[i], rects[j]];
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 5) out.overlaps.push(`${name(a.el)} x ${name(b.el)}`);
+      }
+    for (const el of main.querySelectorAll('.truncate, .select-value')) if (seen(el) && el.scrollWidth > el.clientWidth + 1) out.cut.push(name(el));
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgba = (c) => { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = c; canvas.fillRect(0, 0, 1, 1); return [...canvas.getImageData(0, 0, 1, 1).data]; };
+    const lum = (c) => c.slice(0, 3).map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const worst = {};
+    for (const el of texts) {
+      let bg = null;
+      for (let p = el; p && !bg; p = p.parentElement) { const c = rgba(getComputedStyle(p).backgroundColor); if (c[3] > 200) bg = c; }
+      const [x, y] = [lum(rgba(getComputedStyle(el).color)), lum(bg || [11, 12, 15])];
+      const ratio = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+      const k = String(el.className);
+      if (ratio < 3 && (!worst[k] || ratio < worst[k])) worst[k] = Math.round(ratio * 10) / 10;
+    }
+    out.faint = worst;
+    out.overlaps = [...new Set(out.overlaps)].slice(0, 8);
+    out.cut = [...new Set(out.cut)].slice(0, 12);
+    out.height = document.documentElement.scrollHeight;
+    return out;
+  });
+
 try {
   const [one, three, many] = await Promise.all([panel(1), panel(3, true), panel(60, true)]);
   const looks = [
@@ -79,6 +119,9 @@ try {
     const page = await open(url, size, opts);
     const bad = await layout(page);
     check(`${name}: everything fits`, !bad.length, bad);
+    const d = await describe(page);
+    check(`${name}: no text runs into another`, !d.overlaps.length, d.overlaps);
+    console.log(`INFO ${name} ${JSON.stringify(d)}`);
     await shot(page, name, full);
     await page.context().close();
   }));
@@ -112,6 +155,7 @@ try {
   await pc.keyboard.press('Enter');
   for (const n of ['Discord bot 1', 'Player data 1', 'Discord bot 2']) if (await pc.locator(row(n)).count()) await pc.click(`${row(n)} .srv-name`);
   await shot(pc, 'picked-pc');
+  console.log(`INFO picked-pc ${JSON.stringify(await describe(pc))}`);
   check('arranging: everything fits', !(await layout(pc)).length, await layout(pc));
   await pc.getByLabel('Move to a group').click();
   await pc.getByRole('option', { name: 'Bots' }).click();
@@ -152,6 +196,7 @@ try {
   await phone.evaluate(() => scrollTo(0, 0));
   await phone.tap(`${row(moving)} .srv-name`);
   await shot(phone, 'picked-phone');
+  console.log(`INFO picked-phone ${JSON.stringify(await describe(phone))}`);
   check('picking on a phone: everything fits', !(await layout(phone)).length, await layout(phone));
   await phone.tap('text=Done');
   await phone.waitForSelector('.srv-group');
