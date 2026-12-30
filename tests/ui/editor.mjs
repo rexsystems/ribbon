@@ -96,38 +96,64 @@ section-${i}:
   limit: ${i}
   message: Hello number ${i}, welcome back
 `).join('')}`;
-const comments = (text) => text.split('\n').filter((l) => /^\s*#/.test(l)).map((l) => l.trim());
-
-// The parser alone: read a part of the file and then the rest, or change a letter, and no comment may get lost.
+// The parsers alone: read a part of a file and then the rest, or change a letter, and no comment may get lost.
 {
-  const { yamlLanguage } = await import(need.resolve('@codemirror/lang-yaml').replace('index.cjs', 'index.js'));
-  const { TreeFragment } = await import(need.resolve('@lezer/common').replace('index.cjs', 'index.js'));
-  const { parser } = yamlLanguage;
-  const found = (tree, text) => {
-    const out = new Set();
-    tree.iterate({ enter: (n) => { if (n.name === 'Comment') out.add(text.slice(n.from, n.to)); } });
-    return comments(text).filter((c) => !out.has(c));
+  const from = (name) => import(need.resolve(name).replace('index.cjs', 'index.js'));
+  const { keepComments } = await import(new URL('src/components/editor/comments.ts', new URL('../../web/', import.meta.url)));
+  const { TreeFragment } = await from('@lezer/common');
+  const many = (one) => Array.from({ length: 60 }, (_, i) => one(i)).join('');
+  const JS = `// The bot\nconst a = 1;\n// Second\nconst b = 2;\nfunction main() {\n\n  // First in the block\n  start(1);\n  // Next\n${many((i) => `  // Step ${i}\n  if (a > ${i}) {\n    // Inside ${i}\n    call(${i}, "some words to make it longer");\n    done(${i});\n  }\n`)}}\n`;
+  const PY = `# The bot\nimport os\n# Second\nimport sys\n\ndef main():\n    # First in the block\n    start(1)\n    # Next\n${many((i) => `    # Step ${i}\n    if a > ${i}:\n        # Inside ${i}\n        call(${i}, "some words to make it longer")\n        done(${i})\n`)}\n`;
+  const CSS = `/* The page */\na { color: red; }\n/* Second */\nb { color: blue; }\n${many((i) => `/* Part ${i} */\n.part-${i} {\n  /* Inside ${i} */\n  color: red;\n  /* Then ${i} */\n  background: blue;\n}\n`)}`;
+  const LANGS = {
+    YAML: [(await from('@codemirror/lang-yaml')).yaml(), /^#/, LILAC],
+    JavaScript: [(await from('@codemirror/lang-javascript')).javascript({ jsx: true }), /^\/[/*]/, JS],
+    TypeScript: [(await from('@codemirror/lang-javascript')).javascript({ typescript: true }), /^\/[/*]/, JS],
+    Python: [(await from('@codemirror/lang-python')).python(), /^#/, PY],
+    CSS: [(await from('@codemirror/lang-css')).css(), /^\/\*/, CSS],
   };
-  check('YAML read in one go: every comment', !found(parser.parse(LILAC), LILAC).length, found(parser.parse(LILAC), LILAC));
-  let bad = [];
-  for (let stop = 40; stop < LILAC.length; stop += 41) {
-    const half = parser.startParse(LILAC);
-    let tree = null;
-    while (!tree && half.parsedPos < stop) tree = half.advance();
-    if (!tree) half.stopAt(half.parsedPos);
-    while (!tree) tree = half.advance();
-    const lost = found(parser.parse(LILAC, TreeFragment.addTree(tree, [], true)), LILAC);
-    if (lost.length) bad.push([stop, ...lost]);
+  const read = (tree, text) => {
+    const out = [];
+    tree.iterate({ enter: (n) => { if (/Comment$/.test(n.name)) out.push(text.slice(n.from, n.to)); } });
+    return out;
+  };
+  const lost = (parser, tree, text) => {
+    const have = new Set(read(tree, text));
+    return read(parser.parse(text), text).filter((c) => !have.has(c));
+  };
+  const parts = (parser, doc) => {
+    const bad = [];
+    for (let stop = 40; stop < doc.length; stop += 97) {
+      const half = parser.startParse(doc);
+      let tree = null;
+      while (!tree && half.parsedPos < stop) tree = half.advance();
+      if (!tree) half.stopAt(half.parsedPos);
+      while (!tree) tree = half.advance();
+      const gone = lost(parser, parser.parse(doc, TreeFragment.addTree(tree, [], true)), doc);
+      if (gone.length) bad.push([stop, ...gone]);
+    }
+    return bad;
+  };
+  const typing = (parser, doc) => {
+    const bad = [];
+    const whole = TreeFragment.addTree(parser.parse(doc));
+    for (let at = 0; at < doc.length; at += 37) {
+      const text = `${doc.slice(0, at)}x${doc.slice(at)}`;
+      const gone = lost(parser, parser.parse(text, TreeFragment.applyChanges(whole, [{ fromA: at, toA: at, fromB: at, toB: at + 1 }])), text);
+      if (gone.length) bad.push([at, ...gone]);
+    }
+    return bad;
+  };
+  for (const [name, [support, comment, doc]] of Object.entries(LANGS)) {
+    const plain = support.language.parser;
+    const { parser } = keepComments(support, comment).language;
+    check(`${name}: the test has comments`, read(plain.parse(doc), doc).length > 60, read(plain.parse(doc), doc).length);
+    const [p, t] = [parts(parser, doc), typing(parser, doc)];
+    check(`${name} read in two parts: every comment`, !p.length, [p.length, ...p.slice(0, 4)]);
+    check(`${name} after typing a letter: every comment`, !t.length, [t.length, ...t.slice(0, 4)]);
+    const what = (bad) => `${bad.length} (${[...new Set(bad.flatMap((b) => b.slice(1)))].slice(0, 3).join(', ')})`;
+    console.log(`INFO ${name} with the parser as it comes, times a comment is lost: in parts ${what(parts(plain, doc))}, typing ${what(typing(plain, doc))}`);
   }
-  check('YAML read in two parts: every comment', !bad.length, [bad.length, ...bad.slice(0, 6)]);
-  bad = [];
-  const whole = TreeFragment.addTree(parser.parse(LILAC));
-  for (let at = 0; at < LILAC.length; at += 13) {
-    const text = `${LILAC.slice(0, at)}x${LILAC.slice(at)}`;
-    const lost = found(parser.parse(text, TreeFragment.applyChanges(whole, [{ fromA: at, toA: at, fromB: at, toB: at + 1 }])), text).filter((c) => !found(parser.parse(text), text).includes(c));
-    if (lost.length) bad.push([at, ...lost]);
-  }
-  check('YAML after typing a letter: every comment', !bad.length, [bad.length, ...bad.slice(0, 6)]);
 }
 
 const CUSTOM = { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 };
@@ -293,6 +319,7 @@ try {
       const cdp = await ctx.newCDPSession(p);
       await cdp.send('Emulation.setCPUThrottlingRate', { rate });
       await p.goto(`${URL_}/server/1a7ce997/files/edit?file=%2Flilac.yml`);
+      await p.waitForSelector('.cm-content .cm-line');
       await settled(p, [['online-mode', 'property']]);
       await p.waitForTimeout(600);
       for (const l of await pale(p)) lost.add(`${rate}x slower: ${l}`);

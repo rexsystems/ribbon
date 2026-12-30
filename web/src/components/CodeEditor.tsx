@@ -3,7 +3,10 @@ import { EditorState, Compartment, Extension, Prec } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, highlightSpecialChars, rectangularSelection, crosshairCursor, dropCursor } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
+import { look } from '@/lib/look';
+import { theme as panelTheme } from '@/lib/store';
 import { toast } from '@/lib/toast';
+import { keepComments } from './editor/comments';
 import { findWidget } from './editor/find';
 import { bracketColors, indentUnitOf, richEditing } from './editor/extras';
 import { HighlightStyle, syntaxHighlighting, indentOnInput, bracketMatching, foldGutter, foldKeymap, StreamLanguage, StreamParser } from '@codemirror/language';
@@ -109,23 +112,24 @@ async function loadLanguage(lang: string): Promise<Extension> {
         })
       );
     case 'yaml':
-      return import('@codemirror/lang-yaml').then((m) => [
-        m.yaml(),
+      return [
+        keepComments((await import('@codemirror/lang-yaml')).yaml(), /^#/),
         // Most values in a config have no quotes and the parser only calls them content.
-        syntaxHighlighting(HighlightStyle.define([{ tag: t.content, color: 'var(--syn-string)' }], { scope: m.yamlLanguage })),
-      ]);
+        // Without a scope: the minimap doesn't look at styles that have one.
+        syntaxHighlighting(HighlightStyle.define([{ tag: t.content, color: 'var(--syn-string)' }])),
+      ];
     case 'javascript':
-      return (await import('@codemirror/lang-javascript')).javascript({ jsx: true });
+      return keepComments((await import('@codemirror/lang-javascript')).javascript({ jsx: true }), /^\/[/*]/);
     case 'typescript':
-      return (await import('@codemirror/lang-javascript')).javascript({ typescript: true });
+      return keepComments((await import('@codemirror/lang-javascript')).javascript({ typescript: true }), /^\/[/*]/);
     case 'xml':
       return (await import('@codemirror/lang-xml')).xml();
     case 'html':
       return (await import('@codemirror/lang-html')).html();
     case 'css':
-      return (await import('@codemirror/lang-css')).css();
+      return keepComments((await import('@codemirror/lang-css')).css(), /^\/\*/);
     case 'python':
-      return (await import('@codemirror/lang-python')).python();
+      return keepComments((await import('@codemirror/lang-python')).python(), /^#/);
     case 'markdown':
       return (await import('@codemirror/lang-markdown')).markdown();
     case 'properties':
@@ -304,6 +308,12 @@ export function CodeEditor({ value, language = 'plain', onChange, onSave, readOn
       alive = false;
     };
   }, [language]);
+
+  // The minimap is a drawing: it takes the new colors when the editor updates.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => view.current?.dispatch({}));
+    return () => cancelAnimationFrame(frame);
+  }, [panelTheme.value, look.value]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: roComp.current.reconfigure(EditorState.readOnly.of(!!readOnly)) });

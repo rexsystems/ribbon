@@ -1,6 +1,6 @@
 import { EditorState, Extension, Prec, RangeSetBuilder } from '@codemirror/state';
 import { Decoration, DecorationSet, EditorView, keymap, ViewPlugin, ViewUpdate } from '@codemirror/view';
-import { indentUnit, syntaxTree } from '@codemirror/language';
+import { indentUnit, language, syntaxTree } from '@codemirror/language';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completeAnyWord, completionKeymap } from '@codemirror/autocomplete';
 import { indentationMarkers } from '@replit/codemirror-indentation-markers';
 import { showMinimap } from '@replit/codemirror-minimap';
@@ -86,6 +86,7 @@ export const richEditing: Extension = [
 ];
 
 const MINIMAP_MAX_LINES = 20_000;
-export const minimap: Extension = showMinimap.compute(['doc'], (state) =>
+// The language comes after the text; naming it here has the minimap colored when it does.
+export const minimap: Extension = showMinimap.compute(['doc', language], (state) =>
   state.doc.lines > MINIMAP_MAX_LINES ? null : { create: () => ({ dom: document.createElement('div') }), displayText: 'blocks', showOverlay: 'always' }
 );
