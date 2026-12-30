@@ -144,6 +144,8 @@
 .arr-still { height: 100%; }
 .arr-still > * { height: 100%; }
 .arr-cell .sv-card-in { padding-left: calc(var(--rail) + 14px); }
+/* The rail takes the room of the limits. */
+@container (max-width: 460px) { .arr-cell .sv-usage-head .faint { display: none; } }
 .arr-cell .sv-row { padding-left: calc(var(--rail) + 12px); }
 .arr-cell .sv-pick, .arr .srv-line { padding-left: calc(var(--rail) + 6px); }
 .arr-cell:last-child :is(.sv-row, .sv-pick, .srv-line) { border-bottom: 0; }

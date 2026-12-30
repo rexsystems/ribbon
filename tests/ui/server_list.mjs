@@ -252,9 +252,9 @@ try {
     await pc.keyboard.type('Bots');
     await pc.keyboard.press('Enter');
     check(`${view}: an empty group has room to drop on`, await pc.locator('.arr-empty').isVisible());
-    for (const n of ['Discord bot 1', 'Player data 1']) await pc.locator(`${row(n)}`).click();
+    for (const n of ['Discord bot 2', 'Player data 2']) await pc.locator(`${row(n)}`).click();
     await sits(pc, `picked-${view}-pc`);
-    [x, y] = await mid(pc, row('Player data 1'));
+    [x, y] = await mid(pc, row('Player data 2'));
     await pc.mouse.move(x, y);
     await pc.mouse.down();
     await pc.mouse.move(x, y - 20, { steps: 3 });
@@ -264,11 +264,11 @@ try {
     await pc.waitForTimeout(80);
     check(`${view}: the group lights up`, (await pc.locator('.srv-group.into').count()) === 1);
     await pc.mouse.up();
-    check(`${view}: picked ones go in together`, (await groups(pc))[0].join() === 'Bots,Discord bot 1,Player data 1', await groups(pc));
+    check(`${view}: picked ones go in together`, (await groups(pc))[0].join() === 'Bots,Discord bot 2,Player data 2', await groups(pc));
     await pc.waitForTimeout(300);
     await arranging(pc, false);
     const off = await groups(pc).then(() => pc.$$eval('.srv-group', (gs) => gs.map((g) => [g.querySelector('.srv-group-name').textContent, g.querySelector('.srv-name').textContent])));
-    check(`${view}: switched off, the list has the new order`, JSON.stringify(off) === '[["Bots","Discord bot 1"],["Other servers","Survival"]]', off);
+    check(`${view}: switched off, the list has the new order`, JSON.stringify(off) === '[["Bots","Discord bot 2"],["Other servers","Survival"]]', off);
     await pc.locator(`${ITEM[view]}`).first().click();
     check(`${view}: and servers open again`, view === 'details' ? await pc.locator('.sv-side').isVisible() : /\/server\//.test(pc.url()), pc.url());
     await pc.context().close();
