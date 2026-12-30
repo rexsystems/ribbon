@@ -96,25 +96,14 @@ section-${i}:
   limit: ${i}
   message: Hello number ${i}, welcome back
 `).join('')}`;
-// The parsers alone: read a part of a file and then the rest, or change a letter, and no comment may get lost.
+// The YAML parser alone: read a part of a file and then the rest, or change a letter, and no comment may get lost.
 {
   const from = (name) => import(need.resolve(name).replace('index.cjs', 'index.js'));
   const { keepComments } = await import(new URL('src/components/editor/comments.ts', new URL('../../web/', import.meta.url)));
   const { TreeFragment } = await from('@lezer/common');
-  const many = (one) => Array.from({ length: 60 }, (_, i) => one(i)).join('');
-  const JS = `// The bot\nconst a = 1;\n// Second\nconst b = 2;\nfunction main() {\n\n  // First in the block\n  start(1);\n  // Next\n${many((i) => `  // Step ${i}\n  if (a > ${i}) {\n    // Inside ${i}\n    call(${i}, "some words to make it longer");\n    done(${i});\n  }\n`)}}\n`;
-  const PY = `# The bot\nimport os\n# Second\nimport sys\n\ndef main():\n    # First in the block\n    start(1)\n    # Next\n${many((i) => `    # Step ${i}\n    if a > ${i}:\n        # Inside ${i}\n        call(${i}, "some words to make it longer")\n        done(${i})\n`)}\n`;
-  const CSS = `/* The page */\na { color: red; }\n/* Second */\nb { color: blue; }\n${many((i) => `/* Part ${i} */\n.part-${i} {\n  /* Inside ${i} */\n  color: red;\n  /* Then ${i} */\n  background: blue;\n}\n`)}`;
-  const LANGS = {
-    YAML: [(await from('@codemirror/lang-yaml')).yaml(), /^#/, LILAC],
-    JavaScript: [(await from('@codemirror/lang-javascript')).javascript({ jsx: true }), /^\/[/*]/, JS],
-    TypeScript: [(await from('@codemirror/lang-javascript')).javascript({ typescript: true }), /^\/[/*]/, JS],
-    Python: [(await from('@codemirror/lang-python')).python(), /^#/, PY],
-    CSS: [(await from('@codemirror/lang-css')).css(), /^\/\*/, CSS],
-  };
   const read = (tree, text) => {
     const out = [];
-    tree.iterate({ enter: (n) => { if (/Comment$/.test(n.name)) out.push(text.slice(n.from, n.to)); } });
+    tree.iterate({ enter: (n) => { if (n.name === 'Comment') out.push(text.slice(n.from, n.to)); } });
     return out;
   };
   const lost = (parser, tree, text) => {
@@ -144,16 +133,10 @@ section-${i}:
     }
     return bad;
   };
-  for (const [name, [support, comment, doc]] of Object.entries(LANGS)) {
-    const plain = support.language.parser;
-    const { parser } = keepComments(support, comment).language;
-    check(`${name}: the test has comments`, read(plain.parse(doc), doc).length > 60, read(plain.parse(doc), doc).length);
-    const [p, t] = [parts(parser, doc), typing(parser, doc)];
-    check(`${name} read in two parts: every comment`, !p.length, [p.length, ...p.slice(0, 4)]);
-    check(`${name} after typing a letter: every comment`, !t.length, [t.length, ...t.slice(0, 4)]);
-    const what = (bad) => `${bad.length} (${[...new Set(bad.flatMap((b) => b.slice(1)))].slice(0, 3).join(', ')})`;
-    console.log(`INFO ${name} with the parser as it comes, times a comment is lost: in parts ${what(parts(plain, doc))}, typing ${what(typing(plain, doc))}`);
-  }
+  const { parser } = keepComments((await from('@codemirror/lang-yaml')).yaml()).language;
+  const [p, t] = [parts(parser, LILAC), typing(parser, LILAC)];
+  check('YAML read in two parts: every comment', !p.length, [p.length, ...p.slice(0, 4)]);
+  check('YAML after typing a letter: every comment', !t.length, [t.length, ...t.slice(0, 4)]);
 }
 
 const CUSTOM = { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 };

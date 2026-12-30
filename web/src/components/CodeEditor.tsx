@@ -113,23 +113,23 @@ async function loadLanguage(lang: string): Promise<Extension> {
       );
     case 'yaml':
       return [
-        keepComments((await import('@codemirror/lang-yaml')).yaml(), /^#/),
+        keepComments((await import('@codemirror/lang-yaml')).yaml()),
         // Most values in a config have no quotes and the parser only calls them content.
         // Without a scope: the minimap doesn't look at styles that have one.
         syntaxHighlighting(HighlightStyle.define([{ tag: t.content, color: 'var(--syn-string)' }])),
       ];
     case 'javascript':
-      return keepComments((await import('@codemirror/lang-javascript')).javascript({ jsx: true }), /^\/[/*]/);
+      return (await import('@codemirror/lang-javascript')).javascript({ jsx: true });
     case 'typescript':
-      return keepComments((await import('@codemirror/lang-javascript')).javascript({ typescript: true }), /^\/[/*]/);
+      return (await import('@codemirror/lang-javascript')).javascript({ typescript: true });
     case 'xml':
       return (await import('@codemirror/lang-xml')).xml();
     case 'html':
       return (await import('@codemirror/lang-html')).html();
     case 'css':
-      return keepComments((await import('@codemirror/lang-css')).css(), /^\/\*/);
+      return (await import('@codemirror/lang-css')).css();
     case 'python':
-      return keepComments((await import('@codemirror/lang-python')).python(), /^#/);
+      return (await import('@codemirror/lang-python')).python();
     case 'markdown':
       return (await import('@codemirror/lang-markdown')).markdown();
     case 'properties':
