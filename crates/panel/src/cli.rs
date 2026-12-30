@@ -279,6 +279,11 @@ pub fn run() -> Result<()> {
                     Cmd::Serve => {
                         crate::db::migrate(&db).await?;
                         crate::services::eggs::seed_defaults(&db).await?;
+                        match crate::services::eggs::repair(&db).await {
+                            Ok(0) => {}
+                            Ok(n) => tracing::info!("gave {n} Lilac servers an image they can start in"),
+                            Err(e) => tracing::warn!(error = %e, "could not check the Lilac egg's image"),
+                        }
                         let state = AppState::new(cfg, db)?;
                         crate::server::serve(state).await
                     }

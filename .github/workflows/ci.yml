@@ -85,6 +85,15 @@ jobs:
           path: ${{ runner.temp }}/ui
           retention-days: 7
 
+  lilac:
+    name: Lilac egg with the real release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The second image is the one the egg first had, to compare.
+      - run: python3 tests/e2e/lilac_egg.py ghcr.io/pterodactyl/yolks:debian
+        timeout-minutes: 15
+
   e2e-db:
     name: Full stack e2e (optional)
     # Skipped unless started by hand with the "e2e" input: it needs Docker,

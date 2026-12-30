@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useLocation, useSearch } from 'wouter-preact';
 import { users as usersApi, AdminUser } from '@/api/admin';
 import { useDebounced, useClickOutside } from '@/lib/hooks';
+import { Avatar } from '@/components/Avatar';
 import { Field } from '@/components/ui';
 import { cls } from '@/lib/format';
 
@@ -100,9 +101,7 @@ export function UserPicker({ value, onChange, label = 'Owner', error, initial }:
               {results.length ? (
                 results.map((u, i) => (
                   <button type="button" role="option" aria-selected={i === active} class={cls(i === active && 'active', value === u.id && 'selected')} key={u.id} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(u)}>
-                    <span class="avatar" style={{ width: 22, height: 22, fontSize: 10 }}>
-                      {u.username.slice(0, 2)}
-                    </span>
+                    <Avatar name={u.username} email={u.email} size={22} />
                     <span class="grow truncate">
                       {u.username} <span class="faint">{u.email}</span>
                     </span>

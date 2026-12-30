@@ -526,6 +526,55 @@ pub async fn add_from_library(db: &Db, keys: &[String], author: &str) -> Result<
     Ok(count)
 }
 
+/// Lilac first came with an image whose glibc (2.28) is too old for it, so it
+/// could never start there. Panels that have the egg get the new image, and so
+/// do its servers; any other image is somebody's own choice and stays.
+pub async fn repair(db: &Db) -> Result<u64> {
+    const OLD: &str = "ghcr.io/pterodactyl/yolks:debian";
+    let library = library()?;
+    let Some(lilac) = library.iter().find(|e| e.key == "minecraft/lilac") else {
+        return Ok(0);
+    };
+    let new = lilac.egg["docker_images"]
+        .as_object()
+        .and_then(|i| i.values().next())
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("the Lilac egg has no image"))?;
+    let eggs: Vec<(u32, Option<sqlx::types::Json<Value>>)> =
+        sqlx::query_as("SELECT id, docker_images FROM eggs WHERE name = ? AND author = ?")
+            .bind(lilac.name())
+            .bind(lilac.author())
+            .fetch_all(db)
+            .await?;
+    let mut servers = 0;
+    for (id, images) in eggs {
+        if let Some(sqlx::types::Json(Value::Object(mut images))) = images {
+            let mut changed = false;
+            for image in images.values_mut().filter(|i| *i == OLD) {
+                *image = new.into();
+                changed = true;
+            }
+            if changed {
+                sqlx::query(
+                    "UPDATE eggs SET docker_images = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?",
+                )
+                .bind(Value::Object(images).to_string())
+                .bind(id)
+                .execute(db)
+                .await?;
+            }
+        }
+        servers += sqlx::query("UPDATE servers SET image = ?, updated_at = UTC_TIMESTAMP() WHERE egg_id = ? AND image = ?")
+            .bind(new)
+            .bind(id)
+            .bind(OLD)
+            .execute(db)
+            .await?
+            .rows_affected();
+    }
+    Ok(servers)
+}
+
 /// Seed the bundled nests and eggs when the nests table is empty.
 pub async fn seed_defaults(db: &Db) -> Result<usize> {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nests")

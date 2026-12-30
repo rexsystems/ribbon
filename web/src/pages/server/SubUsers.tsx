@@ -5,7 +5,7 @@ import { useServer } from './context';
 import { useApi, useTitle } from '@/lib/hooks';
 import { user } from '@/lib/store';
 import { toast } from '@/lib/toast';
-import { initials } from '@/lib/format';
+import { Avatar } from '@/components/Avatar';
 import { Badge, Button, Checkbox, ConfirmModal, Empty, ErrorBlock, FormModal, Input, Loading, PageHead, Panel } from '@/components/ui';
 
 export default function SubUsers() {
@@ -40,7 +40,7 @@ export default function SubUsers() {
           <ul class="user-list">
             {list.map((u) => (
               <li key={u.uuid}>
-                <span class="avatar">{initials(u.username)}</span>
+                <Avatar name={u.username} email={u.email} />
                 <div class="grow" style={{ minWidth: 0 }}>
                   <div class="row">
                     <strong class="truncate">{u.username}</strong>

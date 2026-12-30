@@ -6,7 +6,8 @@ import { rel } from '@/api/fractal';
 import { useApi, useTitle, invalidate } from '@/lib/hooks';
 import { user as me } from '@/lib/store';
 import { toast } from '@/lib/toast';
-import { dateTime, initials, mb } from '@/lib/format';
+import { dateTime, mb } from '@/lib/format';
+import { Avatar } from '@/components/Avatar';
 import { Badge, Button, ConfirmModal, Empty, ErrorBlock, Input, Loading, PageHead, Pager, Panel, SearchInput, Switch, useForm } from '@/components/ui';
 import { useListParams } from './common';
 
@@ -52,7 +53,7 @@ export function UsersList() {
                   <tr key={u.id}>
                     <td>
                       <div class="row">
-                        <span class="avatar">{initials(u.username)}</span>
+                        <Avatar name={u.username} email={u.email} />
                         <div style={{ minWidth: 0 }}>
                           <Link href={`/admin/users/${u.id}`} class="cell-link">
                             {u.username}
@@ -121,7 +122,16 @@ export function UserEdit({ id }: { id?: number }) {
     <div>
       <PageHead
         back={{ href: '/admin/users', label: 'Users' }}
-        title={u ? u.username : 'New user'}
+        title={
+          u ? (
+            <span class="row">
+              <Avatar name={u.username} email={u.email} size={36} />
+              <span class="truncate">{u.username}</span>
+            </span>
+          ) : (
+            'New user'
+          )
+        }
         sub={u ? `${u.email} · joined ${dateTime(u.created_at)}` : undefined}
         actions={
           u && !self ? (

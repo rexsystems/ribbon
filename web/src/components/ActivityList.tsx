@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { ActivityLog, activity } from '@/api/client';
 import { useApi } from '@/lib/hooks';
 import { ago, dateTime } from '@/lib/format';
+import { Avatar } from './Avatar';
 import { Badge, Empty, ErrorBlock, Loading, Pager, Button } from './ui';
 import { X } from 'lucide-preact';
 
@@ -54,6 +55,7 @@ export function ActivityList({ server }: { server?: string }) {
         <ul class="activity">
           {data.items.map((log) => (
             <li key={log.id}>
+              <Avatar name={actorName(log)} email={(log.relationships?.actor as any)?.attributes?.email} />
               <div class="activity-main">
                 <div class="row-wrap">
                   <strong>{actorName(log)}</strong>

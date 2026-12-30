@@ -372,6 +372,28 @@ try {
     await ctx.close();
   }
 
+  // And everywhere else a user is shown.
+  const faces = await browser.newContext(SIZES.pc);
+  await faces.route('https://gravatar.com/**', (r) => r.fulfill({ contentType: 'image/png', body: PNG }));
+  const who = await faces.newPage();
+  const loaded = async (name, sel) => {
+    await who.waitForSelector(sel);
+    await who.waitForTimeout(700);
+    const all = await who.$$eval(sel, (els) => els.map((a) => { const i = a.querySelector('img'); return !!i && getComputedStyle(i).opacity === '1'; }));
+    check(`${name}: Gravatars, not initials`, all.length > 0 && all.every(Boolean), all);
+    check(`${name}: everything fits`, !(await layout(who)).length, await layout(who));
+  };
+  for (const [name, path, sel] of [['admin users', 'admin/users', '.table .avatar'], ['a user in admin', 'admin/users/2', '.page-head .avatar'], ['subusers', 'server/1a7ce997/users', '.user-list .avatar'], ['server activity', 'server/1a7ce997/activity', '.activity .avatar'], ['account activity', 'account/activity', '.activity .avatar']]) {
+    await who.goto(`${three}${path}`);
+    await loaded(name, sel);
+    await shot(who, `faces-${name.replace(/ /g, '-')}`);
+  }
+  await who.goto(`${three}admin/servers/new`);
+  await who.locator('.combo input, input[role=combobox]').first().click();
+  await who.keyboard.type('a');
+  await loaded('picking an owner', '.combo-list .avatar');
+  await faces.close();
+
   // Sorting and closing.
   await pc.getByLabel('Sort by').click();
   await shot(pc, 'sort-pc');
