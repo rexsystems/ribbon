@@ -18,9 +18,8 @@ const check = (name, ok, detail = '') => {
   if (!ok) failed++;
 };
 const kids = [];
-const run = (args, env) => kids.push(spawn(process.execPath, args, { cwd: web, env: { ...process.env, ...env }, stdio: 'ignore' }));
 const up = async (url) => {
-  for (let i = 0; i < 150; i++) {
+  for (let i = 0; i < 50; i++) {
     if (await fetch(url).then((r) => r.ok, () => false)) return url;
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -28,11 +27,9 @@ const up = async (url) => {
 };
 let port = 8200;
 async function panel(servers, groups) {
-  const api = port++;
-  const ui = port++;
-  run(['dev/mock-server.mjs'], { MOCK_PORT: String(api), MOCK_AUTOLOGIN: '1', MOCK_SERVERS: String(servers), ...(groups ? { MOCK_GROUPS: '1' } : {}) });
-  run(['node_modules/vite/bin/vite.js', 'preview', '--port', String(ui), '--strictPort', '--host', '127.0.0.1'], { RIBBON_API: `http://127.0.0.1:${api}` });
-  return up(`http://127.0.0.1:${ui}/`);
+  const at = port++;
+  kids.push(spawn(process.execPath, ['dev/mock-server.mjs'], { cwd: web, env: { ...process.env, MOCK_DIST: '1', MOCK_PORT: String(at), MOCK_AUTOLOGIN: '1', MOCK_SERVERS: String(servers), ...(groups ? { MOCK_GROUPS: '1' } : {}) }, stdio: ['ignore', 'ignore', 'inherit'] }));
+  return up(`http://127.0.0.1:${at}/`);
 }
 
 const browser = await chromium.launch({ channel: 'chrome' });

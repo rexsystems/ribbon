@@ -2,8 +2,12 @@
 // and screenshots when no real backend is running. Not used in production.
 //   node dev/mock-server.mjs            (listens on 127.0.0.1:8111)
 //   RIBBON_API=http://127.0.0.1:8111 npm run dev
+// MOCK_DIST=1 also serves the built UI from dist/, so no vite is needed.
 // MOCK_SERVERS=60 makes that many servers, MOCK_GROUPS=1 starts with some of them in groups.
 import http from 'node:http';
+import { existsSync, readFileSync } from 'node:fs';
+import { extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.MOCK_PORT || 8111);
@@ -316,6 +320,11 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/application/database-hosts') return send(res, 200, list('database_host', [{ id: 1, name: 'MariaDB FRA', host: '10.0.0.9', port: 3306, username: 'pterodactyl', node: 1, node_id: 1, created_at: ago(9000), updated_at: ago(9000), relationships: { databases: list('server_database', [{}, {}, {}]) } }]));
   if (p === '/api/application/mounts') return send(res, 200, list('mount', [{ id: 1, uuid: 'm1', name: 'Shared maps', description: 'Read-only world templates', source: '/srv/maps', target: '/home/container/maps', read_only: true, user_mountable: false, relationships: { eggs: list('egg', [eggs[0]]), nodes: list('node', [nodes[0]]), servers: list('server', [adminServers[0]]) } }]));
   if (m !== 'GET') return send(res, 204, null);
+  if (process.env.MOCK_DIST && !p.startsWith('/api/')) {
+    const name = /^\/(assets\/)?[\w.-]+$/.test(p) && existsSync(new URL(`../dist${p}`, import.meta.url)) ? p : '/index.html';
+    const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.html': 'text/html' };
+    return send(res, 200, readFileSync(fileURLToPath(new URL(`../dist${name}`, import.meta.url)), 'utf8'), { 'Content-Type': types[extname(name)] || 'application/octet-stream' });
+  }
   return notFound(res);
 });
 
