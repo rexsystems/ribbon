@@ -67,6 +67,9 @@ jobs:
           - { scenario: tunnel-login, image: "fedora:43" }
           - { scenario: domain, image: "rockylinux/rockylinux:9" }
           - { scenario: lan, image: "almalinux:9" }
+          - { scenario: databases }
+          - { scenario: databases, image: "debian:13" }
+          - { scenario: databases, image: "rockylinux/rockylinux:9" }
           - { scenario: migrate, image: "debian:12" }
           - { scenario: migrate, image: "rockylinux/rockylinux:9" }
     steps:

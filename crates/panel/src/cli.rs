@@ -50,8 +50,14 @@ enum Cmd {
     /// installer). Run again, it updates the node's address instead.
     #[command(name = "node:make")]
     NodeMake(NodeMake),
-    /// Add a MySQL/MariaDB server where users can create databases for their
-    /// game servers (used by the installer).
+    /// Let users create databases for their game servers, in MariaDB on this
+    /// machine: installs it if needed, makes an account, keeps the port closed
+    /// to the internet and adds it to the panel. Run as root on the machine that
+    /// has the panel and the node.
+    #[command(name = "database-host:setup")]
+    DatabaseHostSetup,
+    /// Add a MySQL/MariaDB server that is already set up, with an account that
+    /// exists there. `database-host:setup` does everything by itself.
     #[command(name = "database-host:make")]
     DatabaseHostMake(DatabaseHostMake),
     /// Write the env file (used by the installer).
@@ -188,7 +194,7 @@ struct DatabaseHostMake {
     username: String,
     #[arg(long, env = "RIBBON_DATABASE_HOST_PASSWORD", hide_env_values = true)]
     password: String,
-    /// Node whose servers use this host (address in the panel); all nodes if left out.
+    /// Node whose servers use this host (its address in the panel, or its uuid); all nodes if left out.
     #[arg(long)]
     node: Option<String>,
     /// Save it without connecting first.
@@ -267,6 +273,9 @@ pub fn run() -> Result<()> {
             import_pterodactyl(&from, &to, &resolve_listen(&listen)?)
         }
         cmd => {
+            if matches!(cmd, Cmd::DatabaseHostSetup) {
+                can_set_up_this_machine()?;
+            }
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?;
@@ -301,6 +310,9 @@ pub fn run() -> Result<()> {
                     Cmd::UserMake(u) => user_make(&db, u).await,
                     Cmd::NodeMake(n) => node_make(&AppState::new(cfg, db)?, n).await,
                     Cmd::DatabaseHostMake(h) => database_host_make(&AppState::new(cfg, db)?, h).await,
+                    Cmd::DatabaseHostSetup => {
+                        database_host_setup(&AppState::new(cfg, db)?, &env_path).await
+                    }
                     Cmd::Check => {
                         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&db).await.unwrap_or(-1);
                         println!("env file: {}\nAPP_URL: {}\nlisten: {}\ndatabase: {}@{}:{}/{} ({} users)", cfg.path.display(), cfg.app_url, cfg.listen, cfg.db.username, cfg.db.host, cfg.db.port, cfg.db.database, n);
@@ -685,14 +697,136 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("writing {}", path.display()))
 }
 
+/// The installer has the steps for MariaDB, its firewall and its account, and
+/// takes them back when one fails. This runs only that part of it.
+const INSTALLER: &str = include_str!("../../../installer/install.sh");
+
+fn can_set_up_this_machine() -> Result<()> {
+    if std::env::var_os("RIBBON_IN_CONTAINER").is_some() {
+        bail!("The panel runs in a container, and this command sets up MariaDB on the machine itself. Add a database host by hand in Admin > Database hosts.");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() != 0) {
+            bail!("Run this as root: sudo ribbon database-host:setup");
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        bail!("This command only works on Linux.")
+    }
+}
+
+/// The uuid in this machine's node configuration.
+fn local_node_uuid() -> Option<String> {
+    let text = [
+        "/etc/ribbon-wings/config.yml",
+        "/etc/pterodactyl/config.yml",
+    ]
+    .iter()
+    .find_map(|p| std::fs::read_to_string(p).ok())?;
+    yaml_uuid(&text)
+}
+
+fn yaml_uuid(text: &str) -> Option<String> {
+    let v = text.lines().find_map(|l| l.strip_prefix("uuid:"))?;
+    let v = v.trim().trim_matches(['"', '\'']);
+    (!v.is_empty()).then(|| v.to_string())
+}
+
+async fn database_host_setup(state: &AppState, env_path: &Path) -> Result<()> {
+    let Some(uuid) = local_node_uuid() else {
+        bail!("There's no node on this machine, and databases belong next to the game servers. On the node's machine, as root:\n\n  curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --database-host --panel-ip IP_OF_THIS_MACHINE\n\nIt prints what to enter in Admin > Database hosts.");
+    };
+    let node: Option<(u32, String)> =
+        sqlx::query_as("SELECT id, name FROM nodes WHERE uuid = ? LIMIT 1")
+            .bind(&uuid)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((node_id, node_name)) = node else {
+        bail!(
+            "The node on this machine belongs to another panel. Run this on that panel's machine."
+        );
+    };
+    // Run again: nothing to do while it works, else a new password for the same account.
+    let ours: Vec<crate::models::DatabaseHost> = sqlx::query_as(
+        "SELECT * FROM database_hosts WHERE node_id = ? AND (username = 'ribbon_host' OR username LIKE 'ribbon\\_host\\_%') ORDER BY id",
+    )
+    .bind(node_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut repair = None;
+    for h in ours {
+        if crate::services::databases::connect_host(state, &h)
+            .await
+            .is_ok()
+        {
+            println!(
+                "{node_name} already has a database host that works: {} ({}:{}). Nothing was changed.",
+                h.name, h.host, h.port
+            );
+            return Ok(());
+        }
+        // Only one that is on this machine.
+        if std::net::TcpListener::bind((h.host.as_str(), 0)).is_ok() {
+            repair.get_or_insert(h.username);
+        }
+    }
+    let mut cmd = std::process::Command::new("bash");
+    cmd.args(["-s", "--", "--database-host"])
+        .env("RIBBON_SETUP_BIN", std::env::current_exe()?)
+        .env("RIBBON_SETUP_ENV", std::path::absolute(env_path)?)
+        .env("RIBBON_SETUP_NODE", &uuid)
+        // Where root's .my.cnf is, also under sudo.
+        .env("HOME", "/root")
+        .stdin(std::process::Stdio::piped());
+    if let Some(user) = repair {
+        cmd.env("RIBBON_SETUP_USER", user);
+    }
+    let mut child = cmd.spawn().context("starting bash")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // It may stop before it has read everything; its exit code tells.
+        let _ = stdin.write_all(INSTALLER.as_bytes());
+    }
+    if !child.wait()?.success() {
+        bail!("The database host wasn't set up. The reason is above.");
+    }
+    Ok(())
+}
+
+/// What to do about an account that MySQL turned down, which its own message doesn't say.
+fn refused_account(e: &anyhow::Error, username: &str) -> Option<String> {
+    let said = e.chain().find_map(|c| {
+        c.downcast_ref::<sqlx::Error>()?
+            .as_database_error()?
+            .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+    })?;
+    // Access denied (MariaDB also has 1698); this machine isn't allowed to connect.
+    matches!(said.number(), 1045 | 1130 | 1698).then(|| format!(
+        "{}\n\nMariaDB turned down {username}: that account doesn't exist there, has another password, or isn't allowed from this machine. This command only adds an account that already works.\n\nTo have the account made and added to the panel for you, run: ribbon database-host:setup",
+        said.message()
+    ))
+}
+
 async fn database_host_make(state: &AppState, h: DatabaseHostMake) -> Result<()> {
+    if h.host
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_unspecified())
+    {
+        bail!("{} isn't an address game servers can connect to, it only means \"listen everywhere\". Use the address of the machine MariaDB is on, or let Ribbon find it and set everything up: ribbon database-host:setup", h.host);
+    }
     let node_id: Option<u32> = match &h.node {
         Some(fqdn) => Some(
-            sqlx::query_scalar("SELECT id FROM nodes WHERE fqdn = ? ORDER BY id LIMIT 1")
-                .bind(fqdn.to_lowercase())
-                .fetch_optional(&state.db)
-                .await?
-                .with_context(|| format!("no node with the address {fqdn}"))?,
+            sqlx::query_scalar(
+                "SELECT id FROM nodes WHERE fqdn = ? OR uuid = ? ORDER BY id LIMIT 1",
+            )
+            .bind(fqdn.to_lowercase())
+            .bind(fqdn)
+            .fetch_optional(&state.db)
+            .await?
+            .with_context(|| format!("no node with the address {fqdn}"))?,
         ),
         None => None,
     };
@@ -709,9 +843,12 @@ async fn database_host_make(state: &AppState, h: DatabaseHostMake) -> Result<()>
         updated_at: None,
     };
     if !h.no_test {
-        crate::services::databases::connect_host(state, &host)
-            .await
-            .with_context(|| format!("connecting to {}:{}", host.host, host.port))?;
+        if let Err(e) = crate::services::databases::connect_host(state, &host).await {
+            if let Some(help) = refused_account(&e, &host.username) {
+                bail!(help);
+            }
+            return Err(e.context(format!("connecting to {}:{}", host.host, host.port)));
+        }
     }
     // Run again: a new password for the same host, not a second entry.
     let existing: Option<u32> = sqlx::query_scalar(
@@ -811,6 +948,15 @@ mod tests {
         assert_eq!(last["APP_NAME"], "My Games");
         assert_eq!(last["APP_TIMEZONE"], "Europe/Bucharest");
         assert_eq!(last["APP_KEY"], first["APP_KEY"]);
+    }
+
+    #[test]
+    fn node_uuid_from_its_config() {
+        assert_eq!(
+            yaml_uuid("debug: false\nuuid: 'ab-12'\ntoken_id: x\n").as_deref(),
+            Some("ab-12")
+        );
+        assert_eq!(yaml_uuid("app:\n  uuid: no\nuuid:\n"), None);
     }
 
     #[test]

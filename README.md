@@ -177,7 +177,8 @@ ribbon serve                  run the panel (default)
 ribbon migrate                create the schema on an empty database, add default eggs
 ribbon user:make              create a user (--admin for a root admin)
 ribbon node:make              add this machine as a node (used by the installer)
-ribbon database-host:make     add a database host (used by the installer)
+ribbon database-host:setup    set up MariaDB here for game servers and add it to the panel (as root)
+ribbon database-host:make     add a database host that already exists
 ribbon key:generate           write a new APP_KEY
 ribbon setup                  write /etc/ribbon/.env (used by the installer)
 ribbon import-pterodactyl     take over a Pterodactyl install's settings

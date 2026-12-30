@@ -6,7 +6,8 @@ real terminal, then checks that what it set up works.
 
 Scenarios: lan, domain, tunnel-dashboard, tunnel-login, repeat (lan twice), and
 split: the panel alone, then a node that connects to it, and migrate: a machine
-that looks like Pterodactyl with Wings, first with a panel that can't start.
+that looks like Pterodactyl with Wings, first with a panel that can't start, and
+databases: `ribbon database-host:setup` on a machine installed without one.
 Needs root, systemd and Docker's kernel features. It installs packages and
 changes the system: only for CI and disposable containers or VMs.
 
@@ -339,9 +340,110 @@ def signs_in(url):
     return False
 
 
+def mysql(query):
+    cli = "mariadb" if sh("command -v mariadb", check=False) else "mysql"
+    return sh(f"""{cli} -uroot -N -B -e "{query}" """)
+
+
+def accounts():
+    return mysql("SELECT CONCAT(user, '@', host) FROM mysql.user WHERE user LIKE 'ribbon%host%'").split()
+
+
+def databases(args, binaries, both):
+    """A panel and node without databases, where `ribbon database-host:setup` comes later."""
+    run_wizard(args, [both, ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON, ("Let users create MySQL", "2"), END[1]])
+    ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")
+    url, node = f"http://{ip}:8100", {"fqdn": ip, "scheme": "http", "behind_proxy": False, "daemon_listen": 8080}
+    for _ in range(60):
+        gateway = sh("docker network inspect ribbon_nw -f '{{ (index .IPAM.Config 0).Gateway }}'", check=False)
+        if gateway:
+            break
+        time.sleep(1)
+    p = Panel(url)
+    p.call("GET", "/sanctum/csrf-cookie")
+    p.call("POST", "/auth/login", {"user": "boss", "password": PASSWORD})
+
+    def hosts():
+        return [h["attributes"] for h in p.call("GET", "/api/application/database-hosts")[1]["data"]]
+
+    def ribbon(*cmd, env=None):
+        r = subprocess.run(["ribbon", *cmd], text=True, capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, **(env or {})})
+        print(r.stdout + r.stderr, flush=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def untouched():
+        pid = sh("pidof mariadbd mysqld", check=False)
+        return (mysql("SELECT @@global.bind_address"), "ribbon_mariadb" in sh("nft list ruleset 2>/dev/null", check=False), os.path.exists("/etc/ribbon/mariadb.nft"),
+                sh("systemctl is-enabled ribbon-mariadb-firewall", check=False) == "enabled", accounts(), len(hosts()), bool(pid))
+
+    before = untouched()
+    check("no database host yet, MariaDB is local", before[1:] == (False, False, False, [], 0, True) and before[0].startswith("127."), str(before))
+
+    step("By hand, with an account that doesn't exist")
+    code, out = ribbon("database-host:make", "--name", "x", "--host", "0.0.0.0", "--username", "nobody", "--password", "x")
+    check("0.0.0.0 is refused", code != 0 and "database-host:setup" in out and "listen everywhere" in out)
+    code, out = ribbon("database-host:make", "--name", "x", "--host", "127.0.0.1", "--username", "nobody", "--password", "x")
+    check("a refused account is explained", code != 0 and "turned down nobody" in out and "database-host:setup" in out)
+
+    step("MariaDB can't start with the new address: everything goes back")
+    squatter = subprocess.Popen([sys.executable, "-c", f"import socket,time; s=socket.socket(); s.bind(('{gateway}',3306)); s.listen(); time.sleep(600)"])
+    time.sleep(1)
+    code, out = ribbon("database-host:setup")
+    squatter.kill()
+    squatter.wait()
+    check("it says so", code != 0 and "Everything is back as it was" in out)
+    check("nothing is left", untouched() == before, str(untouched()))
+
+    step("The panel can't use it: everything goes back")
+    r = subprocess.run(["bash", INSTALLER, "--database-host"], text=True, capture_output=True, stdin=subprocess.DEVNULL, env={**os.environ, "RIBBON_SETUP_BIN": "/bin/false", "RIBBON_SETUP_NODE": "x"})
+    print(r.stdout + r.stderr, flush=True)
+    check("it says so", r.returncode != 0 and "Everything is back as it was" in r.stderr)
+    check("nothing is left", untouched() == before, str(untouched()))
+
+    step("MariaDB that others already use from outside, with an account of the same name")
+    folder = next(d for d in ("/etc/mysql/mariadb.conf.d", "/etc/mysql/mysql.conf.d", "/etc/my.cnf.d") if os.path.isdir(d))
+    write(f"{folder}/zzz-mine.cnf", "[mysqld]\nbind-address = 0.0.0.0\n", 0o644)
+    sh("systemctl reset-failed; systemctl restart mariadb || systemctl restart mysql")
+    mysql("CREATE USER ribbon_host@'%' IDENTIFIED BY 'Mine-12345'")
+    code, out = ribbon("database-host:setup")
+    made = [a for a in accounts() if a != "ribbon_host@%"]
+    check("it adds a database host", code == 0 and len(hosts()) == 1 and hosts()[0]["host"] == gateway, out)
+    check("with its own account, only for this machine", len(made) == 1 and made[0].startswith("ribbon_host_") and "%" not in made[0], str(accounts()))
+    check("and leaves the firewall alone", not untouched()[1])
+    sh(f"""$(command -v mariadb || command -v mysql) --no-defaults -h {gateway} -uribbon_host -pMine-12345 -e 'SELECT 1'""")
+    code, body = p.call("DELETE", f"/api/application/database-hosts/{hosts()[0]['id']}")
+    check("removed again", code == 204, f"{code} {body}")
+    for a in accounts():
+        mysql("DROP USER '%s'@'%s'" % tuple(a.split("@")))
+    os.remove(f"{folder}/zzz-mine.cnf")
+    sh("systemctl reset-failed; systemctl restart mariadb || systemctl restart mysql")
+    check("as at the start", untouched() == before, str(untouched()))
+
+    step("Now for real")
+    code, out = ribbon("database-host:setup")
+    check("it finishes", code == 0 and "MariaDB is ready for game servers" in out)
+    verify(url, node)
+
+    step("Again: nothing to do")
+    pid = sh("pidof mariadbd mysqld", check=False)
+    code, out = ribbon("database-host:setup")
+    check("it says so and leaves MariaDB alone", code == 0 and "Nothing was changed" in out and pid == sh("pidof mariadbd mysqld", check=False))
+
+    step("The account's password was changed: it's repaired")
+    for a in accounts():
+        mysql("ALTER USER '%s'@'%s' IDENTIFIED BY 'Something-3lse'" % tuple(a.split("@")))
+    code, out = ribbon("database-host:setup")
+    check("it finishes", code == 0)
+    verify(url, node)
+
+    step("The same through install.sh")
+    code, out = install(binaries, "--database-host")
+    check("it finds the panel here", code == 0 and "Nothing was changed" in out)
+
+
 def main():
     a = argparse.ArgumentParser()
-    a.add_argument("scenario", choices=["lan", "domain", "tunnel-dashboard", "tunnel-login", "repeat", "split", "migrate"])
+    a.add_argument("scenario", choices=["lan", "domain", "tunnel-dashboard", "tunnel-login", "repeat", "split", "migrate", "databases"])
     a.add_argument("--binaries", required=True)
     o = a.parse_args()
     os.makedirs(WORK, exist_ok=True)
@@ -453,6 +555,14 @@ def main():
         code, body = p.call("GET", f"/api/application/nodes/{n}/system")
         check("the panel reaches the node", code == 200 and body["online"], f"{code} {body}")
         check("MariaDB has its firewall", "ribbon_mariadb" in sh("nft list ruleset"))
+
+        step("Later, --database-host by itself: another account, the first one stays")
+        code, out = install(o.binaries, "--database-host", "--panel-ip", ip)
+        m = re.search(r"host (\S+), port 3306, user (ribbon_host_\w+), password (\S+)", out)
+        check("it prints what to enter in the panel", code == 0 and m, out)
+        check("MariaDB has both accounts", sorted(accounts()) == sorted([f"ribbon_host@{ip}", f"{m[2]}@{ip}"]), str(accounts()))
+    elif o.scenario == "databases":
+        databases(args, o.binaries, both)
     elif o.scenario == "domain":
         make_ca()
         write("/usr/local/bin/certbot", CERTBOT)
