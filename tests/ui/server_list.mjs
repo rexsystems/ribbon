@@ -320,6 +320,8 @@ try {
   await pc.keyboard.press('ArrowDown');
   check('a group moves with the keyboard', (await groups(pc))[1][0] === g0[0][0], (await groups(pc)).map((g) => g[0]));
   await pc.keyboard.press('ArrowUp');
+  // What moved glides to its place first.
+  await pc.waitForTimeout(350);
   let [gx, gy] = await mid(pc, '.arr-head .arr-grip');
   await pc.mouse.move(gx, gy);
   await pc.mouse.down();
