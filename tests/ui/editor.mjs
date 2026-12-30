@@ -9,7 +9,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const web = fileURLToPath(new URL('../../web/', import.meta.url));
-const { chromium } = createRequire(web)('playwright-core');
+const need = createRequire(web);
+const { chromium } = need('playwright-core');
 const OUT = process.env.OUT || '/tmp/ribbon-ui';
 mkdirSync(OUT, { recursive: true });
 let failed = 0;
@@ -62,8 +63,77 @@ const FILES = [
   ['README.md', '# Title\ntext **bold**\n', [['Title', 'keyword']]],
   ['Dockerfile', '# c\nFROM debian\nRUN echo "x"\n', [['# c', 'comment'], ['FROM', 'keyword'], ['"x"', 'string']]],
 ];
+// A config long enough for CodeMirror to keep what it read of it before (over 4 KB), like Lilac's.
+const LILAC = `# Lilac configuration. Messages use MiniMessage,
+# and legacy &-codes work too.
+
+# Address and port players connect to.
+bind: 0.0.0.0:25565
+
+# Check accounts with Mojang. Turn off only for testing.
+online-mode: false
+# Send the player's IP to Mojang.
+prevent-proxy-connections: false
+
+# Server list.
+motd:
+  - "<gray>One</gray>"
+  # The second line
+  - "<gray>Two</gray>"
+max-players: 2026
+
+servers:
+  lobby: 127.0.0.1:25566
+
+  # The game itself
+  survival: 127.0.0.1:25567
+${Array.from({ length: 60 }, (_, i) => `
+# Section number ${i}, with a few words about it.
+section-${i}:
+  enabled: true
+
+  # How many at once
+  limit: ${i}
+  message: Hello number ${i}, welcome back
+`).join('')}`;
+const comments = (text) => text.split('\n').filter((l) => /^\s*#/.test(l)).map((l) => l.trim());
+
+// The parser alone: read a part of the file and then the rest, or change a letter, and no comment may get lost.
+{
+  const { yamlLanguage } = await import(need.resolve('@codemirror/lang-yaml').replace('index.cjs', 'index.js'));
+  const { TreeFragment } = await import(need.resolve('@lezer/common').replace('index.cjs', 'index.js'));
+  const { parser } = yamlLanguage;
+  const found = (tree, text) => {
+    const out = new Set();
+    tree.iterate({ enter: (n) => { if (n.name === 'Comment') out.add(text.slice(n.from, n.to)); } });
+    return comments(text).filter((c) => !out.has(c));
+  };
+  check('YAML read in one go: every comment', !found(parser.parse(LILAC), LILAC).length, found(parser.parse(LILAC), LILAC));
+  let bad = [];
+  for (let stop = 40; stop < LILAC.length; stop += 41) {
+    const half = parser.startParse(LILAC);
+    let tree = null;
+    while (!tree && half.parsedPos < stop) tree = half.advance();
+    if (!tree) half.stopAt(half.parsedPos);
+    while (!tree) tree = half.advance();
+    const lost = found(parser.parse(LILAC, TreeFragment.addTree(tree, [], true)), LILAC);
+    if (lost.length) bad.push([stop, ...lost]);
+  }
+  check('YAML read in two parts: every comment', !bad.length, [bad.length, ...bad.slice(0, 6)]);
+  bad = [];
+  const whole = TreeFragment.addTree(parser.parse(LILAC));
+  for (let at = 0; at < LILAC.length; at += 13) {
+    const text = `${LILAC.slice(0, at)}x${LILAC.slice(at)}`;
+    const lost = found(parser.parse(text, TreeFragment.applyChanges(whole, [{ fromA: at, toA: at, fromB: at, toB: at + 1 }])), text).filter((c) => !found(parser.parse(text), text).includes(c));
+    if (lost.length) bad.push([at, ...lost]);
+  }
+  check('YAML after typing a letter: every comment', !bad.length, [bad.length, ...bad.slice(0, 6)]);
+}
+
 const CUSTOM = { accent: '#7c6cf2', hue: 255, tint: 45, nav: 'floating', fill: 'glow', c1: '#7c6cf2', c2: '#2aa7a0', strength: 45, panels: 70, radius: 14, density: 'roomy', fontSize: 16 };
 const THEMES = { dark: ['dark', {}], light: ['light', {}], 'custom dark': ['dark', CUSTOM], 'custom light': ['light', CUSTOM] };
+
+const BIG = Array.from({ length: 19_000 }, (_, i) => (i % 4 ? `  key-${i}: some value ${i}` : `group-${i}:`)).join('\n');
 
 const browser = await chromium.launch({ channel: 'chrome' });
 async function context([theme, look]) {
@@ -72,7 +142,7 @@ async function context([theme, look]) {
   await ctx.route('**/api/ribbon/config', (r) => r.fulfill({ json: { name: 'Ribbon', locale: 'en', version: '0.1.0', recaptcha: { enabled: false, site_key: '' }, look } }));
   await ctx.route('**/files/contents*', (r) => {
     const name = new URL(r.request().url()).searchParams.get('file').split('/').pop();
-    return r.fulfill({ contentType: 'text/plain', body: FILES.find((f) => f[0] === name)?.[1] ?? '' });
+    return r.fulfill({ contentType: 'text/plain', body: name === 'lilac.yml' ? LILAC : name === 'big.yml' ? BIG : (FILES.find((f) => f[0] === name)?.[1] ?? '') });
   });
   return ctx;
 }
@@ -119,6 +189,42 @@ const settled = async (page, words) => {
   return bad;
 };
 
+/** The colors of the text that the minimap doesn't show, by name. */
+const missing = (page, names) =>
+  page.evaluate((names) => {
+    const canvas = document.querySelector('.cm-minimap-inner canvas');
+    if (!canvas?.width) return ['no minimap'];
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const seen = new Set();
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 150) seen.add((data[i] << 16) | (data[i + 1] << 8) | data[i + 2]);
+    const probe = document.body.appendChild(document.createElement('i'));
+    const out = names.filter((n) => {
+      probe.style.color = `var(--syn-${n})`;
+      const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number);
+      return ![...seen].some((c) => Math.abs((c >> 16) - r) < 4 && Math.abs(((c >> 8) & 255) - g) < 4 && Math.abs((c & 255) - b) < 4);
+    });
+    probe.remove();
+    return out.length ? [...out, `shows ${[...seen].slice(0, 6).map((c) => c.toString(16))}`] : [];
+  }, names);
+const mapped = async (page, names) => {
+  let bad;
+  for (let i = 0; i < 20; i++) {
+    bad = await missing(page, names);
+    if (!bad.length) break;
+    await page.waitForTimeout(100);
+  }
+  return bad;
+};
+/** Comments on the screen without the comment color. */
+const pale = (page) =>
+  page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--syn-comment)';
+    const want = getComputedStyle(probe).color;
+    probe.remove();
+    return [...document.querySelectorAll('.cm-content .cm-line')].filter((l) => /^\s*#/.test(l.textContent) && ![...l.querySelectorAll('span')].some((s) => s.textContent.startsWith('#') && getComputedStyle(s).color === want)).map((l) => l.textContent);
+  });
+
 try {
   for (const [theme, look] of Object.entries(THEMES)) {
     const ctx = await context(look);
@@ -146,6 +252,84 @@ try {
   const typed = await settled(page, [['pvp', 'property'], ['false', 'number']]);
   check('typed text is colored too', !typed.length, typed);
   await page.close();
+
+  // The minimap has the colors of the text, without anything typed first.
+  const YAML = ['comment', 'property', 'string', 'number'];
+  for (const [theme, look] of Object.entries(THEMES)) {
+    const c = await context(look);
+    for (const [name, names] of [['lilac.yml', YAML], ['server.properties', YAML], ['index.js', ['keyword', 'string', 'number']]]) {
+      const p = await open(c, name);
+      const bad = await mapped(p, names);
+      check(`${theme}, ${name}: the minimap is colored`, !bad.length, bad);
+      if (name === 'lilac.yml') await p.screenshot({ path: `${OUT}/editor-minimap-${theme.replace(' ', '-')}.png` });
+      await p.close();
+    }
+    await c.close();
+  }
+  {
+    const p = await open(ctx, 'lilac.yml');
+    await mapped(p, YAML);
+    await p.locator('.topbar').getByRole('button', { name: 'Switch to light theme' }).click();
+    const light = await mapped(p, YAML);
+    check('the minimap follows a switch of the theme', !light.length, light);
+    await p.close();
+    const q = await open(ctx, 'notes.txt');
+    await q.locator('.cm-content').click();
+    await q.keyboard.type('# hello');
+    await q.keyboard.press('Enter');
+    await q.keyboard.type('a: 5');
+    await q.locator('.editor-status').getByLabel('Language').click();
+    await q.getByRole('option', { name: 'YAML' }).click();
+    const picked = await mapped(q, ['comment', 'property', 'number']);
+    check('the minimap follows a language picked by hand', !picked.length, picked);
+    await q.close();
+  }
+
+  // Comments keep their color on a slow computer, which reads the file in parts, and while typing.
+  {
+    const lost = new Set();
+    for (const rate of [1, 4, 8, 12, 16, 20]) {
+      const p = await open(ctx, 'server.properties');
+      const cdp = await ctx.newCDPSession(p);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+      await p.goto(`${URL_}/server/1a7ce997/files/edit?file=%2Flilac.yml`);
+      await settled(p, [['online-mode', 'property']]);
+      await p.waitForTimeout(600);
+      for (const l of await pale(p)) lost.add(`${rate}x slower: ${l}`);
+      await p.close();
+    }
+    check('lilac.yml: every comment is colored, on slow computers too', !lost.size, [...lost]);
+    const p = await open(ctx, 'lilac.yml');
+    await settled(p, [['online-mode', 'property']]);
+    await p.locator('.cm-content').click();
+    await p.keyboard.press('Control+End');
+    await p.keyboard.type('# end');
+    await p.keyboard.press('Control+Home');
+    await p.waitForTimeout(500);
+    const after = await pale(p);
+    check('lilac.yml: every comment is colored after typing', !after.length, after);
+    await p.close();
+  }
+
+  // A big file, the longest that still has a minimap: opening it and typing in it stay quick.
+  {
+    const p = await open(ctx, 'big.yml');
+    const bad = await mapped(p, ['property', 'string']);
+    check('big.yml: the minimap is colored', !bad.length, bad);
+    await p.waitForTimeout(1500);
+    await p.evaluate(() => {
+      window.slow = [];
+      new PerformanceObserver((l) => window.slow.push(...l.getEntries().map((e) => Math.round(e.duration)))).observe({ type: 'longtask', buffered: true });
+    });
+    await p.waitForTimeout(200);
+    const opening = await p.evaluate(() => window.slow.splice(0));
+    await p.locator('.cm-content').click();
+    await p.keyboard.type('hello world', { delay: 120 });
+    await p.waitForTimeout(500);
+    const typing = await p.evaluate(() => window.slow);
+    console.log(`INFO big.yml, 19000 lines: long tasks in ms while opening ${JSON.stringify(opening)}, while typing 11 letters ${JSON.stringify(typing)}`);
+    await p.close();
+  }
 
   // After an update of the panel, an open tab asks for files that are gone.
   const old = await open(ctx, 'notes.txt');
