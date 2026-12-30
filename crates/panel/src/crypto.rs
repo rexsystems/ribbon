@@ -149,6 +149,16 @@ pub fn hash_password(password: &str) -> String {
     h.replacen("$2b$", "$2y$", 1)
 }
 
+/// Runs one bcrypt verification against a fixed, valid hash. Used on the login
+/// path when no user matched, so an unknown account takes the same time as a
+/// known one with a wrong password (otherwise the endpoint leaks which emails
+/// and usernames exist by timing).
+pub fn verify_dummy(password: &str) {
+    static DUMMY: once_cell::sync::Lazy<String> =
+        once_cell::sync::Lazy::new(|| hash_password("ribbon::timing::placeholder"));
+    let _ = verify_password(password, &DUMMY);
+}
+
 pub fn verify_password(password: &str, hash: &str) -> bool {
     let normalized = if let Some(rest) = hash.strip_prefix("$2y$") {
         format!("$2b${rest}")
@@ -246,6 +256,22 @@ mod tests {
         assert!(h.starts_with("$2y$10$"));
         assert!(verify_password("Password123", &h));
         assert!(!verify_password("nope", &h));
+    }
+
+    #[test]
+    fn dummy_hash_is_a_real_bcrypt() {
+        // Regression: the login path hashes against this when no user matches,
+        // to keep its timing like a real wrong-password check. A malformed hash
+        // (bcrypt rejects it instantly) would reintroduce the timing leak, so
+        // make sure the placeholder is a valid, verifiable bcrypt hash.
+        let h = hash_password("ribbon::timing::placeholder");
+        assert!(h.starts_with("$2y$10$"));
+        // $2y$10$ (7) + 22 salt + 31 checksum = 60.
+        assert_eq!(h.len(), 60, "bcrypt hash must be well formed: {h}");
+        assert!(verify_password("ribbon::timing::placeholder", &h));
+        assert!(!verify_password("something else", &h));
+        // verify_dummy must not panic and must do the work silently.
+        verify_dummy("whatever");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The Application API (`/api/application/*`): Pterodactyl's admin API plus the
 //! Ribbon admin additions documented in `docs/API.md`.
 
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::Router;
 
@@ -155,4 +156,27 @@ pub fn routes() -> Router<AppState> {
             "/mounts/{id}/nodes/{node}",
             delete(admin::mounts_remove_node),
         )
+}
+
+/// Enforces the panel's two-factor requirement on the Application API, the same
+/// way [`crate::api::client::common::guard`] does for the client API. Without
+/// this an admin whose password was stolen could use the full admin API even
+/// when the panel requires 2FA, since the requirement was only checked on
+/// `/api/client`.
+pub async fn require_two_factor(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if let Some(auth) = req.extensions().get::<crate::auth::Auth>().cloned() {
+        if crate::api::client::common::two_factor_required(&state, &auth).await {
+            return crate::error::ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                "TwoFactorAuthRequiredException",
+                "Two-factor authentication is required on this account in order to access this endpoint.",
+            )
+            .into_response();
+        }
+    }
+    next.run(req).await
 }

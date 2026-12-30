@@ -273,6 +273,27 @@ pub fn set_global(state: AppState) {
     let _ = GLOBAL.set(state);
 }
 
+/// Pterodactyl's `RequireTwoFactorAuthentication`: when the panel is configured
+/// to require two-factor authentication (level 2 for everyone, level 1 for
+/// admins), an account that has not enabled it may not use the API. Pterodactyl
+/// applies this to both the client and the application API, so Ribbon does too.
+pub async fn two_factor_required(state: &AppState, auth: &Auth) -> bool {
+    if auth.user.use_totp != 0 {
+        return false;
+    }
+    let level: i64 = setting(
+        state,
+        "pterodactyl:auth:2fa_required",
+        "APP_2FA_REQUIRED",
+        "0",
+    )
+    .await
+    .trim()
+    .parse()
+    .unwrap_or(0);
+    level == 2 || (level == 1 && auth.is_admin())
+}
+
 /// Client API guard run before routing: authentication, the 2FA requirement
 /// and the global client rate limit. Application keys are refused after
 /// route model binding (see [`Srv`]) like Pterodactyl's middleware order.
@@ -289,20 +310,8 @@ pub async fn guard(req: Request, next: axum::middleware::Next) -> Response {
         path.as_str(),
         "/account" | "/account/two-factor" | "/account/two-factor/disable"
     );
-    if !exempt && auth.user.use_totp == 0 {
-        let level: i64 = setting(
-            &state,
-            "pterodactyl:auth:2fa_required",
-            "APP_2FA_REQUIRED",
-            "0",
-        )
-        .await
-        .trim()
-        .parse()
-        .unwrap_or(0);
-        if level == 2 || (level == 1 && auth.is_admin()) {
-            return err(400, "TwoFactorAuthRequiredException", "Two-factor authentication is required on this account in order to access this endpoint.").into_response();
-        }
+    if !exempt && two_factor_required(&state, &auth).await {
+        return err(400, "TwoFactorAuthRequiredException", "Two-factor authentication is required on this account in order to access this endpoint.").into_response();
     }
     let per = env_int(&state, "APP_API_CLIENT_RATELIMIT", 256).max(1) as u32;
     let period = 1u64;

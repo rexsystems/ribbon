@@ -14,10 +14,15 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .nest(
             "/api/application",
-            crate::api::application::routes().layer(middleware::from_fn_with_state(
-                state.clone(),
-                application_rate_limit,
-            )),
+            crate::api::application::routes()
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    crate::api::application::require_two_factor,
+                ))
+                .layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    application_rate_limit,
+                )),
         )
         .nest("/api/client", crate::api::client::routes())
         .merge(crate::web::routes())

@@ -305,10 +305,7 @@ async fn login(
         .await?;
     let Some(user) = user else {
         // Spend comparable time to avoid user enumeration by timing.
-        let _ = crypto::verify_password(
-            password,
-            "$2y$10$abcdefghijklmnopqrstuuJqtwdQd5i4lKcZB8Cm9z8B6XKQ1qbLKS",
-        );
+        crypto::verify_dummy(password);
         return Err(failed("These credentials do not match our records."));
     };
     if !crypto::verify_password(password, &user.password) {

@@ -296,6 +296,13 @@ pub async fn update(
         .execute(&st.db)
         .await?;
     if password.is_some() {
+        // End the user's panel sessions too, so a changed password actually
+        // locks out whoever was signed in (the password reset flow does this;
+        // an admin-driven change must as well).
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(user.id)
+            .execute(&st.db)
+            .await?;
         revoke_on_nodes(&st, &user);
     }
     let fresh = find(&st, &user.id.to_string()).await?;
