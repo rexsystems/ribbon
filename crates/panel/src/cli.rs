@@ -302,6 +302,11 @@ pub fn run() -> Result<()> {
                             Ok(n) => tracing::info!("gave {n} Lilac servers an image they can start in"),
                             Err(e) => tracing::warn!(error = %e, "could not check the Lilac egg's image"),
                         }
+                        match crate::services::eggs::repair_scripts(&db).await {
+                            Ok(0) => {}
+                            Ok(n) => tracing::info!("gave {n} eggs an install script that can download again"),
+                            Err(e) => tracing::warn!(error = %e, "could not check the eggs' install scripts"),
+                        }
                         let state = AppState::new(cfg, db)?;
                         crate::server::serve(state).await
                     }

@@ -526,6 +526,63 @@ pub async fn add_from_library(db: &Db, keys: &[String], author: &str) -> Result<
     Ok(count)
 }
 
+/// The first install scripts of these eggs download from addresses that are gone.
+/// Panels that still have one get the new script; one somebody changed stays.
+pub async fn repair_scripts(db: &Db) -> Result<u64> {
+    use sha2::Digest;
+    const OLD: &[(&str, &str)] = &[
+        (
+            "minecraft/velocity",
+            "bbffa30f00f61b26d673d7bb6d4ae43f61f1a37434d7d21c0d0a0c88b67a13fe",
+        ),
+        (
+            "minecraft/folia",
+            "3240a884848cf8bd06de668401819bc83ce2a10dd0a1a2a38a35a1361ed97dbd",
+        ),
+        (
+            "minecraft/waterfall",
+            "301c9a1cfe569ba64209c739e307aef6d6dae1edb72e6d529e6e065427d21e5e",
+        ),
+        (
+            "minecraft/egg-bungeecord",
+            "ca7132501a6267541cb4b268da92ffe64b417c6532b2cb589872e37e273003b1",
+        ),
+    ];
+    let library = library()?;
+    let mut fixed = 0;
+    for (key, old) in OLD {
+        let Some(e) = library.iter().find(|e| e.key == *key) else {
+            continue;
+        };
+        let new = e
+            .egg
+            .pointer("/scripts/installation/script")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("the egg {key} has no install script"))?;
+        let eggs: Vec<(u32, Option<String>)> =
+            sqlx::query_as("SELECT id, script_install FROM eggs WHERE name = ? AND author = ?")
+                .bind(e.name())
+                .bind(e.author())
+                .fetch_all(db)
+                .await?;
+        for (id, script) in eggs {
+            let script = script.unwrap_or_default().replace('\r', "");
+            if hex::encode(sha2::Sha256::digest(script.trim().as_bytes())) != *old {
+                continue;
+            }
+            sqlx::query(
+                "UPDATE eggs SET script_install = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?",
+            )
+            .bind(new)
+            .bind(id)
+            .execute(db)
+            .await?;
+            fixed += 1;
+        }
+    }
+    Ok(fixed)
+}
+
 /// Lilac first came with an image whose glibc (2.28) is too old for it, so it
 /// could never start there. Panels that have the egg get the new image, and so
 /// do its servers; any other image is somebody's own choice and stays.
