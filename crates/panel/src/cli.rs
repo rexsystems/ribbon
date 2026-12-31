@@ -1,6 +1,6 @@
 //! Command line interface.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -51,11 +51,17 @@ enum Cmd {
     #[command(name = "node:make")]
     NodeMake(NodeMake),
     /// Let users create databases for their game servers, in MariaDB on this
-    /// machine: installs it if needed, makes an account, keeps the port closed
-    /// to the internet and adds it to the panel. Run as root on the machine that
-    /// has the panel and the node.
+    /// machine: installs it if needed, makes an account, sets the firewall and
+    /// adds it to the panel. Asks who may connect; run again to change that. Run
+    /// as root on the machine that has the panel and the node.
     #[command(name = "database-host:setup")]
-    DatabaseHostSetup,
+    DatabaseHostSetup {
+        /// Who may connect, instead of asking: `local` (the panel and the game
+        /// servers here), IP addresses with commas between (those too), or
+        /// `public` (opens the port to the internet).
+        #[arg(long, value_name = "WHO")]
+        access: Option<String>,
+    },
     /// Add a MySQL/MariaDB server that is already set up, with an account that
     /// exists there. `database-host:setup` does everything by itself.
     #[command(name = "database-host:make")]
@@ -200,6 +206,9 @@ struct DatabaseHostMake {
     /// Save it without connecting first.
     #[arg(long)]
     no_test: bool,
+    /// Change this database host instead of adding one (used by database-host:setup).
+    #[arg(long, hide = true)]
+    id: Option<u32>,
 }
 
 #[derive(Args)]
@@ -273,7 +282,7 @@ pub fn run() -> Result<()> {
             import_pterodactyl(&from, &to, &resolve_listen(&listen)?)
         }
         cmd => {
-            if matches!(cmd, Cmd::DatabaseHostSetup) {
+            if matches!(cmd, Cmd::DatabaseHostSetup { .. }) {
                 can_set_up_this_machine()?;
             }
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -310,8 +319,8 @@ pub fn run() -> Result<()> {
                     Cmd::UserMake(u) => user_make(&db, u).await,
                     Cmd::NodeMake(n) => node_make(&AppState::new(cfg, db)?, n).await,
                     Cmd::DatabaseHostMake(h) => database_host_make(&AppState::new(cfg, db)?, h).await,
-                    Cmd::DatabaseHostSetup => {
-                        database_host_setup(&AppState::new(cfg, db)?, &env_path).await
+                    Cmd::DatabaseHostSetup { access } => {
+                        database_host_setup(&AppState::new(cfg, db)?, &env_path, access).await
                     }
                     Cmd::Check => {
                         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users").fetch_one(&db).await.unwrap_or(-1);
@@ -736,7 +745,11 @@ fn yaml_uuid(text: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-async fn database_host_setup(state: &AppState, env_path: &Path) -> Result<()> {
+async fn database_host_setup(
+    state: &AppState,
+    env_path: &Path,
+    access: Option<String>,
+) -> Result<()> {
     let Some(uuid) = local_node_uuid() else {
         bail!("There's no node on this machine, and databases belong next to the game servers. On the node's machine, as root:\n\n  curl -sSL https://github.com/rexsystems/ribbon/releases/latest/download/install.sh | bash -s -- --database-host --panel-ip IP_OF_THIS_MACHINE\n\nIt prints what to enter in Admin > Database hosts.");
     };
@@ -750,28 +763,38 @@ async fn database_host_setup(state: &AppState, env_path: &Path) -> Result<()> {
             "The node on this machine belongs to another panel. Run this on that panel's machine."
         );
     };
-    // Run again: nothing to do while it works, else a new password for the same account.
+    let ask = access.is_none() && std::io::stdin().is_terminal();
+    // Run again: another choice of who may connect, or a new password for an account
+    // that stopped working. With neither, nothing to do.
     let ours: Vec<crate::models::DatabaseHost> = sqlx::query_as(
         "SELECT * FROM database_hosts WHERE node_id = ? AND (username = 'ribbon_host' OR username LIKE 'ribbon\\_host\\_%') ORDER BY id",
     )
     .bind(node_id)
     .fetch_all(&state.db)
     .await?;
-    let mut repair = None;
+    // The host to change, and whether it works.
+    let mut found = None;
     for h in ours {
         if crate::services::databases::connect_host(state, &h)
             .await
             .is_ok()
         {
-            println!(
-                "{node_name} already has a database host that works: {} ({}:{}). Nothing was changed.",
-                h.name, h.host, h.port
-            );
-            return Ok(());
+            found = Some((h, true));
+            break;
         }
         // Only one that is on this machine.
         if std::net::TcpListener::bind((h.host.as_str(), 0)).is_ok() {
-            repair.get_or_insert(h.username);
+            found.get_or_insert((h, false));
+        }
+    }
+    if let Some((h, true)) = &found {
+        println!(
+            "{node_name} already has a database host that works: {} ({}:{}).",
+            h.name, h.host, h.port
+        );
+        if access.is_none() && !ask {
+            println!("Nothing was changed. To change who may connect, add --access local, --access public or --access with IP addresses.");
+            return Ok(());
         }
     }
     let mut cmd = std::process::Command::new("bash");
@@ -782,8 +805,16 @@ async fn database_host_setup(state: &AppState, env_path: &Path) -> Result<()> {
         // Where root's .my.cnf is, also under sudo.
         .env("HOME", "/root")
         .stdin(std::process::Stdio::piped());
-    if let Some(user) = repair {
-        cmd.env("RIBBON_SETUP_USER", user);
+    if let Some(who) = access {
+        cmd.args(["--database-access", &who]);
+    }
+    if ask {
+        cmd.env("RIBBON_SETUP_ASK", "1");
+    }
+    if let Some((h, works)) = found {
+        cmd.env("RIBBON_SETUP_USER", h.username)
+            .env("RIBBON_SETUP_HOST_ID", h.id.to_string())
+            .env("RIBBON_SETUP_WORKING", if works { "1" } else { "0" });
     }
     let mut child = cmd.spawn().context("starting bash")?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -851,17 +882,24 @@ async fn database_host_make(state: &AppState, h: DatabaseHostMake) -> Result<()>
         }
     }
     // Run again: a new password for the same host, not a second entry.
-    let existing: Option<u32> = sqlx::query_scalar(
-        "SELECT id FROM database_hosts WHERE host = ? AND port = ? AND username = ?",
-    )
-    .bind(&host.host)
-    .bind(host.port)
-    .bind(&host.username)
-    .fetch_optional(&state.db)
-    .await?;
+    let existing: Option<u32> = if h.id.is_some() {
+        h.id
+    } else {
+        sqlx::query_scalar(
+            "SELECT id FROM database_hosts WHERE host = ? AND port = ? AND username = ?",
+        )
+        .bind(&host.host)
+        .bind(host.port)
+        .bind(&host.username)
+        .fetch_optional(&state.db)
+        .await?
+    };
     if let Some(id) = existing {
         host.id = id;
-        sqlx::query("UPDATE database_hosts SET password = ?, node_id = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+        sqlx::query("UPDATE database_hosts SET host = ?, port = ?, username = ?, password = ?, node_id = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            .bind(&host.host)
+            .bind(host.port)
+            .bind(&host.username)
             .bind(&host.password)
             .bind(host.node_id)
             .bind(id)

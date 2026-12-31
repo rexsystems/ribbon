@@ -142,13 +142,13 @@ CERTBOT = f"""
 
 
 # ---------- typing ----------
-def run_wizard(args, answers, timeout=1500):
+def run_wizard(args, answers, timeout=1500, command=None):
     """`curl ... | bash` in a terminal: the script on stdin, answers on /dev/tty.
     answers: (what the screen says, what to type), in order."""
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm"
-        os.execvp("bash", ["bash", "-c", f"cat '{INSTALLER}' | bash -s -- {args}"])
+        os.execvp("bash", ["bash", "-c", command or f"cat '{INSTALLER}' | bash -s -- {args}"])
     seen, todo, end = "", list(answers), time.time() + timeout
     while True:
         if time.time() > end:
@@ -244,7 +244,7 @@ def verify(url, node, nodes=1):
 
 
 COMMON = [("Admin username", "boss"), ("Admin password", PASSWORD), ("Ports for game servers", "25565-25567, 27015")]
-END = [("Let users create MySQL", "1"), ("Start\\?", "1")]
+END = [("Let users create MySQL", "1"), ("Who may connect", "1"), ("Start\\?", "1")]
 
 
 PTERODACTYL_NGINX = """
@@ -351,7 +351,7 @@ def accounts():
 
 def databases(args, binaries, both):
     """A panel and node without databases, where `ribbon database-host:setup` comes later."""
-    run_wizard(args, [both, ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON, ("Let users create MySQL", "2"), END[1]])
+    run_wizard(args, [both, ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON, ("Let users create MySQL", "2"), END[2]])
     ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")
     url, node = f"http://{ip}:8100", {"fqdn": ip, "scheme": "http", "behind_proxy": False, "daemon_listen": 8080}
     for _ in range(60):
@@ -411,6 +411,10 @@ def databases(args, binaries, both):
     check("with its own account, only for this machine", len(made) == 1 and made[0].startswith("ribbon_host_") and "%" not in made[0], str(accounts()))
     check("and leaves the firewall alone", not untouched()[1])
     sh(f"""$(command -v mariadb || command -v mysql) --no-defaults -h {gateway} -uribbon_host -pMine-12345 -e 'SELECT 1'""")
+    code, out = ribbon("database-host:setup", "--access", "local")
+    check("asked for, it closes the port", code == 0 and "closed to the internet" in out and untouched()[1] and len(hosts()) == 1)
+    check("and still leaves the other account", "ribbon_host@%" in accounts() and len({a.split("@")[0] for a in accounts()}) == 2, str(accounts()))
+    sh("systemctl disable --now ribbon-mariadb-firewall; rm -f /etc/systemd/system/ribbon-mariadb-firewall.service /etc/ribbon/mariadb.nft; systemctl daemon-reload")
     code, body = p.call("DELETE", f"/api/application/database-hosts/{hosts()[0]['id']}")
     check("removed again", code == 204, f"{code} {body}")
     for a in accounts():
@@ -439,6 +443,89 @@ def databases(args, binaries, both):
     step("The same through install.sh")
     code, out = install(binaries, "--database-host")
     check("it finds the panel here", code == 0 and "Nothing was changed" in out)
+
+    # Two other machines, on a network of their own.
+    sh("ip link del rbtest0; ip link add rbbridge type bridge; ip addr add 10.98.0.1/24 dev rbbridge; ip link set rbbridge up", check=False)
+    outside = {}
+    for n in (2, 3):
+        m = outside[n] = subprocess.Popen(["unshare", "-n", "sleep", "900"])
+        time.sleep(1)
+        inside = f"nsenter -t {m.pid} -n "
+        sh(f"ip link add rbo{n} type veth peer name rbi{n} && ip link set rbi{n} netns {m.pid} && ip link set rbo{n} master rbbridge up"
+           f" && {inside}ip addr add 10.98.0.{n}/24 dev rbi{n} && {inside}ip link set rbi{n} up && {inside}ip route add default via 10.98.0.1")
+    time.sleep(1)
+    cli = "mariadb" if sh("command -v mariadb", check=False) else "mysql"
+
+    def reaches(n):
+        """Whether that machine gets an answer from MariaDB at the address the panel shows."""
+        return subprocess.run(f"nsenter -t {outside[n].pid} -n timeout 5 bash -c 'exec 3<>/dev/tcp/{hosts()[0]['host']}/3306 && head -c 1 <&3' >/dev/null 2>&1", shell=True).returncode == 0
+
+    def works(what, host, who):
+        h = hosts()
+        check(f"{what}: still one database host, at the right address", len(h) == 1 and h[0]["host"] == host, str(h))
+        code, body = p.call("PATCH", f"/api/application/database-hosts/{h[0]['id']}", {k: h[0][k] for k in ("name", "host", "port", "username")})
+        check(f"{what}: the panel can use it", code == 200, f"{code} {body}")
+        sh(f"docker run --rm --network ribbon_nw debian:13-slim timeout 5 bash -c 'exec 3<>/dev/tcp/{host}/3306 && head -c 1 <&3' >/dev/null")
+        check(f"{what}: so can a game server", True)
+        check(f"{what}: who gets in from outside", (reaches(2), reaches(3)) == who, str((reaches(2), reaches(3))) + sh("nft list table inet ribbon_mariadb", check=False))
+        check(f"{what}: only the account the panel uses is left", {a.split("@")[0] for a in accounts()} == {h[0]["username"]}, str(accounts()))
+        if host != gateway:
+            check(f"{what}: which can't sign in from outside", not any("%" in a for a in accounts()), str(accounts()))
+
+    first = hosts()[0]
+    code, out = ribbon("database-host:setup", "--access", "1.2.3")
+    check("a wrong address changes nothing", code != 0 and "isn't an IPv4 address" in out and hosts()[0] == first)
+
+    ufw = os.path.exists("/.dockerenv") and bool(sh("command -v apt-get", check=False))
+    if ufw:
+        step("From here on with ufw, which turns everything else away")
+        sh("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw >/dev/null 2>&1; ufw allow 8100/tcp; ufw allow 8080/tcp; ufw --force enable")
+        check("ufw is on", "Status: active" in sh("ufw status"))
+
+    step("Certain addresses")
+    code, out = ribbon("database-host:setup", "--access", "10.98.0.2, 192.0.2.0/24")
+    check("it finishes", code == 0 and "open only to 10.98.0.2, 192.0.2.0/24" in out)
+    works("addresses", ip, (True, False))
+    check("the same database host, not a new one", hosts()[0]["id"] == first["id"])
+
+    step("Public, but an account has no password")
+    mysql("CREATE USER open@'%' IDENTIFIED BY ''")
+    was = (hosts(), accounts(), open("/etc/ribbon/mariadb.nft").read())
+    code, out = ribbon("database-host:setup", "--access", "public")
+    check("it's refused", code != 0 and "open@% in MariaDB has no password" in out)
+    mysql("DROP USER open@'%'")
+    check("and nothing changed", was == (hosts(), accounts(), open("/etc/ribbon/mariadb.nft").read()))
+
+    step("Public, but the panel can't use it: back to the addresses")
+    r = subprocess.run(["bash", INSTALLER, "--database-access", "public"], text=True, capture_output=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "RIBBON_SETUP_BIN": "/bin/false", "RIBBON_SETUP_NODE": "x", "RIBBON_SETUP_WORKING": "1", "RIBBON_SETUP_USER": hosts()[0]["username"]})
+    print(r.stdout + r.stderr, flush=True)
+    check("it says so", r.returncode != 0 and "Everything is back as it was" in r.stderr)
+    check("nothing changed", was == (hosts(), accounts(), open("/etc/ribbon/mariadb.nft").read()))
+    works("after the failure", ip, (True, False))
+
+    step("Public, answered in a terminal")
+    run_wizard("", [("Who may connect", "3")], command="ribbon database-host:setup")
+    works("public", ip, (True, True))
+    code, out = ribbon("database-host:setup")
+    check("without a terminal it stays public", code == 0 and "Nothing was changed" in out)
+    sh("systemctl restart ribbon-mariadb-firewall")
+    works("after a restart of the firewall", ip, (True, True))
+    before = hosts()
+    run_wizard("", [("Who may connect", "")], command="ribbon database-host:setup")
+    check("Enter leaves it as it is", hosts() == before)
+
+    step("Back to local, through install.sh in a terminal")
+    run_wizard("--database-host", [("Who may connect", "2")])
+    works("local", gateway, (False, False))
+    if ufw:
+        rules = sh("ufw status")
+        check("nothing for other machines is left in ufw", not [l for l in rules.splitlines() if "3306" in l and " on " not in l], rules)
+        sh("ufw --force disable")
+    for m in outside.values():
+        m.kill()
+    sh("ip link del rbbridge", check=False)
+    verify(url, node)
 
 
 def main():
@@ -532,7 +619,7 @@ def main():
         users = sh("ribbon --env /etc/ribbon/.env check")
         check("and its users, with nobody added", "(1 users)" in users, users)
     elif o.scenario == "split":
-        run_wizard(args, [("What do you want to install", "2"), ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON[:2], END[1]])
+        run_wizard(args, [("What do you want to install", "2"), ("How will people open", "3"), ("address on your network", ""), ("Your email", "boss@example.com"), *COMMON[:2], END[2]])
         ip = sh("ip -4 route get 1.1.1.1 | sed -n 's/.* src \\([0-9.]*\\).*/\\1/p'")
         url = f"http://{ip}:8100"
         check("MariaDB only listens on this machine", "127.0.0.1:3306" in sh("ss -ltn"), sh("ss -ltn"))
@@ -551,7 +638,7 @@ def main():
         token = key["meta"]["secret_token"]
         # Update, both, panel, node.
         run_wizard(args, [("What do you want to install", "4"), ("The panel's address", "panel"), ("The panel's address", url), ("The node's number", "99"), ("The token", token),
-                          ("The panel's address", ""), ("The node's number", str(n)), ("The token", ""), END[0], ("IP address of the panel", ip), END[1]])
+                          ("The panel's address", ""), ("The node's number", str(n)), ("The token", ""), *END[:2], ("IP address of the panel", ip), END[2]])
         code, body = p.call("GET", f"/api/application/nodes/{n}/system")
         check("the panel reaches the node", code == 200 and body["online"], f"{code} {body}")
         check("MariaDB has its firewall", "ribbon_mariadb" in sh("nft list ruleset"))

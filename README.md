@@ -78,7 +78,8 @@ It asks what you want, shows what it's going to do, then does it:
   you paste one command), or automatic (you sign in with a link and it makes the
   tunnel and the DNS records). Either way it checks that both hostnames work.
 - **Databases for game servers**: MariaDB set up as a database host, with port 3306
-  closed to everyone but the panel and the game servers on that machine.
+  closed to everyone but the panel and the game servers on that machine, or
+  open to the addresses you write, or to everyone.
 
 Running it again is safe: it updates the address and keeps your data.
 
@@ -180,7 +181,8 @@ ribbon serve                  run the panel (default)
 ribbon migrate                create the schema on an empty database, add default eggs
 ribbon user:make              create a user (--admin for a root admin)
 ribbon node:make              add this machine as a node (used by the installer)
-ribbon database-host:setup    set up MariaDB here for game servers and add it to the panel (as root)
+ribbon database-host:setup    set up MariaDB here for game servers and add it to the panel (as root);
+                              asks who may connect: this machine, some IPs, or everyone
 ribbon database-host:make     add a database host that already exists
 ribbon key:generate           write a new APP_KEY
 ribbon setup                  write /etc/ribbon/.env (used by the installer)

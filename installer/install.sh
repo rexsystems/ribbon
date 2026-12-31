@@ -59,6 +59,7 @@ LAN=0                 # plain http on this network, no domain
 NODE_DOMAIN=""
 GAME_PORTS="25565-25600"
 DATABASE_HOST=0
+DB_ACCESS=""          # who may connect to it: local | public | IP,IP | keep (open before Ribbon came)
 DATABASE_ONLY=0       # --database-host by itself, on a machine that is already set up
 PANEL_IP=""           # node only: the panel's address, allowed to reach MariaDB
 CLOUDFLARE=""         # dashboard | login | existing
@@ -88,6 +89,9 @@ What to install (pick one or more):
   --database-host         Also let users create databases for their game servers, in MariaDB
                           on this machine. With --node, or by itself on a machine that is
                           already a node (there with --panel-ip when the panel is elsewhere).
+  --database-access WHO   Who may connect to that MariaDB: local (this machine's panel and game
+                          servers, the default), addresses like 203.0.113.10,198.51.100.0/24,
+                          or public (opens port 3306 to the internet).
   --migrate-panel         Switch an existing Pterodactyl panel to Ribbon. Uses the same
                           database and APP_KEY, keeps all users, servers, keys and nodes.
   --migrate-node          Replace Wings with ribbon-wings, keeping /etc/pterodactyl/config.yml
@@ -153,6 +157,7 @@ while [ $# -gt 0 ]; do
     --node-domain) NODE_DOMAIN="$2"; shift ;;
     --ports) GAME_PORTS="$2"; shift ;;
     --database-host) DATABASE_HOST=1 ;;
+    --database-access) DB_ACCESS="$2"; DATABASE_HOST=1; shift ;;
     --panel-ip) PANEL_IP="$2"; shift ;;
     --cloudflare) CLOUDFLARE="$2"; LOCAL_ONLY=1; shift ;;
     --tunnel-token) TUNNEL_TOKEN="$2"; [ -n "$CLOUDFLARE" ] || CLOUDFLARE="dashboard"; LOCAL_ONLY=1; shift ;;
@@ -1061,11 +1066,12 @@ NODE_UP=0
 # Until the panel has the database host, every step can be undone: a MariaDB that
 # others use too must not be left half changed.
 DBHOST_PENDING=0
+DATABASE_NFT="/etc/ribbon/mariadb.nft"
 DBHOST_USERS=()       # accounts made by this run
 FIREWALL_BEFORE=""
 FIREWALL_CHANGED=0
 setup_database_host() {
-  local addr hosts=() password allowed="" closed=0 listens port user="ribbon_host" h d nw
+  local addr hosts=() password allowed="" closed=0 listens port user="ribbon_host" h nw now access args old
   log "Setting up MariaDB for game servers"
   if [ "$AUTO_NODE" = 1 ]; then
     # The address of this machine on the game servers' network.
@@ -1079,40 +1085,73 @@ setup_database_host() {
   else
     [ -n "$LOCAL_IP" ] || find_addresses
     if [ -z "$PANEL_IP" ]; then warn "--database-host needs --panel-ip when the panel is on another machine. Skipped."; return 0; fi
-    addr="${PUBLIC_IP:-$LOCAL_IP}"; allowed="$PANEL_IP, $addr"
+    addr="${PUBLIC_IP:-$LOCAL_IP}"; allowed="$PANEL_IP,$addr"
   fi
+  # Ask before anything is installed; a MariaDB that is here has to run first, to see how it's set.
+  has_mariadb_server || ask_database_access_once
   install_mariadb
+  ask_database_access_once
+  now="$(database_access_now)"
+  if [ "$now" = keep ] && [ "$DB_WAS_HERE" = 0 ]; then now=""; fi
+  access="${DB_ACCESS:-${now:-local}}"
+  if [ "$access" = keep ] && [ "$now" != keep ]; then access="${now:-local}"; fi
+  if [ "${RIBBON_SETUP_WORKING:-0}" = 1 ] && [ "$access" = "$now" ]; then
+    ok "The database host already works like that. Nothing was changed."
+    return 0
+  fi
   DBHOST_PENDING=1
 
   port="$(db_value port)"; [ "${port:-0}" != 0 ] || port=3306
   listens="$(mariadb_listens "$addr")"
-  if [ "$DB_WAS_HERE" = 1 ] && [ "$listens" != local ] && [ ! -f /etc/ribbon/mariadb.nft ]; then
+  if [ "$access" = public ]; then
+    h="$("$MYSQL_CLI" -uroot -N -B -e "SELECT CONCAT(user, '@', host) FROM mysql.user WHERE authentication_string = '' AND plugin IN ('', 'mysql_native_password', 'caching_sha2_password') AND host LIKE '%\\%%' LIMIT 1" 2>/dev/null || true)"
+    if [ -n "$h" ]; then
+      database_host_failed "The account $h in MariaDB has no password: opened to the internet, anyone could use it. Give it a password or remove it first."; return 0
+    fi
+  fi
+  if [ "$access" = keep ]; then
     # Someone set this up on purpose: don't cut off what already uses it.
     ok "MariaDB already accepts connections from outside, leaving that as it is"
     [ "$listens" = all ] || addr="$listens"
   else
-    if ! close_database_port "$port" "$allowed"; then
-      database_host_failed "Couldn't close port $port to the internet, so MariaDB stays local."; return 0
+    if ! close_database_port "$port" "$allowed" "$access"; then
+      database_host_failed "Couldn't set the firewall for port $port, so MariaDB stays as it was."; return 0
     fi
-    if [ "$listens" != all ] && ! bind_mariadb 0.0.0.0 "game servers connect from Docker. /etc/ribbon/mariadb.nft closes port $port to everyone else."; then
+    if [ "$listens" != all ] && ! bind_mariadb 0.0.0.0 "game servers connect from Docker. $DATABASE_NFT decides who else reaches port $port."; then
       database_host_failed "MariaDB didn't restart with the new setting."; return 0
     fi
     closed=1
+    if [ "$access" != local ]; then
+      [ -n "$PUBLIC_IP" ] || find_addresses
+      # The panel, the game servers and people outside all use the address the panel has.
+      if [ "$AUTO_NODE" = 1 ]; then
+        for h in "$PUBLIC_IP" "$LOCAL_IP"; do
+          case "$h" in ''|127.*) continue ;; esac
+          if on_this_machine "$h"; then addr="$h"; break; fi
+        done
+      fi
+    fi
   fi
 
   if [ "$AUTO_NODE" = 1 ]; then
     # Docker rewrites the source of the panel's connections, to what depends on the
-    # machine: see which it is. Behind the firewall above any address will do.
+    # machine: see which it is. This account can do everything, so it gets "any
+    # address" only when the firewall above lets nobody in from outside.
     while read -r h; do [ -z "$h" ] || hosts+=("$h"); done < <(seen_by_mariadb "$addr" "$port")
-    if [ "$closed" = 1 ] || [ "${#hosts[@]}" = 0 ]; then hosts+=("%"); fi
+    if [ "$access" = local ] || [ "${#hosts[@]}" = 0 ]; then
+      if [ "$closed" = 1 ] && [ "$access" != local ]; then hosts+=("$addr"); else hosts+=("%"); fi
+    fi
   else
     hosts=("$PANEL_IP")
   fi
-  if [ -n "${RIBBON_SETUP_USER:-}" ]; then user="$RIBBON_SETUP_USER"
+  old=""
+  if [ -n "${RIBBON_SETUP_USER:-}" ] && [ "${RIBBON_SETUP_WORKING:-0}" = 0 ]; then user="$RIBBON_SETUP_USER"
   elif [ "$DATABASE_ONLY" = 1 ] && [ "$("$MYSQL_CLI" -uroot -N -B -e "SELECT COUNT(*) FROM mysql.user WHERE user = '$user'")" != 0 ]; then
-    # Another panel may be using that one.
+    # Another panel may be using that one. And a host that works keeps its account
+    # until the panel has the new one, so that a failure changes nothing.
     user="ribbon_host_$(rand 6 | tr 'A-Z' 'a-z')"
   fi
+  [ "${RIBBON_SETUP_WORKING:-0}" = 0 ] || old="${RIBBON_SETUP_USER:-}"
   # Password rules on some servers want one of each kind of character.
   password="$(rand 28)-Aa1"
   for h in "${hosts[@]}"; do
@@ -1126,32 +1165,151 @@ SQL
     then database_host_failed "MariaDB didn't let its root user create the account $user."; return 0; fi
   done
   if [ "$AUTO_NODE" = 1 ]; then
+    args=()
     # Docker's network only exists once ribbon-wings has run.
-    local test_args=()
-    on_this_machine "$addr" || test_args=(--no-test)
+    on_this_machine "$addr" || args+=(--no-test)
+    [ -z "${RIBBON_SETUP_HOST_ID:-}" ] || args+=(--id "$RIBBON_SETUP_HOST_ID")
     if ! RIBBON_DATABASE_HOST_PASSWORD="$password" "${RIBBON_SETUP_BIN:-$BIN_DIR/ribbon}" --env "$ENV_FILE" database-host:make \
-        --name "$(node_name)" --host "$addr" --port "$port" --username "$user" --node "${RIBBON_SETUP_NODE:-$NODE_FQDN}" "${test_args[@]}"; then
+        --name "$(node_name)" --host "$addr" --port "$port" --username "$user" --node "${RIBBON_SETUP_NODE:-$NODE_FQDN}" "${args[@]}"; then
       database_host_failed "The panel couldn't use the new database host."; return 0
     fi
   fi
   DBHOST_PENDING=0
 
+  [ -z "$old" ] || drop_accounts "$old"
+  [ "$AUTO_NODE" = 0 ] || [ "$access" = local ] || [ "$access" = keep ] || drop_accounts "$user" "${hosts[@]}"
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | has '^Status: active'; then
-    for d in ribbon0 pterodactyl0; do ufw allow in on "$d" to any port "$port" proto tcp >/dev/null 2>&1 || true; done
+    for h in ribbon0 pterodactyl0; do ufw allow in on "$h" to any port "$port" proto tcp >/dev/null 2>&1 || true; done
     [ -z "$PANEL_IP" ] || ufw allow from "$PANEL_IP" to any port "$port" proto tcp >/dev/null 2>&1 || true
   fi
   if [ -n "$PANEL_IP" ] && systemctl is-active -q firewalld 2>/dev/null; then
     firewall-cmd -q --permanent --add-rich-rule="rule family=ipv4 source address=$PANEL_IP port port=$port protocol=tcp accept" || true
     firewall-cmd -q --reload || true
   fi
+  [ "$now" = "$access" ] || other_firewall remove "$now" "$port"
+  other_firewall add "$access" "$port"
+
   if [ "$AUTO_NODE" = 1 ]; then
     ok "Game servers can have databases (a server's Databases tab)"
-    if [ "$closed" = 1 ]; then note "Database host" "$addr:$port, closed to the internet"
+    if [ "$closed" = 1 ]; then note "Database host" "$addr:$port, $(access_words "$access")"
     else note "Database host" "$addr:$port (MariaDB's own settings decide who else can connect)"; fi
   else
     note "Database host" "add it in Admin > Database hosts:"
     note "" "host $addr, port $port, user $user, password $password"
-    [ "$closed" = 0 ] || note "" "port $port only answers to $PANEL_IP and this machine's game servers"
+    [ "$closed" = 0 ] || note "" "port $port answers to $PANEL_IP and this machine's game servers, $(access_words "$access")"
+  fi
+  if [ "$closed" = 1 ] && [ "$access" != local ]; then
+    [ -z "$PUBLIC_IP" ] || [ "$PUBLIC_IP" = "$addr" ] || note "From the internet" "$PUBLIC_IP:$port, once your router or provider sends that port here"
+    note "Provider firewall" "if your provider has one, open port $port (TCP) there too"
+  fi
+  [ "$DATABASE_ONLY$AUTO_NODE" != 11 ] || note "To change who" "run this command again"
+}
+
+# ---- who may connect
+# What it is now: like DB_ACCESS, or nothing when it isn't set up. The firewall file
+# says so (one without that line is from before there was a choice).
+database_access_now() {
+  local now
+  if [ -f "$DATABASE_NFT" ]; then
+    now="$(sed -n 's/^# access: //p' "$DATABASE_NFT" | head -1)"
+    echo "${now:-local}"
+    return 0
+  fi
+  has_mariadb_server || return 0
+  find_mysql_cli
+  "$MYSQL_CLI" -uroot -e 'SELECT 1' >/dev/null 2>&1 || return 0
+  [ "$(mariadb_listens)" = local ] || echo keep
+}
+
+access_words() { # access
+  case "$1" in
+    local) echo "closed to the internet" ;;
+    public) echo "open to the internet" ;;
+    keep) echo "open as it was before" ;;
+    *) echo "open only to ${1//,/, }" ;;
+  esac
+}
+
+# Only by itself and with someone there to answer: with options, or from a script, it goes on.
+ask_database_access_once() {
+  if [ -n "$DB_ACCESS" ] || [ "$DATABASE_ONLY" = 0 ] || [ "$ASSUME_YES" = 1 ] || ! has_tty; then return 0; fi
+  if [ -n "${RIBBON_SETUP_BIN:-}" ] && [ "${RIBBON_SETUP_ASK:-0}" = 0 ]; then return 0; fi
+  ask_database_access
+}
+
+ask_database_access() {
+  local now is="" loses="" l s p
+  now="$(database_access_now)"
+  [ -z "$now" ] || is=" (as it is now)"
+  [ "$now" != keep ] || loses=" What connects from outside now is cut off."
+  l="local|Local: only the panel and the game servers on this machine. Port 3306 is closed to the internet, the safest."
+  s="some|Some addresses: also the IPs you write, for example your website's server or your home."
+  p="public|Public: anyone on the internet who has a username and password. Port 3306 is open to everyone, and bots will try passwords on it."
+  case "$now" in
+    keep) choose DB_ACCESS "Who may connect to the databases?" "keep|Leave it as it is: MariaDB here already accepts connections from outside." "$l$loses" "$s$loses" "$p" ;;
+    public) choose DB_ACCESS "Who may connect to the databases?" "$p$is" "$l" "$s" ;;
+    ''|local) choose DB_ACCESS "Who may connect to the databases?" "$l$is" "$s" "$p" ;;
+    *) choose DB_ACCESS "Who may connect to the databases?" "$s Now: ${now//,/, }" "$l" "$p" ;;
+  esac
+  if [ "$DB_ACCESS" = some ]; then
+    case "$now" in keep|public|local) now="" ;; esac
+    ask DB_ACCESS "Their IP addresses, with commas between" "$now" check_addresses
+    DB_ACCESS="$(one_per_line "$DB_ACCESS" | paste -sd,)"
+  fi
+}
+
+one_per_line() { printf '%s\n' "$1" | tr ', ' '\n\n' | sed '/^$/d' | sort -u; }
+
+check_addresses() {
+  local a o; o="$(one_per_line "$1")"
+  [ -n "$o" ] || { echo "Write at least one address, like 203.0.113.10."; return 0; }
+  while read -r a; do
+    if ! [[ "$a" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(/([0-9]{1,2}))?$ ]] \
+      || [ "${BASH_REMATCH[1]}" -gt 255 ] || [ "${BASH_REMATCH[2]}" -gt 255 ] || [ "${BASH_REMATCH[3]}" -gt 255 ] || [ "${BASH_REMATCH[4]}" -gt 255 ] \
+      || [ "${BASH_REMATCH[6]:-32}" -gt 32 ] || [ "${BASH_REMATCH[6]:-32}" -lt 8 ]; then
+      echo "$a isn't an IPv4 address like 203.0.113.10, or a range like 203.0.113.0/24."
+      return 0
+    fi
+  done <<<"$o"
+}
+
+# From the option, before anything is done.
+check_database_access() {
+  local bad
+  case "$DB_ACCESS" in ''|local|public|keep) return 0 ;; esac
+  bad="$(check_addresses "$DB_ACCESS")"
+  [ -z "$bad" ] || die "Who may connect is local, public or IP addresses: $bad"
+  DB_ACCESS="$(one_per_line "$DB_ACCESS" | paste -sd,)"
+}
+
+drop_accounts() { # user, hosts to keep
+  local user="$1" h; shift
+  while read -r h; do
+    [ -n "$h" ] || continue
+    case " $* " in *" $h "*) continue ;; esac
+    "$MYSQL_CLI" -uroot -e "DROP USER IF EXISTS '$user'@'$h'" >/dev/null 2>&1 || warn "Couldn't remove the old account $user@$h from MariaDB"
+  done < <("$MYSQL_CLI" -uroot -N -B -e "SELECT host FROM mysql.user WHERE user = '$user'" 2>/dev/null || true)
+}
+
+# ufw and firewalld drop what Ribbon's own table lets through, so they get the same.
+other_firewall() { # add|remove, access, port
+  local rules=() rule a del=()
+  case "$2" in ''|local|keep) return 0 ;; esac
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | has '^Status: active'; then
+    [ "$1" = add ] || del=(delete)
+    if [ "$2" = public ]; then ufw "${del[@]}" allow "$3/tcp" >/dev/null 2>&1 || true
+    else
+      while read -r a; do ufw "${del[@]}" allow from "$a" to any port "$3" proto tcp >/dev/null 2>&1 </dev/null || true; done < <(one_per_line "$2")
+    fi
+  elif [ "$SKIP_SYSTEMD" = 0 ] && systemctl is-active -q firewalld 2>/dev/null; then
+    if [ "$2" = public ]; then rules=("--$1-port=$3/tcp")
+    else
+      while read -r a; do rules+=("--$1-rich-rule=rule family=ipv4 source address=$a port port=$3 protocol=tcp accept"); done < <(one_per_line "$2")
+    fi
+    for rule in "${rules[@]}"; do
+      firewall-cmd -q --permanent "$rule" 2>/dev/null || true
+      firewall-cmd -q "$rule" 2>/dev/null || true
+    done
   fi
 }
 
@@ -1183,7 +1341,7 @@ undo_database_host() {
   [ "$FIREWALL_CHANGED" = 1 ] || return 0
   FIREWALL_CHANGED=0
   if [ -n "$FIREWALL_BEFORE" ]; then
-    printf '%s\n' "$FIREWALL_BEFORE" >/etc/ribbon/mariadb.nft
+    printf '%s\n' "$FIREWALL_BEFORE" >"$DATABASE_NFT"
     systemctl restart ribbon-mariadb-firewall.service || true
   else
     remove_database_firewall
@@ -1192,7 +1350,7 @@ undo_database_host() {
 
 remove_database_firewall() {
   systemctl disable --now ribbon-mariadb-firewall.service >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/ribbon-mariadb-firewall.service /etc/ribbon/mariadb.nft
+  rm -f /etc/systemd/system/ribbon-mariadb-firewall.service "$DATABASE_NFT"
   systemctl daemon-reload || true
 }
 
@@ -1204,23 +1362,30 @@ database_host_only() {
     AUTO_NODE=1
   elif [ -z "$PANEL_IP" ]; then
     { [ -n "$cli" ] && [ -f "$ENV_FILE" ]; } || die "There's no Ribbon panel on this machine. Add --panel-ip with the address of the panel's machine: only it and this machine's game servers will reach MariaDB."
-    "$cli" --env "$ENV_FILE" database-host:setup
+    local args=() in=/dev/null
+    [ -z "$DB_ACCESS" ] || args=(--access "$DB_ACCESS")
+    if [ "$ASSUME_YES" = 0 ] && has_tty; then in=/dev/tty; fi
+    "$cli" --env "$ENV_FILE" database-host:setup "${args[@]}" <"$in"
     return
   fi
   setup_database_host
 }
 
-close_database_port() { # port, "ip, ip" allowed from outside
+close_database_port() { # port, "ip,ip" of the panel when it's elsewhere, access
   [ "$SKIP_SYSTEMD" = 0 ] || return 1
   command -v nft >/dev/null 2>&1 || { pkg_refresh; pkg_install nftables; } || return 1
-  local nft allowed; nft="$(command -v nft)" || return 1
+  local nft allowed a; nft="$(command -v nft)" || return 1
   mkdir -p /etc/ribbon
-  FIREWALL_BEFORE="$(cat /etc/ribbon/mariadb.nft 2>/dev/null || true)"
-  # Run again, addresses let in before stay.
-  allowed="$( { printf '%s\n' "$2"; printf '%s\n' "$FIREWALL_BEFORE" | sed -n 's/.* ip saddr { \(.*\) } accept.*/\1/p'; } | tr ',' '\n' | tr -d ' ' | sed '/^$/d' | sort -u | paste -sd, | sed 's/,/, /g')"
+  FIREWALL_BEFORE="$(cat "$DATABASE_NFT" 2>/dev/null || true)"
+  # Run again, a panel let in before stays. Older files only have it in the rule.
+  allowed="$(sed -n 's/^# panel: //p' <<<"$FIREWALL_BEFORE")"
+  if ! has '^# access: ' <<<"$FIREWALL_BEFORE"; then allowed="$(sed -n 's/.* ip saddr { \(.*\) } accept.*/\1/p' <<<"$FIREWALL_BEFORE")"; fi
+  allowed="$(one_per_line "$2,$allowed" | paste -sd,)"
   FIREWALL_CHANGED=1
   {
-    echo '# Ribbon installer: who may reach MariaDB on this machine.'
+    echo '# Ribbon installer: who may reach MariaDB on this machine. Change it with: ribbon database-host:setup'
+    echo "# access: $3"
+    [ -z "$allowed" ] || echo "# panel: $allowed"
     echo 'table inet ribbon_mariadb'
     echo 'delete table inet ribbon_mariadb'
     echo 'table inet ribbon_mariadb {'
@@ -1228,21 +1393,27 @@ close_database_port() { # port, "ip, ip" allowed from outside
     echo '    type filter hook input priority -10; policy accept;'
     echo "    tcp dport $1 iifname { \"lo\", \"docker0\", \"ribbon0\", \"pterodactyl0\" } accept"
     echo "    tcp dport $1 iifname \"br-*\" accept"
-    [ -z "$allowed" ] || echo "    tcp dport $1 ip saddr { $allowed } accept"
-    echo "    tcp dport $1 drop"
+    [ -z "$allowed" ] || echo "    tcp dport $1 ip saddr { ${allowed//,/, } } accept"
+    case "$3" in
+      public) ;;
+      local) echo "    tcp dport $1 drop" ;;
+      *)
+        while read -r a; do echo "    tcp dport $1 ip saddr $a accept"; done < <(one_per_line "$3")
+        echo "    tcp dport $1 drop" ;;
+    esac
     echo '  }'
     echo '}'
-  } >/etc/ribbon/mariadb.nft
+  } >"$DATABASE_NFT"
   cat >/etc/systemd/system/ribbon-mariadb-firewall.service <<EOF2
 [Unit]
-Description=Keep MariaDB closed to the internet (Ribbon)
+Description=Who may reach MariaDB from outside (Ribbon)
 After=nftables.service
 Before=mariadb.service mysql.service mysqld.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$nft -f /etc/ribbon/mariadb.nft
+ExecStart=$nft -f $DATABASE_NFT
 ExecStop=$nft delete table inet ribbon_mariadb
 
 [Install]
@@ -1695,6 +1866,7 @@ wizard() {
       "yes|Yes, set up MariaDB for that on this machine" "no|No (you can add one later)"
     if [ "$answer" = yes ]; then
       DATABASE_HOST=1
+      ask_database_access
       if [ "$MODE_PANEL" = 0 ]; then ask PANEL_IP "IP address of the panel's machine (only it may connect from outside)" "" check_ip; fi
     fi
   fi
@@ -1708,7 +1880,7 @@ wizard() {
   fi
   if [ "$AUTO_NODE" = 1 ]; then say "    Node           ${NODE_DOMAIN:-$DOMAIN}, game ports $GAME_PORTS"
   elif [ "$MODE_NODE" = 1 ]; then say "    Node           number $NODE_ID of $PANEL_URL"; fi
-  [ "$DATABASE_HOST" = 0 ] || say "    Databases      MariaDB for game servers, closed to the internet"
+  [ "$DATABASE_HOST" = 0 ] || say "    Databases      MariaDB for game servers, $(access_words "$DB_ACCESS")"
   case "$CLOUDFLARE" in
     dashboard) say "    Cloudflare     tunnel from the dashboard" ;;
     login) say "    Cloudflare     tunnel made for you after you sign in" ;;
@@ -1824,6 +1996,7 @@ print_summary() {
 main() {
   trap print_summary EXIT
   command -v curl >/dev/null 2>&1 || { pkg_refresh; pkg_install curl; }
+  check_database_access
   if [ "$DATABASE_ONLY" = 1 ]; then database_host_only; return; fi
   if [ "$WIZARD" = 1 ]; then wizard; else finish_options; fi
   if [ "$MODE_UPDATE" = 1 ]; then update_installed; return; fi
