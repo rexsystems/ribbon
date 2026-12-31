@@ -126,6 +126,12 @@ figcaption { margin-top: 16px; max-width: 46em; font-size: .9375rem; color: var(
 .band span { padding: 15px 26px; font: 700 clamp(1.3rem, 2.4vw, 2rem) var(--display); letter-spacing: -.025em; white-space: nowrap; }
 @keyframes run { to { transform: translateX(-50%); } }
 
+/* ---------- everyday things ---------- */
+.daily { padding: clamp(70px, 9vw, 130px) var(--edge) 0; }
+.daily h2 { max-width: 13em; }
+.daily-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 44px clamp(30px, 4.5vw, 76px); margin-top: clamp(40px, 5vw, 64px); }
+.daily-list p { margin-top: 12px; color: var(--paper-2); }
+
 /* ---------- install ---------- */
 .install { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 44px clamp(36px, 7vw, 120px); padding: clamp(40px, 5vw, 70px) var(--edge) clamp(100px, 12vw, 180px); }
 .install-head p { max-width: 26em; margin-top: 22px; font-size: 1.15rem; color: var(--paper-2); }
@@ -185,6 +191,7 @@ footer p + p a { display: inline-flex; align-items: center; min-height: 44px; ma
   .top nav .wide { display: none; }
   .switch-head, .install, .assistant { grid-template-columns: minmax(0, 1fr); }
   .keep { grid-template-columns: 1fr 1fr; }
+  .daily-list { grid-template-columns: 1fr 1fr; }
   .keep-do { grid-column: 1 / -1; max-width: 560px; }
   .assistant figure { order: 2; max-width: 470px; }
 }
@@ -201,6 +208,7 @@ footer p + p a { display: inline-flex; align-items: center; min-height: 44px; ma
   .weave-tall .weave-in text { font-size: 15px; }
   .weave-tall .weave-out text { font-size: 21px; }
   .keep { grid-template-columns: 1fr; }
+  .daily-list { grid-template-columns: 1fr; }
   .bar { grid-template-columns: 1fr; }
   .bar h3 { grid-row: auto; margin-bottom: 4px; }
   .key { padding-left: 0; }
