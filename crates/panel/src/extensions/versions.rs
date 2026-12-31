@@ -1,5 +1,5 @@
 //! Version changer: Paper, Folia and Velocity (PaperMC's Fill API v3), Purpur,
-//! Fabric and Vanilla, straight from their own APIs.
+//! Fabric and Vanilla from their own APIs, BungeeCord and Lilac from GitHub.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,9 +12,10 @@ use super::http;
 use super::jobs::{self, Job};
 use super::minecraft::{self, better_image, max_java, Info, Installed, Software};
 use super::node::Files;
+use super::proxies;
 use super::sources::Hashes;
 use super::{install_limit, require, Ext};
-use crate::api::client::common::{ok, ClientInput, Srv};
+use crate::api::client::common::{http_forbidden, ok, ClientInput, Srv};
 use crate::error::{ApiError, ApiResult};
 
 const FILL: &str = "https://fill.papermc.io/v3/projects";
@@ -48,10 +49,20 @@ const SERVERS: &[(Software, &str)] = &[
         "Mojang's own server. No plugins or mods.",
     ),
 ];
-const PROXIES: &[(Software, &str)] = &[(
-    Software::Velocity,
-    "The modern proxy for connecting several servers.",
-)];
+const PROXIES: &[(Software, &str)] = &[
+    (
+        Software::Velocity,
+        "The modern proxy for connecting several servers. A good default.",
+    ),
+    (
+        Software::Bungeecord,
+        "The classic proxy, for networks that need BungeeCord plugins.",
+    ),
+    (
+        Software::Lilac,
+        "A light proxy written in Rust, with antibot, AntiVPN and a firewall built in.",
+    ),
+];
 
 fn choices(proxy: bool) -> &'static [(Software, &'static str)] {
     if proxy {
@@ -105,6 +116,11 @@ async fn mojang_version(version: &str) -> ApiResult<Arc<Value>> {
 }
 
 async fn min_java(software: Software, version: &str) -> Option<u32> {
+    match software {
+        Software::Bungeecord => return Some(proxies::BUNGEECORD_JAVA),
+        Software::Lilac => return None,
+        _ => {}
+    }
     if matches!(
         software,
         Software::Paper | Software::Folia | Software::Velocity
@@ -149,6 +165,7 @@ async fn list_versions(software: Software) -> ApiResult<Vec<(String, bool)>> {
             let v = get("PaperMC", &format!("{FILL}/{}/versions", id(software))).await?;
             fill_versions(&v).into_iter().map(mark).collect()
         }
+        Software::Bungeecord | Software::Lilac => proxies::list(software).await?,
         Software::Purpur => {
             let v = get("Purpur", PURPUR).await?;
             let list = v["versions"].as_array().cloned().unwrap_or_default();
@@ -200,10 +217,10 @@ fn check_known(list: &[(String, bool)], version: &str) -> ApiResult<()> {
 /// What to download for one build. `url` is None for Fabric, whose jar the panel
 /// writes itself.
 #[derive(Debug)]
-struct Download {
-    build: Option<String>,
-    url: Option<String>,
-    hashes: Hashes,
+pub struct Download {
+    pub build: Option<String>,
+    pub url: Option<String>,
+    pub hashes: Hashes,
 }
 
 fn fill_download(build: &Value) -> Option<Download> {
@@ -219,6 +236,7 @@ fn fill_download(build: &Value) -> Option<Download> {
 }
 
 async fn download_for(
+    srv: &Srv,
     software: Software,
     version: &str,
     build: Option<&str>,
@@ -237,6 +255,7 @@ async fn download_for(
                 .ok_or_else(gone)?;
             fill_download(&v).ok_or_else(gone)
         }
+        Software::Bungeecord | Software::Lilac => proxies::download(srv, software, version).await,
         Software::Purpur => {
             let url = format!("{PURPUR}/{version}/{}", number.unwrap_or("latest"));
             let v = http::get_json("Purpur", &url, Duration::from_secs(60))
@@ -343,15 +362,24 @@ pub async fn index(srv: Srv) -> ApiResult<Response> {
     srv.authorize("file.read")?;
     require(&srv, Ext::Versions).await?;
     let info = info(&srv).await?;
+    let egg = proxies::of_egg(&srv).await?;
     let software: Vec<Value> = choices(info.software.is_proxy())
         .iter()
-        .map(|(s, d)| json!({ "id": id(*s), "name": s.label(), "description": d }))
+        .map(|(s, d)| {
+            let mut v = json!({ "id": id(*s), "name": s.label(), "description": d });
+            if changes_egg(egg, info.software, *s) {
+                v["changes_egg"] = json!(true);
+                v["locked"] = json!(!srv.auth.is_admin());
+            }
+            v
+        })
         .collect();
     Ok(ok(json!({
         "current": {
             "id": info.software, "software": info.software.label(),
             "version": info.game_version, "build": info.build, "jar": info.jar,
             "java": minecraft::image_java(&srv.server.image),
+            "proxy": info.software.is_proxy(),
         },
         "software": software,
     })))
@@ -359,7 +387,7 @@ pub async fn index(srv: Srv) -> ApiResult<Response> {
 
 pub async fn list(srv: Srv, Path((_, software)): Path<(String, String)>) -> ApiResult<Response> {
     srv.authorize("file.read")?;
-    let sw = require(&srv, Ext::Versions).await?;
+    let sw = running(&srv, require(&srv, Ext::Versions).await?).await?;
     let software = parse_software(&software, sw.is_proxy())?;
     let data: Vec<Value> = list_versions(software)
         .await?
@@ -369,10 +397,30 @@ pub async fn list(srv: Srv, Path((_, software)): Path<(String, String)>) -> ApiR
     Ok(ok(json!({ "data": data })))
 }
 
-/// Egg images as stored (`{"Java 21": "image"}` or a plain list).
+/// A proxy only works as another one with that one's egg. Servers all start the
+/// same way, so there only the jar changes, and so does a newer version of what
+/// already runs.
+fn changes_egg(egg: Option<Software>, running: Software, to: Software) -> bool {
+    to.is_proxy() && running != to && egg != Some(to)
+}
+
+/// What the server runs. A general egg doesn't say, so its log is asked.
+async fn running(srv: &Srv, egg: Software) -> ApiResult<Software> {
+    if egg == Software::Unknown {
+        Ok(info(srv).await?.software)
+    } else {
+        Ok(egg)
+    }
+}
+
 async fn images(srv: &Srv) -> ApiResult<Vec<String>> {
     let (egg, _) = minecraft::egg_of(&srv.state, &srv.server).await?;
-    Ok(match egg.docker_images.map(|j| j.0) {
+    Ok(image_list(egg.docker_images.as_ref().map(|j| &j.0)))
+}
+
+/// Egg images as stored (`{"Java 21": "image"}` or a plain list).
+pub fn image_list(images: Option<&Value>) -> Vec<String> {
+    match images {
         Some(Value::Object(o)) => o
             .values()
             .filter_map(|v| v.as_str().map(String::from))
@@ -382,7 +430,7 @@ async fn images(srv: &Srv) -> ApiResult<Vec<String>> {
             .filter_map(|v| v.as_str().map(String::from))
             .collect(),
         _ => vec![],
-    })
+    }
 }
 
 pub struct Java {
@@ -441,7 +489,7 @@ pub async fn builds(
     Path((_, software, version)): Path<(String, String, String)>,
 ) -> ApiResult<Response> {
     srv.authorize("file.read")?;
-    let sw = require(&srv, Ext::Versions).await?;
+    let sw = running(&srv, require(&srv, Ext::Versions).await?).await?;
     let software = parse_software(&software, sw.is_proxy())?;
     check_known(&list_versions(software).await?, &version)?;
     let first_line = |s: Option<&str>| {
@@ -484,6 +532,17 @@ pub async fn builds(
             .collect(),
         _ => vec![],
     };
+    let egg = proxies::of_egg(&srv).await?;
+    if changes_egg(egg, sw, software) {
+        let min = min_java(software, &version).await;
+        let plan = proxies::plan(&srv, software, min).await?;
+        let from = minecraft::egg_of(&srv.state, &srv.server).await?.0.name;
+        let java = json!({ "minimum": min, "current": plan.java, "fits": true, "switch_to": null, "can_switch": false });
+        return Ok(ok(json!({
+            "builds": builds, "java": java,
+            "switch": plan.json(&srv.server, &from, srv.auth.is_admin()),
+        })));
+    }
     let java = java_for(&srv, software, &version).await?;
     Ok(ok(json!({ "builds": builds, "java": java.json() })))
 }
@@ -493,21 +552,37 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
     srv.authorize("file.create")?;
     // The old jar is replaced.
     srv.authorize("file.delete")?;
-    let sw = require(&srv, Ext::Versions).await?;
+    let sw = running(&srv, require(&srv, Ext::Versions).await?).await?;
     install_limit(&srv)?;
     let software = parse_software(&input.str("software").unwrap_or_default(), sw.is_proxy())?;
     let version = input.str("version").unwrap_or_default();
     check_known(&list_versions(software).await?, &version)?;
     let build = input.str("build");
-    let info = info(&srv).await?;
-    let jar = info.jar.clone().ok_or_else(|| {
-        ApiError::display(
-            "This server doesn't start from a single jar, so its version can't be changed here.",
-        )
-    })?;
-    let dl = download_for(software, &version, build.as_deref()).await?;
+    let files = Files::of(&srv);
+    let mut plan = None;
+    if changes_egg(proxies::of_egg(&srv).await?, sw, software) {
+        // The egg, the image and the startup command are an administrator's to set.
+        if !srv.auth.is_admin() {
+            return Err(http_forbidden(&format!(
+                "Only an administrator of this panel can switch this server to {}.",
+                software.label()
+            )));
+        }
+        proxies::stopped(&files, software).await?;
+        let min = min_java(software, &version).await;
+        plan = Some(proxies::plan(&srv, software, min).await?);
+    }
+    let jar = match &plan {
+        Some(p) => p.file.clone(),
+        None => info(&srv).await?.jar.ok_or_else(|| {
+            ApiError::display(
+                "This server doesn't start from a single jar, so its version can't be changed here.",
+            )
+        })?,
+    };
+    let dl = download_for(&srv, software, &version, build.as_deref()).await?;
     let mut image = None;
-    if input.boolean("switch_java") {
+    if plan.is_none() && input.boolean("switch_java") {
         srv.authorize("startup.docker-image")?;
         image = java_for(&srv, software, &version).await?.switch_to;
     }
@@ -518,9 +593,9 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         Some(b) => format!("{} {version} build {b}", software.label()),
         None => format!("{} {version}", software.label()),
     };
-    let files = Files::of(&srv);
-    let (server_id, egg, name) = (srv.server.id, srv.server.egg_id, title.clone());
+    let (server, name) = (srv.server.clone(), title.clone());
     let new_image = image.clone();
+    let switch = plan.clone();
     let snap = jobs::start(
         &srv.server.uuid,
         "version",
@@ -528,10 +603,15 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         false,
         move |job| async move {
             let mut done = run_install(&job, &files, software, &version, dl, &jar, &name).await?;
-            done.egg = egg;
+            done.egg = server.egg_id;
+            if let Some(plan) = switch {
+                job.step("Switching the server over", 0, 1);
+                plan.apply(&job, &files, &server, software, &mut done)
+                    .await?;
+            }
             minecraft::remember(&files.state, &files.uuid, &done).await?;
             if let Some((image, java)) = new_image {
-                switch_image(&files, server_id, &image).await?;
+                switch_image(&files, server.id, &image).await?;
                 job.note(format!("The server now uses Java {java}."));
             }
             Ok(())
@@ -541,6 +621,17 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         .prop("name", title)
         .log(&srv.state)
         .await;
+    if let Some(p) = plan {
+        let (startup, image) = p.new_settings();
+        srv.activity("server:startup.command")
+            .props(json!({ "old": srv.server.startup, "new": startup }))
+            .log(&srv.state)
+            .await;
+        srv.activity("server:startup.image")
+            .props(json!({ "old": srv.server.image, "new": image }))
+            .log(&srv.state)
+            .await;
+    }
     if let Some((new, _)) = image {
         srv.activity("server:startup.image")
             .props(json!({ "old": srv.server.image, "new": new }))
@@ -562,7 +653,11 @@ async fn run_install(
     job.step(format!("Downloading {title}"), 0, 1);
     let mut size = 0;
     match &dl.url {
-        Some(url) => files.install(url, &dl.hashes, "", jar, None).await?,
+        Some(url) => {
+            let url = proxies::direct(url).await?;
+            files.install(&url, &dl.hashes, "", jar, None).await?;
+            proxies::make_executable(files, software, jar).await?;
+        }
         None => size = put_fabric(files, version, dl.build.as_deref().unwrap_or(""), jar).await?,
     }
     if size == 0 {
@@ -627,12 +722,26 @@ mod tests {
     }
 
     #[test]
+    fn only_proxies_change_their_egg() {
+        use Software::*;
+        assert!(!changes_egg(Some(Paper), Paper, Purpur));
+        assert!(!changes_egg(Some(Velocity), Velocity, Velocity));
+        assert!(changes_egg(Some(Velocity), Velocity, Lilac));
+        assert!(changes_egg(Some(Waterfall), Waterfall, Bungeecord));
+        // Installed on another egg before Ribbon changed eggs, or on a general one.
+        assert!(!changes_egg(Some(Waterfall), Velocity, Velocity));
+        assert!(!changes_egg(Some(Unknown), Velocity, Velocity));
+        assert!(changes_egg(Some(Unknown), Velocity, Bungeecord));
+    }
+
+    #[test]
     fn software_by_server_kind() {
         assert_eq!(parse_software("paper", false).unwrap(), Software::Paper);
         assert_eq!(
             parse_software("velocity", true).unwrap(),
             Software::Velocity
         );
+        assert_eq!(parse_software("lilac", true).unwrap(), Software::Lilac);
         assert!(parse_software("velocity", false).is_err());
         assert!(parse_software("paper", true).is_err());
         assert!(parse_software("../x", false).is_err());

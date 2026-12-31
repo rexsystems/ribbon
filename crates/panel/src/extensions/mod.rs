@@ -28,6 +28,7 @@ mod modpacks;
 mod node;
 pub mod players;
 mod properties;
+mod proxies;
 mod sources;
 mod versions;
 
@@ -77,7 +78,7 @@ impl Ext {
             }
             Ext::Modpacks => "Install a whole modpack with its mods and configs in one go.",
             Ext::Versions => {
-                "Switch between Paper, Purpur, Folia, Fabric, Vanilla and Velocity versions."
+                "Switch between Paper, Purpur, Folia, Fabric and Vanilla versions, or between Velocity, BungeeCord and Lilac on a proxy."
             }
             Ext::Properties => "Edit server.properties with a form instead of a text file.",
             Ext::Players => "See who is online and manage the whitelist, operators and bans.",
@@ -88,7 +89,12 @@ impl Ext {
     }
     /// Proxies have no worlds, properties or player lists.
     fn fits(self, sw: Software) -> bool {
-        !sw.is_proxy() || matches!(self, Ext::Content | Ext::Versions)
+        match self {
+            Ext::Versions => true,
+            // Lilac's plugins aren't jars and aren't on these sites.
+            Ext::Content => sw != Software::Lilac,
+            _ => !sw.is_proxy(),
+        }
     }
 }
 
@@ -552,6 +558,7 @@ mod tests {
     fn proxies() {
         assert!(Ext::Content.fits(Software::Velocity));
         assert!(!Ext::Players.fits(Software::Velocity));
+        assert!(Ext::Versions.fits(Software::Lilac) && !Ext::Content.fits(Software::Lilac));
         assert!(Ext::Players.fits(Software::Paper));
     }
 

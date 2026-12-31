@@ -203,7 +203,7 @@ For a Minecraft server, if the panel has these extensions on, under /api/client/
 GET / (software, version and which sources are on)
 GET /content/search with query {source: fetch|modrinth, q, loader, version, page}; GET /content/{source}/{project}/versions; POST /content/install {items: [{source, version}], dependencies: true} (version is a version's id); GET /content/installed; GET /content/updates; DELETE /content/installed {folder, file}
 GET /modpacks/search, /modpacks/{source}/{project}/versions, /modpacks/{source}/{project}/versions/{version}/preview; POST /modpacks/install {source, version, clean_mods, optional, loader, switch_java}
-GET /versions; GET /versions/{software}; GET /versions/{software}/{version}; POST /versions {software, version, build, switch_java}
+GET /versions; GET /versions/{software}; GET /versions/{software}/{version}; POST /versions {software, version, build, switch_java} (a proxy going to another proxy gets that one's egg, image and startup command: GET of the version says which under switch, the server has to be stopped, administrators only)
 GET /properties; POST /properties {values: {key: value}}
 GET /players; POST /players {action, name, reason}
 GET /job (progress of an install)

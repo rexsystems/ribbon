@@ -56,7 +56,7 @@ jobs:
       - run: npm run build
 
   ui:
-    name: Server list, assistant, file editor and menus in Chrome
+    name: Server list, assistant, file editor, menus and versions in Chrome
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -83,6 +83,9 @@ jobs:
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/menus.mjs
         if: always()
         timeout-minutes: 6
+      - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/versions.mjs
+        if: always()
+        timeout-minutes: 6
       - name: Upload the pictures
         if: always()
         uses: actions/upload-artifact@v4
@@ -99,6 +102,38 @@ jobs:
       # The others are the one the egg first had and one people picked by hand.
       - run: python3 tests/e2e/lilac_egg.py ghcr.io/pterodactyl/yolks:debian ghcr.io/parkervcp/yolks:debian
         timeout-minutes: 15
+
+  proxies:
+    name: Velocity, BungeeCord and Lilac on one server
+    # Real downloads and images, so only when somebody starts CI by hand.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The panel embeds the web UI, and this test doesn't open it.
+      - run: mkdir -p web/dist && echo '<!doctype html>' > web/dist/index.html
+      - run: cargo build -p ribbon && cargo build --release -p ribbon-wings
+      - name: Start MariaDB and prepare images
+        run: |
+          docker run -d --name ptero-db -e MARIADB_ROOT_PASSWORD=root -p 127.0.0.1:3306:3306 mariadb:11
+          docker pull -q ghcr.io/pelican-eggs/yolks:java_25 &
+          docker pull -q ghcr.io/pterodactyl/yolks:java_25 &
+          docker pull -q ghcr.io/pelican-eggs/yolks:debian &
+          python3 -m venv /tmp/rx-e2e-venv && /tmp/rx-e2e-venv/bin/pip install -q paramiko websockets
+          wait
+          for i in $(seq 60); do docker exec ptero-db mariadb -uroot -proot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+      - name: Run proxies.py
+        timeout-minutes: 15
+        run: |
+          sudo -E env "PATH=$PATH" \
+            RIBBON_BIN="$PWD/target/debug/ribbon" \
+            RIBBON_WINGS_BIN="$PWD/target/release/ribbon-wings" \
+            /tmp/rx-e2e-venv/bin/python tests/e2e/proxies.py
+      - name: Show the logs
+        if: failure()
+        run: sudo sh -c 'tail -n 60 /tmp/rx-e2e/*.log /tmp/rx-e2e/node1/daemon.log'
 
   e2e-db:
     name: Full stack e2e (optional)

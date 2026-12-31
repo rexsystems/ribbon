@@ -6,7 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::node;
+use super::{node, proxies};
 use crate::api::client::common::Srv;
 use crate::error::ApiResult;
 use crate::models::{Egg, Server};
@@ -22,6 +22,8 @@ pub enum Software {
     Velocity,
     Waterfall,
     Bungeecord,
+    /// Not a jar: a program of its own, written in Rust.
+    Lilac,
     Fabric,
     Quilt,
     Forge,
@@ -44,6 +46,7 @@ impl Software {
             Velocity => "Velocity",
             Waterfall => "Waterfall",
             Bungeecord => "BungeeCord",
+            Lilac => "Lilac",
             Fabric => "Fabric",
             Quilt => "Quilt",
             Forge => "Forge",
@@ -55,7 +58,7 @@ impl Software {
     }
 
     pub fn is_proxy(self) -> bool {
-        matches!(self, Velocity | Waterfall | Bungeecord)
+        matches!(self, Velocity | Waterfall | Bungeecord | Lilac)
     }
 
     /// Loaders whose files run here, from the closest to the loosest match.
@@ -73,7 +76,7 @@ impl Software {
             Forge => &["forge"],
             Neoforge => &["neoforge"],
             Sponge => &["sponge"],
-            Vanilla | Unknown => &[],
+            Vanilla | Lilac | Unknown => &[],
         }
     }
 
@@ -126,9 +129,12 @@ fn by_name(text: &str) -> Option<Software> {
     .map(|(_, v)| v)
 }
 
-/// Classify from the egg alone. None when it isn't a Java Minecraft server or proxy.
+/// Classify from the egg alone. None when it isn't a Java Minecraft server, or a proxy for one.
 pub fn from_egg(name: &str, features: Option<&Value>, startup: &str) -> Option<Software> {
     let name = name.to_ascii_lowercase().replace("curseforge", "");
+    if name.contains("lilac") && proxies::program_from_startup(startup).is_some() {
+        return Some(Lilac);
+    }
     if !startup.contains("java") {
         return None;
     }
@@ -177,9 +183,15 @@ async fn remembered(state: &AppState, server: &Server) -> ApiResult<Option<Insta
 }
 
 /// What a jar or log says only counts while it matches the egg: a proxy's egg
-/// doesn't start a Paper server, whatever is left in the folder.
+/// doesn't start a Paper server, whatever is left in the folder. BungeeCord and
+/// Lilac write no such log, so one next to them is from the proxy before.
 fn agrees(egg: Software, found: Software) -> bool {
-    egg == Unknown || egg.is_proxy() == found.is_proxy()
+    let kind = |s| match s {
+        Velocity | Lilac => Some(s),
+        Waterfall | Bungeecord => Some(Bungeecord),
+        _ => None,
+    };
+    egg == Unknown || kind(egg) == kind(found)
 }
 
 pub async fn remember(state: &AppState, uuid: &str, jar: &Installed) -> anyhow::Result<()> {
@@ -250,6 +262,15 @@ pub fn jar_from_startup(startup: &str, vars: &[(String, String)]) -> Option<Stri
     plain.then_some(jar)
 }
 
+/// The file a startup command runs: the jar, or the program itself for Lilac.
+pub fn starts_from(software: Software, startup: &str, vars: &[(String, String)]) -> Option<String> {
+    if software == Lilac {
+        proxies::program_from_startup(startup)
+    } else {
+        jar_from_startup(startup, vars)
+    }
+}
+
 /// Software and version from the first lines of `logs/latest.log`.
 pub fn from_log(log: &str) -> (Option<Software>, Option<String>) {
     static MC: Lazy<Regex> = Lazy::new(|| {
@@ -301,7 +322,7 @@ pub async fn detect(srv: &Srv) -> ApiResult<Option<Info>> {
         return Ok(None);
     };
     let vars = variables(&srv.state, &srv.server).await?;
-    let jar = jar_from_startup(&srv.server.startup, &vars);
+    let jar = starts_from(guess, &srv.server.startup, &vars);
     let mut info = Info {
         software: guess,
         game_version: None,
@@ -413,6 +434,10 @@ mod tests {
         assert_eq!(f("Our own pack"), Some(Unknown));
         assert_eq!(f("NanoLimbo"), None);
         assert_eq!(from_egg("Velocity", None, java), Some(Velocity));
+        let lilac = "./lilac --config lilac.yml --data data --bind 0.0.0.0:{{SERVER_PORT}}";
+        assert_eq!(from_egg("Lilac", None, lilac), Some(Lilac));
+        assert_eq!(from_egg("Lilac", None, java), None);
+        assert_eq!(starts_from(Lilac, lilac, &[]).as_deref(), Some("lilac"));
         assert_eq!(from_egg("Lavalink", None, java), None);
         assert_eq!(from_egg("Cuberite", Some(&eula), "./Cuberite"), None);
         assert_eq!(from_egg("Vanilla Bedrock", None, "./bedrock_server"), None);
@@ -484,7 +509,8 @@ mod tests {
 
     #[test]
     fn the_egg_decides_proxy_or_server() {
-        assert!(agrees(Paper, Fabric) && agrees(Velocity, Waterfall));
+        assert!(agrees(Paper, Fabric) && agrees(Bungeecord, Waterfall));
+        assert!(!agrees(Bungeecord, Velocity) && !agrees(Lilac, Velocity));
         assert!(!agrees(Velocity, Paper) && !agrees(Paper, Velocity));
         assert!(agrees(Unknown, Velocity));
     }

@@ -248,6 +248,15 @@ impl Files {
         .await
     }
 
+    pub async fn chmod(&self, file: &str, mode: &str) -> ApiResult<()> {
+        self.slow_call(
+            Method::POST,
+            "/files/chmod",
+            json!({ "root": "/", "files": [{ "file": file, "mode": mode }] }),
+        )
+        .await
+    }
+
     pub async fn decompress(&self, file: &str) -> ApiResult<()> {
         self.slow_call(
             Method::POST,

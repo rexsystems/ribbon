@@ -144,8 +144,19 @@ export interface PackPreview {
   existing_mods: number;
 }
 export interface VersionInfo {
-  current: { id: string; software: string; version: string | null; build: string | null; jar: string | null; java: number | null };
-  software: { id: string; name: string; description: string }[];
+  current: { id: string; software: string; version: string | null; build: string | null; jar: string | null; java: number | null; proxy: boolean };
+  /** changes_egg: another proxy, so the server gets its egg; locked: only an administrator may do that */
+  software: { id: string; name: string; description: string; changes_egg?: boolean; locked?: boolean }[];
+}
+type Change = { from: string; to: string };
+/** What going to another proxy changes on the server. */
+export interface ProxySwitch {
+  allowed: boolean;
+  adds_egg: boolean;
+  egg: Change;
+  image: Change;
+  startup: Change;
+  file: string;
 }
 export interface Build {
   id: string;
@@ -199,7 +210,7 @@ export const ext = {
 
   software: (id: string) => http.get<VersionInfo>(`${S(id)}/versions`),
   softwareVersions: (id: string, software: string) => http.get<{ data: { id: string; stable: boolean }[] }>(`${S(id)}/versions/${software}`).then((r) => r.data),
-  builds: (id: string, software: string, version: string) => http.get<{ builds: Build[]; java: Java }>(`${S(id)}/versions/${software}/${enc(version)}`),
+  builds: (id: string, software: string, version: string) => http.get<{ builds: Build[]; java: Java; switch?: ProxySwitch }>(`${S(id)}/versions/${software}/${enc(version)}`),
   changeVersion: (id: string, body: { software: string; version: string; build?: string; switch_java: boolean }) => http.post<JobReply>(`${S(id)}/versions`, body).then((r) => r.job),
 
   properties: (id: string) => http.get<{ exists: boolean; entries: { key: string; value: string }[]; managed: string[] }>(`${S(id)}/properties`),

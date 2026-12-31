@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { ArrowDownToLine } from 'lucide-preact';
-import { ext } from '@/api/extensions';
+import { ext, ProxySwitch } from '@/api/extensions';
 import { useApi, useTitle } from '@/lib/hooks';
 import { ago, cls } from '@/lib/format';
 import { Alert, Button, Checkbox, ConfirmModal, ErrorBlock, PageHead, Panel, Select, SkeletonRows, Switch } from '@/components/ui';
@@ -21,8 +21,35 @@ function buildName(b: { id: string; channel: string }, newest: boolean): string 
   return tags.length ? `${b.id} (${tags.join(', ')})` : b.id;
 }
 
+/** The proxies that have a version and nothing under it. */
+const NO_BUILDS = ['vanilla', 'bungeecord', 'lilac'];
+const VERSION_LABELS: Record<string, string> = { velocity: 'Velocity version', bungeecord: 'BungeeCord build', lilac: 'Lilac version' };
+
+/** Old and new, one under the other: the egg, the image and the startup command. */
+function Switching({ change, name }: { change: ProxySwitch; name: string }) {
+  const rows: [string, { from: string; to: string }][] = [
+    ['Egg', change.egg],
+    ['Docker image', change.image],
+    ['Startup command', change.startup],
+  ];
+  return (
+    <dl class="ext-changes">
+      {rows.map(([label, c]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>
+            <del>{c.from}</del>
+            <ins>{c.to}</ins>
+          </dd>
+        </div>
+      ))}
+      {change.adds_egg ? <p class="faint small">This panel doesn't have the {name} egg yet, so it's added from the egg library.</p> : null}
+    </dl>
+  );
+}
+
 export default function Versions() {
-  const { id, data: server, can } = useServer();
+  const { id, data: server, can, socket } = useServer();
   useTitle(`${server.server.name} · Version`);
   const { data, error, reload } = useApi(`ext:${id}:software`, () => ext.software(id));
   const [choice, setChoice] = useState('');
@@ -48,17 +75,20 @@ export default function Versions() {
   const b = builds.find((x) => x.id === build) || (software === 'fabric' ? builds.find((x) => x.channel === 'stable') : undefined) || builds[0];
   const now = [current.software, current.version].filter(Boolean).join(' ');
   const next = `${name} ${version}`;
-  const mayInstall = can('file.create') && can('file.delete') && !!current.jar;
+  const change = d?.switch;
+  const locked = !!data.software.find((s) => s.id === software)?.locked;
+  const stopFirst = !!change && !!socket.state.value && socket.state.value !== 'offline';
+  const mayInstall = can('file.create') && can('file.delete') && (change ? change.allowed && !stopFirst : !!current.jar);
   const switchJava = !!d?.java.switch_to && d.java.can_switch;
-  const down = !!current.version && older(version, current.version);
   const leaves = current.id !== software;
+  const down = !current.proxy && !!current.version && older(version, current.version);
   const pluginsStop = leaves && ['fabric', 'vanilla'].includes(software) && !['fabric', 'vanilla', 'quilt', 'forge', 'neoforge'].includes(current.id);
   const buildLabel = software === 'fabric' ? 'Loader' : 'Build';
 
   return (
     <>
-      <PageHead title="Version" sub={current.version ? `This server runs ${now}${current.build ? `, ${software === 'fabric' && !leaves ? 'loader' : 'build'} ${current.build}` : ''}.` : `This server runs ${current.software}. The exact version shows up after its first start.`} />
-      {!current.jar ? (
+      <PageHead title="Version" sub={current.version ? `This server runs ${now}${current.build ? `, ${software === 'fabric' && !leaves ? 'loader' : 'build'} ${current.build}` : ''}.` : `This server runs ${current.software}. ${current.proxy ? 'The exact version shows up once you install one here.' : 'The exact version shows up after its first start.'}`} />
+      {!current.jar && !change ? (
         <Alert kind="warn" title="The version can't be changed here">
           This server doesn't start from a single jar. Change its version variables on the Startup page and reinstall it.
         </Alert>
@@ -72,6 +102,7 @@ export default function Versions() {
                 type="button"
                 role="radio"
                 aria-checked={s.id === software}
+                disabled={s.locked}
                 class={cls('ext-choice', s.id === software && 'active')}
                 onClick={() => {
                   setChoice(s.id);
@@ -83,6 +114,7 @@ export default function Versions() {
                   {s.id === current.id ? <span class="faint xs">Installed</span> : null}
                 </span>
                 <span class="ext-choice-desc">{s.description}</span>
+                {s.locked ? <span class="ext-choice-desc">Only an administrator can switch to it.</span> : null}
               </button>
             ))}
           </div>
@@ -96,7 +128,7 @@ export default function Versions() {
             <>
               <div class="form-grid">
                 <Select
-                  label={software === 'velocity' ? 'Velocity version' : 'Minecraft version'}
+                  label={VERSION_LABELS[software] || 'Minecraft version'}
                   value={version}
                   onValue={(v) => {
                     setPicked(v);
@@ -104,7 +136,7 @@ export default function Versions() {
                   }}
                   options={shown.map((v) => ({ value: v.id, label: v.id === current.version && !leaves ? `${v.id} (installed)` : v.id }))}
                 />
-                {software === 'vanilla' ? null : (
+                {NO_BUILDS.includes(software) ? null : (
                   <Select
                     label={buildLabel}
                     value={b?.id}
@@ -121,9 +153,18 @@ export default function Versions() {
                   <ErrorBlock error={details.error} retry={details.reload} />
                 </div>
               ) : null}
+              {change ? (
+                <div class="mt">
+                  <Alert kind="info" title={`Going to ${name} also changes how this server starts`}>
+                    <Switching change={change} name={name} />
+                  </Alert>
+                </div>
+              ) : null}
               <div class="ext-version-foot">
                 <div class="grow">
-                  {d && !d.java.fits ? (
+                  {change ? (
+                    stopFirst ? <span class="warn small">Stop the server first, then switch it to {name}.</span> : null
+                  ) : d && !d.java.fits ? (
                     switchJava ? (
                       <Checkbox checked={java} onChange={setJava} label={`Also switch to Java ${d.java.switch_to}`} desc={`${next} doesn't run on Java ${d.java.current}, which the server uses now.`} />
                     ) : (
@@ -136,7 +177,7 @@ export default function Versions() {
                   ) : null}
                 </div>
                 {can('file.create') && can('file.delete') ? (
-                  <Button variant="primary" disabled={!mayInstall || !d} onClick={() => setConfirm(true)}>
+                  <Button variant="primary" disabled={!mayInstall || !d || locked} onClick={() => setConfirm(true)}>
                     <ArrowDownToLine /> Install {next}
                   </Button>
                 ) : null}
@@ -153,11 +194,24 @@ export default function Versions() {
         confirmLabel="Install"
         onConfirm={async () => trackJob(id, await ext.changeVersion(id, { software, version, build: b?.id, switch_java: switchJava && java }))}
       >
-        <p>
-          <code>{current.jar}</code> is replaced. Your worlds, plugins and settings stay where they are.
-        </p>
+        {change ? (
+          <>
+            <p>
+              The server gets the {name} egg, its Docker image and its startup command, and starts from <code>{change.file}</code>. All your files stay, so you can switch back later.
+            </p>
+            <ul class="ext-warnings">
+              <li>{name} has a config file of its own. Add your servers to it before players join, the ones in the {current.software} config aren't copied.</li>
+              {current.id === 'waterfall' && software === 'bungeecord' ? null : <li>Plugins made for {current.software} don't load in {name}.</li>}
+              {change.startup.from !== change.startup.to ? <li>Changes you made to the startup command are lost. Copy them from the page first if you need them.</li> : null}
+            </ul>
+          </>
+        ) : (
+          <p>
+            <code>{current.jar}</code> is replaced. {current.proxy ? 'Your plugins and settings stay where they are.' : 'Your worlds, plugins and settings stay where they are.'}
+          </p>
+        )}
         <ul class="ext-warnings">
-          {down ? <li class="danger">This is older than {current.version}. Minecraft can't open worlds saved by a newer version, and may damage them.</li> : <li>A world opened in a newer version can't go back to the old one. Make a backup first.</li>}
+          {current.proxy ? null : down ? <li class="danger">This is older than {current.version}. Minecraft can't open worlds saved by a newer version, and may damage them.</li> : <li>A world opened in a newer version can't go back to the old one. Make a backup first.</li>}
           {pluginsStop ? <li>{name} doesn't load the plugins you have now.</li> : null}
           {leaves && software === 'folia' ? <li>Only plugins that say they support Folia will load.</li> : null}
         </ul>

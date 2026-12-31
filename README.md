@@ -46,8 +46,8 @@ backgrounds, icon sets, branding, the sign-in page, announcements and custom CSS
 Optional extensions for Minecraft servers, all off until you turn them on in
 Admin > Extensions: a plugin and mod installer and a modpack installer (from
 [Fetch](https://fetch.rexsystems.me), and Modrinth if you want it), a version
-changer (Paper, Purpur, Folia, Fabric, Vanilla, Velocity), a form for
-`server.properties` and a player manager.
+changer (Paper, Purpur, Folia, Fabric and Vanilla, and Velocity, BungeeCord and
+Lilac for proxies), a form for `server.properties` and a player manager.
 
 An AI assistant, also off by default (Admin > Extensions): ask why a server
 crashed, have it change a config or install a plugin. It works through the
