@@ -11,6 +11,9 @@ on:
     paths: ["installer/**", "tests/installer/**", ".github/workflows/installer.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: installer-${{ github.ref }}
   cancel-in-progress: true
@@ -20,15 +23,15 @@ jobs:
     name: shellcheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker run --rm -v "$PWD/installer:/i:ro" koalaman/shellcheck:stable -S warning /i/install.sh
 
   build:
     name: Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -45,7 +48,7 @@ jobs:
       # Static, so the same files run on every distribution below.
       - run: cargo build --locked --target x86_64-unknown-linux-musl -p ribbon -p ribbon-wings
       - run: mkdir bin && cp target/x86_64-unknown-linux-musl/debug/ribbon target/x86_64-unknown-linux-musl/debug/ribbon-wings bin/ && strip bin/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-binaries
           path: bin
@@ -73,7 +76,7 @@ jobs:
           - { scenario: migrate, image: "debian:12" }
           - { scenario: migrate, image: "rockylinux/rockylinux:9" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: installer-binaries

@@ -682,7 +682,7 @@ pub fn space_available_for_decompression(
                 let e = z
                     .by_index_raw(i)
                     .map_err(|e| FsError::Other(e.to_string()))?;
-                add(e.name().len(), e.size().min(i64::MAX as u64) as i64)?;
+                add(e.name_raw().len(), e.size().min(i64::MAX as u64) as i64)?;
             }
         }
         Kind::Tar(c) => {
@@ -814,7 +814,7 @@ fn extract_zip(
     progress.start(total, false);
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| FsError::Other(e.to_string()))?;
-        let name = e.name().to_string();
+        let name = e.name().map_err(|e| FsError::Other(e.to_string()))?;
         let p = format!("{}/{}", dir.trim_end_matches('/'), name);
         if fs.is_ignored(&[&p]).is_err() {
             progress.done.fetch_add(e.size(), Ordering::Relaxed);
@@ -1054,6 +1054,27 @@ mod tests {
             decompress_file(&fs, "/", "not-an-archive.txt", &p),
             Err(FsError::UnknownArchive)
         ));
+    }
+
+    #[test]
+    fn zip_links_lead_nowhere_outside() {
+        let (t, fs) = fs();
+        let outside = t.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            z.add_symlink("link", outside.to_str().unwrap(), o).unwrap();
+            z.start_file("link/evil.txt", o).unwrap();
+            z.write_all(b"evil").unwrap();
+            z.finish().unwrap();
+        }
+        let data = buf.into_inner();
+        fs.write_sync("a.zip", &data[..], data.len() as i64, 0o644)
+            .unwrap();
+        let _ = decompress_file(&fs, "/", "a.zip", &Arc::new(Progress::default()));
+        assert!(!outside.join("evil.txt").exists());
     }
 
     #[test]

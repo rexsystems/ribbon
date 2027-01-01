@@ -40,7 +40,7 @@ export interface RequestOptions {
 }
 
 function readCookie(name: string): string | null {
-  const m = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[-.]/g, '\\$&') + '=([^;]*)'));
+  const m = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + '=([^;]*)'));
   return m ? decodeURIComponent(m[1]) : null;
 }
 

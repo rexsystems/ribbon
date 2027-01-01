@@ -180,7 +180,8 @@ fn read_pack<R: Read + Seek>(r: R) -> ApiResult<Pack> {
             let entry = zip
                 .by_index_raw(i)
                 .map_err(|_| broken("the file is damaged."))?;
-            let Some(path) = entry.name().strip_prefix(folder) else {
+            let name = entry.name().map_err(|_| broken("the file is damaged."))?;
+            let Some(path) = name.strip_prefix(folder) else {
                 continue;
             };
             if path.is_empty() || entry.is_dir() || entry.is_symlink() {

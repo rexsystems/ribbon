@@ -41,7 +41,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: v
@@ -78,7 +78,7 @@ jobs:
     name: fmt, clippy, tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -91,8 +91,8 @@ jobs:
     name: Web UI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -100,7 +100,7 @@ jobs:
       - name: npm ci && npm run build
         working-directory: web
         run: npm ci && npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -126,7 +126,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The panel embeds web/dist at compile time, so the UI comes first.
       - uses: actions/download-artifact@v8
         with:
@@ -138,7 +138,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install cargo-zigbuild
@@ -156,7 +156,7 @@ jobs:
         run: |
           dist/ribbon-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
           dist/ribbon-wings-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-linux-${{ matrix.arch }}
           path: dist/*
@@ -177,7 +177,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: web-dist
@@ -193,7 +193,7 @@ jobs:
       - run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/ribbon dist/ribbon-macos-${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-macos-${{ matrix.arch }}
           path: dist/*
@@ -214,7 +214,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: web-dist
@@ -230,7 +230,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/ribbon.exe dist/ribbon-windows-${{ matrix.arch }}.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-windows-${{ matrix.arch }}
           path: dist/*
@@ -248,7 +248,7 @@ jobs:
           - { arch: aarch64, deb: arm64,  rpm: aarch64 }
           - { arch: armv7,   deb: armhf,  rpm: armv7hl }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: bin-linux-${{ matrix.arch }}
@@ -271,7 +271,7 @@ jobs:
             NFPM_ARCH=${{ matrix.rpm }} NFPM_VERSION="$VERSION" nfpm package -f packaging/nfpm-$c.yaml -p rpm -t out/
           done
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.arch }}
           path: out/*
@@ -283,7 +283,7 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: "{bin,pkg}-*"
@@ -310,7 +310,7 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: bin-linux-*
@@ -319,7 +319,7 @@ jobs:
       - id: names
         run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io

@@ -104,7 +104,7 @@ function arranged(url, found) {
   const sort = p.get('arrange') === 'saved' ? saved.sort : p.get('arrange');
   const closed = (p.get('closed') || '').split(',');
   const order = saved.groups.flatMap((g) => g.servers);
-  const value = { name: (s) => s.name, newest: (s) => -s.internal_id, running: (s) => (states[s.identifier] === 'running' ? 0 : 1), cpu: (s) => -liveOf(s).cpu, memory: (s) => -liveOf(s).memory, disk: (s) => -liveOf(s).disk }[sort] || (() => 0);
+  const value = new Map(Object.entries({ name: (s) => s.name, newest: (s) => -s.internal_id, running: (s) => (states[s.identifier] === 'running' ? 0 : 1), cpu: (s) => -liveOf(s).cpu, memory: (s) => -liveOf(s).memory, disk: (s) => -liveOf(s).disk })).get(sort) || (() => 0);
   const cmp = (a, b) => (typeof value(a) === 'string' ? value(a).localeCompare(value(b), 'en', { numeric: true }) : value(a) - value(b)) || order.indexOf(a.uuid) - order.indexOf(b.uuid);
   const groups = saved.groups.map((g) => ({ ...g, all: found.filter((s) => g.servers.includes(s.uuid)).sort(cmp) })).filter((g) => g.all.length);
   const shown = groups.filter((g) => !closed.includes(g.id)).flatMap((g) => g.all);
