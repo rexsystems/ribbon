@@ -41,7 +41,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       publish: ${{ steps.v.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: v
@@ -78,7 +78,7 @@ jobs:
     name: fmt, clippy, tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -91,7 +91,7 @@ jobs:
     name: Web UI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -126,7 +126,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The panel embeds web/dist at compile time, so the UI comes first.
       - uses: actions/download-artifact@v8
         with:
@@ -177,7 +177,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: web-dist
@@ -214,7 +214,7 @@ jobs:
       RIBBON_COMMIT: ${{ github.sha }}
       RIBBON_TARGET_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: web-dist
@@ -248,7 +248,7 @@ jobs:
           - { arch: aarch64, deb: arm64,  rpm: aarch64 }
           - { arch: armv7,   deb: armhf,  rpm: armv7hl }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: bin-linux-${{ matrix.arch }}
@@ -283,7 +283,7 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: "{bin,pkg}-*"
@@ -310,7 +310,7 @@ jobs:
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           pattern: bin-linux-*
