@@ -59,6 +59,7 @@ pub fn spawn(server: Weak<Server>, mut rx: mpsc::UnboundedReceiver<EnvEvent>) {
                         s.disk_limiter_triggered.store(false, Ordering::SeqCst);
                         s.throttle.reset();
                     }
+                    s.problems.state(st);
                     s.on_state_change();
                 }
                 EnvEvent::PullStatus(msg) => s.events.publish_str(events::INSTALL_OUTPUT, msg),
@@ -85,6 +86,7 @@ impl Server {
             }
             return;
         }
+        self.problems.line(line);
         self.log_sink.push(line);
     }
 

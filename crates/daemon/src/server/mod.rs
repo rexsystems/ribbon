@@ -5,6 +5,7 @@ pub mod install;
 pub mod listeners;
 pub mod manager;
 pub mod power;
+pub mod problems;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -375,6 +376,7 @@ pub struct Server {
     restoring: AtomicBool,
     pub(crate) power_lock: Arc<Semaphore>,
     pub(crate) last_crash: Mutex<Option<Instant>>,
+    pub problems: problems::Problems,
     resources: Mutex<(Stats, ProcessState)>,
     pub(crate) throttle: ConsoleThrottle,
     pub(crate) disk_limiter_triggered: AtomicBool,
@@ -497,12 +499,18 @@ impl Server {
     }
 
     pub fn api_response(&self) -> Value {
-        json!({
+        let mut v = json!({
             "state": self.env.state().as_str(),
             "is_suspended": self.is_suspended(),
             "utilization": self.proc(),
             "configuration": self.config(),
-        })
+        });
+        // Ribbon's own, and only there when something is wrong.
+        let problems = self.problems.list();
+        if !problems.is_empty() {
+            v["problems"] = json!(problems);
+        }
+        v
     }
 
     /// Wings `GetEnvironmentVariables`.
@@ -876,6 +884,7 @@ impl Server {
             restoring: AtomicBool::new(false),
             power_lock: Arc::new(Semaphore::new(1)),
             last_crash: Mutex::new(None),
+            problems: Default::default(),
             resources: Mutex::new((Stats::default(), ProcessState::Offline)),
             throttle: ConsoleThrottle::new(t.enabled, t.lines, t.line_reset_interval),
             disk_limiter_triggered: AtomicBool::new(false),

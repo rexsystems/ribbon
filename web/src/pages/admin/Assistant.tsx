@@ -76,6 +76,7 @@ export default function Assistant() {
               desc="Admins always can. OpenAI wants apps that are sold or hosted for others to ask for approval first, so get that before you turn this on for customers."
             />
             <Checkbox checked={v.mcp} onChange={(x) => set('mcp', x)} label="Other AI apps can connect" desc="Claude Code, Codex, Cursor and others get the same tools over MCP, with an API key from the person's account. This is how someone uses their Claude plan." />
+            <Checkbox checked={v.notify} onChange={(x) => set('notify', x)} label="Say when a server has a problem" desc="When a server crashes or prints an error, its owner sees it on every page of the panel, with a button that has the assistant find out why." />
             <Input label="Messages a day on a shared account" type="number" min={0} value={v.daily} onValue={(x) => set('daily', x as any)} help="Per person, admins not counted. 0 for no limit." fieldClass="ai-daily" />
           </div>
         </Panel>

@@ -70,6 +70,7 @@ pub async fn post_power(
         data.wait_seconds as u64
     };
     tokio::spawn(async move {
+        s.forget_problems(action);
         match s.handle_power_action(action, wait).await {
             Ok(()) | Err(ServerError::IsRunning) => {}
             Err(e @ ServerError::LockTimeout(_)) => {

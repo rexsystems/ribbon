@@ -55,6 +55,18 @@ export interface Message {
   model: string;
   level: Level;
   server: string | null;
+  /** the id of a problem on that server, sent by its button */
+  problem?: string;
+}
+/** A crash, or an error in the console of one of the person's servers. */
+export interface Problem {
+  id: string;
+  server: string;
+  name: string;
+  kind: 'crash' | 'error';
+  at: string;
+  title: string;
+  more: number;
 }
 export interface NewConnection {
   provider: Provider;
@@ -68,6 +80,7 @@ export interface NewConnection {
 const C = '/api/client/assistant';
 export const assistant = {
   overview: () => http.get<Overview>(C),
+  problems: () => http.get<{ data: Problem[] }>(`${C}/problems`).then((r) => r.data),
   chats: () => http.get<{ data: ChatInfo[] }>(`${C}/chats`).then((r) => r.data),
   chat: (id: string) => http.get<Chat>(`${C}/chats/${id}`),
   create: (m: Message) => http.post<Chat>(`${C}/chats`, m),
@@ -92,6 +105,7 @@ export interface Settings {
   own: boolean;
   chatgpt_everyone: boolean;
   mcp: boolean;
+  notify: boolean;
   level_users: Level;
   level_admins: Level;
   groups: string[];

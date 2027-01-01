@@ -209,6 +209,11 @@ export default function Drawer() {
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
+  // A chat that was just opened or started is what to look at.
+  useEffect(() => {
+    if (c) setAccounts(false);
+  }, [c?.id]);
+
   // Follow the answer, unless the person scrolled up to read.
   useLayoutEffect(() => {
     const b = body.current;

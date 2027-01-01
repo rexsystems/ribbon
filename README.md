@@ -50,7 +50,9 @@ changer (Paper, Purpur, Folia, Fabric and Vanilla, and Velocity, BungeeCord and
 Lilac for proxies), a form for `server.properties` and a player manager.
 
 An AI assistant, also off by default (Admin > Extensions): ask why a server
-crashed, have it change a config or install a plugin. It works through the
+crashed, have it change a config or install a plugin. When a server crashes or
+prints an error, the panel says so on every page, with a button that has the
+assistant find out why and fix it. It works through the
 panel's own API as the person asking, so it can't do more than they can, and each
 chat has a level: look only, ask before changes, ask before risky ones, or full
 access. An admin sets the highest level, what it may touch, and who may use it.

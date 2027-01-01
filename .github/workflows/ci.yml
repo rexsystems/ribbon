@@ -77,6 +77,9 @@ jobs:
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/assistant.mjs
         if: always()
         timeout-minutes: 6
+      - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/problems.mjs
+        if: always()
+        timeout-minutes: 6
       - run: OUT="$RUNNER_TEMP/ui" node ../tests/ui/editor.mjs
         if: always()
         timeout-minutes: 6

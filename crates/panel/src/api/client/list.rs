@@ -624,6 +624,21 @@ struct Sample {
     memory: u64,
     disk: u64,
     uptime: u64,
+    problems: Vec<Problem>,
+}
+
+/// What a node noticed in a server's console: a crash or an error.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Problem {
+    pub id: String,
+    /// crash or error
+    pub kind: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub more: u32,
 }
 
 impl Sample {
@@ -640,6 +655,8 @@ impl Sample {
                 memory: u["memory_bytes"].as_u64().unwrap_or(0),
                 disk: u["disk_bytes"].as_u64().unwrap_or(0),
                 uptime: u["uptime"].as_u64().unwrap_or(0),
+                // Stock Wings has none.
+                problems: serde_json::from_value(v["problems"].clone()).unwrap_or_default(),
             },
         ))
     }
@@ -847,6 +864,7 @@ struct Card {
     short: String,
     name: String,
     node_id: u32,
+    owner_id: u32,
     status: Option<String>,
     memory: u32,
     startup: String,
@@ -865,7 +883,7 @@ async fn cards(st: &AppState, auth: &Auth, all: bool) -> ApiResult<Vec<Card>> {
         format!(" WHERE servers.id IN (SELECT id FROM ({ACCESSIBLE}) acc)")
     };
     let sql = format!(
-        "SELECT servers.id, servers.uuid, servers.uuidShort, servers.name, servers.node_id, servers.status, servers.memory, servers.startup, eggs.name AS egg, COALESCE(eggs.features, parents.features) AS features, allocations.ip, allocations.port, nodes.fqdn
+        "SELECT servers.id, servers.uuid, servers.uuidShort, servers.name, servers.node_id, servers.owner_id, servers.status, servers.memory, servers.startup, eggs.name AS egg, COALESCE(eggs.features, parents.features) AS features, allocations.ip, allocations.port, nodes.fqdn
          FROM servers JOIN eggs ON eggs.id = servers.egg_id LEFT JOIN eggs parents ON parents.id = eggs.config_from
          JOIN allocations ON allocations.id = servers.allocation_id JOIN nodes ON nodes.id = servers.node_id{filter} ORDER BY servers.id LIMIT {MAX_SERVERS}"
     );
@@ -990,6 +1008,48 @@ pub async fn live(
             "next": next_of_all(&st, &auth, &cards, all).await?,
         },
     })))
+}
+
+/// The newest problem of each of the person's servers whose console they may
+/// read, with the server's identifier and name. An admin isn't told about other
+/// people's servers.
+pub async fn problems(st: &AppState, auth: &Auth) -> ApiResult<Vec<(String, String, Problem)>> {
+    let cards = cards(st, auth, false).await?;
+    let usage = samples(st, &cards.iter().map(|c| c.node_id).collect(), DOWN).await?;
+    let since = chrono::Utc::now() - chrono::Duration::hours(24);
+    let found: Vec<(&Card, &Problem)> = cards
+        .iter()
+        .filter(|c| c.status.is_none())
+        .filter_map(|c| {
+            let p = usage.get(&c.uuid)?.problems.iter();
+            // The crash comes first, and matters more than what was printed.
+            Some((c, p.into_iter().find(|p| p.at > since)?))
+        })
+        .collect();
+    if found.is_empty() {
+        return Ok(vec![]);
+    }
+    let shared: Vec<Subuser> = sqlx::query_as("SELECT * FROM subusers WHERE user_id = ?")
+        .bind(auth.user.id)
+        .fetch_all(&st.db)
+        .await?;
+    let may = |c: &Card| {
+        auth.is_admin()
+            || c.owner_id == auth.user.id
+            || shared.iter().any(|s| {
+                s.server_id == c.id
+                    && subuser_permissions(s)
+                        .iter()
+                        .any(|p| p == "websocket.connect")
+            })
+    };
+    let mut out: Vec<_> = found
+        .into_iter()
+        .filter(|(c, _)| may(c))
+        .map(|(c, p)| (c.short.clone(), c.name.clone(), p.clone()))
+        .collect();
+    out.sort_by_key(|(_, _, p)| std::cmp::Reverse(p.at));
+    Ok(out)
 }
 
 /// Server, event, when, who, and whether that is an admin.
@@ -1251,6 +1311,7 @@ mod tests {
             memory: 1,
             disk: 1,
             uptime: 1,
+            problems: vec![],
         };
         let usage = HashMap::from([
             ("u1".to_string(), sample(5.0, "running")),

@@ -239,6 +239,14 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: 0.45; c
 .toast-icon { display: inline-flex; align-items: center; justify-content: center; align-self: flex-start; width: 28px; height: 28px; flex: none; border-radius: 7px; background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--tone); }
 .toast-icon svg { width: 16px; height: 16px; }
 .toast .grow { word-break: break-word; }
+/* A server that crashed or printed an error (components/assistant/Problems.tsx): stays until it's answered. */
+.toast.problem { --tone: var(--warn); align-items: flex-start; }
+.toast.problem.crash { --tone: var(--danger); }
+.toast.problem .grow { min-width: 0; }
+.toast.problem > .btn { flex: none; }
+.problem-name { display: flex; align-items: baseline; gap: 8px; }
+.problem-text { display: -webkit-box; margin-top: 3px; overflow: hidden; color: var(--text-2); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.problem-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 @keyframes toast-in { from { opacity: 0; transform: translateX(18px) scale(0.98); } }
 
 /* ---------- alerts ---------- */

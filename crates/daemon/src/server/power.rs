@@ -247,6 +247,7 @@ impl Server {
             tracing::debug!(server = %self.id(), "server exited with successful exit code; system is configured to not detect this as a crash");
             return Ok(());
         }
+        self.note_crash(code, oom);
         self.publish_console("---------- Detected server process in a crashed state! ----------");
         self.publish_console(&format!("Exit code: {code}"));
         self.publish_console(&format!("Out of memory: {oom}"));

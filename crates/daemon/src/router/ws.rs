@@ -442,6 +442,7 @@ async fn handle_inbound(conn: &Arc<Conn>, m: &WsMessage) -> Result<(), InboundEr
                     "attempting to handle unknown power action".into(),
                 ));
             };
+            s.forget_problems(a);
             match s.handle_power_action(a, 0).await {
                 Ok(()) => {
                     s.new_activity(

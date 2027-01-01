@@ -11,6 +11,7 @@ import { look } from '@/lib/look';
 import { serverIndex, loadServerIndex, powerStates, refreshPowerStates, nodeHealth, refreshNodeHealth, currentServer } from '@/lib/servers';
 import { Avatar } from './Avatar';
 import { Menu, Button } from './ui';
+import { Problems } from './assistant/Problems';
 import { Mark, Wordmark } from './Logo';
 import { CommandPalette, openPalette, primaryAddress } from './CommandPalette';
 import { stateKind } from './status';
@@ -461,6 +462,7 @@ export function TopBar() {
 export function Toasts() {
   return (
     <div class="toasts" aria-live="polite">
+      {assistantVisible() ? <Problems /> : null}
       {toasts.value.map((t) => (
         <div class={cls('toast', t.kind)} key={t.id} role={t.kind === 'danger' ? 'alert' : 'status'}>
           <span class="toast-icon" aria-hidden="true">

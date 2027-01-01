@@ -62,7 +62,7 @@ can call them.
 | POST | `/api/application/theme/images` | body is the image itself (PNG, JPEG, WebP, AVIF, GIF, SVG, up to 8 MiB), returns `{ "url" }`. Images no theme uses are removed after a day |
 | GET | `/api/application/extensions` | the optional Minecraft extensions `{ "data": [{ "id", "name", "description", "enabled", "sources": { "fetch", "modrinth" } }] }`; `sources` only for the ones that search a site. Everything is off by default. The AI assistant is in the list too, as `assistant` |
 | PATCH | `/api/application/extensions/{id}` | `{ "enabled": true, "sources": { "modrinth": true } }`, only what changes. Returns the same list |
-| GET / PATCH | `/api/application/assistant` | the assistant's settings `{ "enabled", "everyone", "own", "chatgpt_everyone", "mcp", "level_users", "level_admins" (`look`, `ask`, `edit`, `full`), "groups": ["console", …], "daily" }`; `choices` lists the groups |
+| GET / PATCH | `/api/application/assistant` | the assistant's settings `{ "enabled", "everyone", "own", "chatgpt_everyone", "mcp", "notify", "level_users", "level_admins" (`look`, `ask`, `edit`, `full`), "groups": ["console", …], "daily" }`; `choices` lists the groups |
 | GET / POST | `/api/application/api-keys` | application keys of the calling admin. POST `{ "memo", "allowed_ips": [], "r_servers": 0-3, … }` returns the key once in `meta.secret_token` |
 | DELETE | `/api/application/api-keys/{identifier}` | |
 | POST / PATCH | `/api/application/nodes[/{id}]` | Pterodactyl's route with one extra optional field, `daemon_local_port` (1-65535, null removes it), for a node behind Cloudflare Tunnel or a proxy on the same machine. With `behind_proxy` on, the node's configuration then has `api.host` 127.0.0.1 and this port, while the panel and browsers keep using `daemon_listen` (443). Node objects include the field only when it is set |
@@ -132,7 +132,8 @@ answers 403 and `GET /api/ribbon/config` has no `assistant` key (otherwise
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/` | `{ "levels", "connections", "can_connect", "can_share", "chatgpt", "mcp" }` for the caller |
-| GET / POST | `/chats` | the caller's chats; POST `{ "text", "connection", "model", "level", "server" }` starts one |
+| GET | `/problems` | `{ "data": [{ "server", "name", "id", "kind": "crash" \| "error", "at", "title", "more" }] }`, what went wrong on the caller's own servers in the last day, one per server, newest first. `more` counts other errors that came with it. Empty while an admin has `notify` off |
+| GET / POST | `/chats` | the caller's chats; POST `{ "text", "connection", "model", "level", "server" }` starts one. With `"problem"`, an `id` from above, the model also gets what the console printed |
 | GET / DELETE | `/chats/{chat}` | |
 | POST | `/chats/{chat}/messages` | same body as starting one. 409 while it is working |
 | POST | `/chats/{chat}/decide` | `{ "tool", "allow" }`, the answer to a call with status `asking` |
@@ -146,6 +147,11 @@ answers 403 and `GET /api/ribbon/config` has no `assistant` key (otherwise
 `POST /mcp` is a Model Context Protocol server (streamable HTTP, answers as JSON)
 with the same tools, for a client API key in `Authorization: Bearer`. It has to be
 turned on in the assistant's settings.
+
+Problems are found by Ribbon Wings, which keeps them in memory until somebody uses
+a power action, and adds them as `problems` to `GET /api/servers` and
+`GET /api/servers/{uuid}` on the node while there are any. Stock Wings doesn't
+have them.
 
 The assistant calls the panel's own API as the person, so permissions and the
 activity log work as if they had done it. Out of its reach at every level:

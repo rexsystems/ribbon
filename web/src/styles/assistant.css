@@ -13,6 +13,8 @@
 /* Messages from the panel stay off the box one writes in. */
 body:has(.ai-drawer) .toasts { bottom: 160px; }
 @media (min-width: 900px) { body:has(.ai-drawer) .toasts { right: 480px; bottom: 20px; } }
+/* Where the drawer takes most of the screen, what went wrong waits until it's closed. */
+@media (max-width: 899px) { body:has(.ai-drawer) .toast.problem { display: none; } }
 @media (max-width: 640px) { .ai-drawer { top: 0; z-index: 95; } }
 /* The bar's own menus open over the drawer. */
 @media (min-width: 641px) { body:has(.ai-drawer) .topbar { z-index: 81; } }

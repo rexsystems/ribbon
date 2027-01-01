@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "ribbon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes 0.8.4",
  "anyhow",
@@ -3200,7 +3200,7 @@ dependencies = [
 
 [[package]]
 name = "ribbon-updater"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "ribbon-wings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",

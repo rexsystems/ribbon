@@ -164,6 +164,17 @@ export async function send(m: Message) {
   take(c ? await api.send(c.id, m) : await api.create(m));
 }
 
+/** Starts a new chat with this, as if the person had written it. False when they have no AI account yet: the drawer shows how to get one. */
+export async function ask(m: Pick<Message, 'text' | 'server' | 'problem'>): Promise<boolean> {
+  drawer.value = true;
+  await loadInfo();
+  const c = info.peek() && choice(info.peek()!);
+  if (!c) return false;
+  newChat();
+  await send({ ...c, ...m });
+  return true;
+}
+
 export async function decide(tool: string, allow: boolean) {
   const c = chat.peek();
   if (!c) return;
