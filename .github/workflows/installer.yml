@@ -45,7 +45,7 @@ jobs:
       # Static, so the same files run on every distribution below.
       - run: cargo build --locked --target x86_64-unknown-linux-musl -p ribbon -p ribbon-wings
       - run: mkdir bin && cp target/x86_64-unknown-linux-musl/debug/ribbon target/x86_64-unknown-linux-musl/debug/ribbon-wings bin/ && strip bin/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-binaries
           path: bin

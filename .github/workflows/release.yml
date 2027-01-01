@@ -100,7 +100,7 @@ jobs:
       - name: npm ci && npm run build
         working-directory: web
         run: npm ci && npm run build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -156,7 +156,7 @@ jobs:
         run: |
           dist/ribbon-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
           dist/ribbon-wings-linux-x86_64 --version | grep -F " $RIBBON_VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-linux-${{ matrix.arch }}
           path: dist/*
@@ -193,7 +193,7 @@ jobs:
       - run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/ribbon dist/ribbon-macos-${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-macos-${{ matrix.arch }}
           path: dist/*
@@ -230,7 +230,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/ribbon.exe dist/ribbon-windows-${{ matrix.arch }}.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-windows-${{ matrix.arch }}
           path: dist/*
@@ -271,7 +271,7 @@ jobs:
             NFPM_ARCH=${{ matrix.rpm }} NFPM_VERSION="$VERSION" nfpm package -f packaging/nfpm-$c.yaml -p rpm -t out/
           done
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pkg-${{ matrix.arch }}
           path: out/*
