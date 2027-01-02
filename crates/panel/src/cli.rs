@@ -545,6 +545,68 @@ fn setup(s: Setup) -> Result<()> {
     Ok(())
 }
 
+/// What Ribbon takes over from Pterodactyl's .env: every setting of Pterodactyl's it
+/// reads itself. A test keeps the list complete.
+const IMPORTED: &[&str] = &[
+    "APP_KEY",
+    "APP_URL",
+    "APP_TIMEZONE",
+    "APP_LOCALE",
+    "DB_HOST",
+    "DB_PORT",
+    "DB_DATABASE",
+    "DB_USERNAME",
+    "DB_PASSWORD",
+    "DB_SOCKET",
+    "MAIL_MAILER",
+    "MAIL_DRIVER",
+    "MAIL_HOST",
+    "MAIL_PORT",
+    "MAIL_USERNAME",
+    "MAIL_PASSWORD",
+    "MAIL_ENCRYPTION",
+    "MAIL_FROM_ADDRESS",
+    "MAIL_FROM_NAME",
+    "TRUSTED_PROXIES",
+    // Client API ids (servers' databases, backups...) are hashids: a
+    // different salt would change every id API clients have stored.
+    "HASHIDS_SALT",
+    "HASHIDS_LENGTH",
+    "HASHIDS_ALPHABET",
+    "APP_API_CLIENT_RATELIMIT",
+    "APP_API_APPLICATION_RATELIMIT",
+    "APP_BACKUP_DRIVER",
+    "BACKUP_THROTTLE_LIMIT",
+    "BACKUP_THROTTLE_PERIOD",
+    "BACKUP_MAX_PART_SIZE",
+    "BACKUP_PRESIGNED_URL_LIFESPAN",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_DEFAULT_REGION",
+    "AWS_BACKUPS_BUCKET",
+    "AWS_ENDPOINT",
+    "AWS_USE_PATH_STYLE_ENDPOINT",
+    "AWS_BACKUPS_STORAGE_CLASS",
+    "RECAPTCHA_ENABLED",
+    "RECAPTCHA_WEBSITE_KEY",
+    "RECAPTCHA_SECRET_KEY",
+    "APP_2FA_REQUIRED",
+    "APP_2FA_WINDOW",
+    "APP_ACTIVITY_HIDE_ADMIN",
+    "APP_ENVIRONMENT_ONLY",
+    "APP_SERVICE_AUTHOR",
+    "GUZZLE_TIMEOUT",
+    "PTERODACTYL_CLIENT_ALLOCATIONS_ENABLED",
+    "PTERODACTYL_CLIENT_ALLOCATIONS_RANGE_START",
+    "PTERODACTYL_CLIENT_ALLOCATIONS_RANGE_END",
+    "PTERODACTYL_CLIENT_DATABASES_ENABLED",
+    "PTERODACTYL_CLIENT_DATABASES_ALLOW_RANDOM",
+    "PTERODACTYL_FILES_MAX_EDIT_SIZE",
+    "PTERODACTYL_PER_SCHEDULE_TASK_LIMIT",
+    "PTERODACTYL_SEND_INSTALL_NOTIFICATION",
+    "PTERODACTYL_SEND_REINSTALL_NOTIFICATION",
+];
+
 fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
     let src = from.join(".env");
     let text =
@@ -553,51 +615,7 @@ fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
     if env.get("APP_KEY").map(|k| k.is_empty()).unwrap_or(true) {
         bail!("{} has no APP_KEY", src.display());
     }
-    let keys = [
-        "APP_KEY",
-        "APP_URL",
-        "APP_TIMEZONE",
-        "APP_LOCALE",
-        "DB_HOST",
-        "DB_PORT",
-        "DB_DATABASE",
-        "DB_USERNAME",
-        "DB_PASSWORD",
-        "DB_SOCKET",
-        "MAIL_MAILER",
-        "MAIL_DRIVER",
-        "MAIL_HOST",
-        "MAIL_PORT",
-        "MAIL_USERNAME",
-        "MAIL_PASSWORD",
-        "MAIL_ENCRYPTION",
-        "MAIL_FROM_ADDRESS",
-        "MAIL_FROM_NAME",
-        "TRUSTED_PROXIES",
-        // Client API ids (servers' databases, backups...) are hashids: a
-        // different salt would change every id API clients have stored.
-        "HASHIDS_SALT",
-        "HASHIDS_LENGTH",
-        "HASHIDS_ALPHABET",
-        "APP_API_CLIENT_RATELIMIT",
-        "APP_API_APPLICATION_RATELIMIT",
-        "APP_BACKUP_DRIVER",
-        "BACKUP_THROTTLE_LIMIT",
-        "BACKUP_THROTTLE_PERIOD",
-        "BACKUP_MAX_PART_SIZE",
-        "BACKUP_PRESIGNED_URL_LIFESPAN",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_DEFAULT_REGION",
-        "AWS_BACKUPS_BUCKET",
-        "AWS_ENDPOINT",
-        "AWS_USE_PATH_STYLE_ENDPOINT",
-        "AWS_BACKUPS_STORAGE_CLASS",
-        "RECAPTCHA_ENABLED",
-        "RECAPTCHA_WEBSITE_KEY",
-        "RECAPTCHA_SECRET_KEY",
-    ];
-    let mut values: Vec<(&str, String)> = keys
+    let mut values: Vec<(&str, String)> = IMPORTED
         .iter()
         .filter_map(|k| env.get(*k).map(|v| (*k, v.clone())))
         .collect();
@@ -610,7 +628,7 @@ fn import_pterodactyl(from: &Path, to: &Path, listen: &str) -> Result<()> {
     ));
     config::update_env_file(to, &values)?;
     println!(
-        "Copied APP_KEY, APP_URL, database and mail settings from {} to {}.",
+        "Copied APP_KEY, APP_URL, the database, mail and other settings Ribbon uses from {} to {}.",
         src.display(),
         to.display()
     );
@@ -750,6 +768,29 @@ fn yaml_uuid(text: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
+/// Database hosts set up before v0.2.2 have a firewall service that doesn't notice when
+/// its table is gone. Running the setup again is enough to bring it up to date.
+fn refresh_database_firewall() -> Result<()> {
+    if !Path::new("/etc/ribbon/mariadb.nft").exists()
+        || Path::new("/etc/systemd/system/ribbon-mariadb-firewall-check.timer").exists()
+    {
+        return Ok(());
+    }
+    let mut child = std::process::Command::new("bash")
+        .args(["-s", "--", "--database-host"])
+        .env("RIBBON_SETUP_REFRESH", "1")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .context("starting bash")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(INSTALLER.as_bytes());
+    }
+    if !child.wait()?.success() {
+        bail!("The firewall service for MariaDB wasn't updated. The reason is above.");
+    }
+    Ok(())
+}
+
 async fn database_host_setup(
     state: &AppState,
     env_path: &Path,
@@ -798,6 +839,7 @@ async fn database_host_setup(
             h.name, h.host, h.port
         );
         if access.is_none() && !ask {
+            refresh_database_firewall()?;
             println!("Nothing was changed. To change who may connect, add --access local, --access public or --access with IP addresses.");
             return Ok(());
         }
@@ -958,6 +1000,52 @@ mod tests {
         assert_eq!(env["AWS_BACKUPS_BUCKET"], "b");
         assert_eq!(env["RIBBON_LISTEN"], "127.0.0.1:8100");
         assert!(!env.contains_key("UNRELATED"));
+    }
+
+    #[test]
+    fn import_keeps_forced_two_factor() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join(".env"),
+            "APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAPP_2FA_REQUIRED=2\n",
+        )
+        .unwrap();
+        let to = d.path().join("ribbon.env");
+        import_pterodactyl(d.path(), &to, "127.0.0.1:8100").unwrap();
+        let env = config::parse_env(&std::fs::read_to_string(&to).unwrap());
+        assert_eq!(env["APP_2FA_REQUIRED"], "2");
+    }
+
+    /// A setting of Pterodactyl's that Ribbon reads but doesn't take over is lost in the
+    /// move without a word.
+    #[test]
+    fn import_takes_every_setting_ribbon_reads() {
+        fn sources(dir: &Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    sources(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("cli.rs") {
+                    out.push_str(&std::fs::read_to_string(&p).unwrap());
+                }
+            }
+        }
+        let mut text = String::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut text,
+        );
+        let name = regex::Regex::new(
+            r#""((?:APP|PTERODACTYL|BACKUP|AWS|MAIL|DB|RECAPTCHA|HASHIDS|GUZZLE|TRUSTED)_[A-Z0-9_]+)""#,
+        )
+        .unwrap();
+        // The name is copied too, with Ribbon's own as the default.
+        let missing: std::collections::BTreeSet<&str> = name
+            .captures_iter(&text)
+            .map(|c| c.get(1).unwrap().as_str())
+            .filter(|k| !IMPORTED.contains(k) && *k != "APP_NAME")
+            .collect();
+        assert!(missing.is_empty(), "add to IMPORTED: {missing:?}");
     }
 
     #[test]

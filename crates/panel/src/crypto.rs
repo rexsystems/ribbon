@@ -216,14 +216,22 @@ pub mod totp {
         Some(format!("{:06}", bin % 1_000_000))
     }
 
+    /// Seconds a code stands for.
+    pub const PERIOD: i64 = 30;
+
     pub fn verify(secret: &str, code: &str, window: u64) -> bool {
+        matching_step(secret, code, window).is_some()
+    }
+
+    /// Which period (since 1970) the code is of, when it is a valid one now.
+    pub fn matching_step(secret: &str, code: &str, window: u64) -> Option<u64> {
         let code = code.trim();
         if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
-            return false;
+            return None;
         }
-        let now = chrono::Utc::now().timestamp() as u64 / 30;
-        (now.saturating_sub(window)..=now + window).any(|c| {
-            code_at(secret, c)
+        let now = (chrono::Utc::now().timestamp() / PERIOD) as u64;
+        (now.saturating_sub(window)..=now + window).find(|c| {
+            code_at(secret, *c)
                 .map(|v| super::ct_eq(&v, code))
                 .unwrap_or(false)
         })
@@ -233,6 +241,20 @@ pub mod totp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_belongs_to_one_step() {
+        let secret = "JBSWY3DPEHPK3PXP";
+        let now = chrono::Utc::now().timestamp() as u64 / 30;
+        for step in [now - 1, now + 1] {
+            let code = totp::code_at(secret, step).unwrap();
+            let code = format!("{code:0>6}");
+            assert_eq!(totp::matching_step(secret, &code, 2), Some(step));
+        }
+        let old = totp::code_at(secret, now - 5).unwrap();
+        assert_eq!(totp::matching_step(secret, &format!("{old:0>6}"), 1), None);
+        assert_eq!(totp::matching_step(secret, "12345", 1), None);
+    }
 
     #[test]
     fn roundtrip() {

@@ -112,6 +112,7 @@ pub async fn store(srv: Srv, input: ClientInput) -> ApiResult<Response> {
                 "The database name you have selected is already in use by this server.",
             )
         })?;
+    let _turn = one_at_a_time(Making::Database(srv.server.id)).await;
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM `databases` WHERE server_id = ?")
         .bind(srv.server.id)
         .fetch_one(&st.db)

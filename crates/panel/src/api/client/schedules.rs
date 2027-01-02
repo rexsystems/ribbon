@@ -389,10 +389,9 @@ fn next_run_of(s: &Schedule) -> Option<DateTime<Utc>> {
     )
 }
 
-async fn mark_task(st: &AppState, task_id: u32, queued: bool) {
+async fn unqueue(st: &AppState, task_id: u32) {
     let _ =
-        sqlx::query("UPDATE tasks SET is_queued = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
-            .bind(queued)
+        sqlx::query("UPDATE tasks SET is_queued = 0, updated_at = UTC_TIMESTAMP() WHERE id = ?")
             .bind(task_id)
             .execute(&st.db)
             .await;
@@ -404,7 +403,7 @@ async fn mark_complete(st: &AppState, schedule_id: u32) {
 
 /// `RunTaskJob::failed()`.
 async fn task_failed(st: &AppState, t: &Task) {
-    mark_task(st, t.id, false).await;
+    unqueue(st, t.id).await;
     mark_complete(st, t.schedule_id).await;
 }
 
@@ -420,6 +419,22 @@ fn is_daemon_error(e: &ApiError) -> bool {
             ..
         }
     )
+}
+
+/// False as well when the node doesn't answer.
+async fn is_online(st: &AppState, server_id: u32) -> ApiResult<bool> {
+    let server = crate::services::servers::load(st, server_id).await?;
+    let node = node_for(st, &server).await?;
+    let d = Daemon {
+        state: st,
+        node: &node,
+    };
+    let path = format!("/api/servers/{}", server.uuid);
+    let Ok(details) = d.call_raw(Method::GET, &path, None).await else {
+        return Ok(false);
+    };
+    let state = details.get("state").and_then(|v| v.as_str());
+    Ok(!matches!(state, None | Some("offline" | "stopping")))
 }
 
 /// `ProcessScheduleService::handle`.
@@ -454,29 +469,11 @@ pub async fn process_schedule(st: &AppState, s: &Schedule, now: bool) -> ApiResu
     tx.commit().await?;
 
     if s.only_when_online != 0 {
-        let server = crate::services::servers::load(st, s.server_id).await?;
-        let node = node_for(st, &server).await?;
-        let d = Daemon {
-            state: st,
-            node: &node,
-        };
-        match d
-            .call_raw(Method::GET, &format!("/api/servers/{}", server.uuid), None)
-            .await
-        {
-            Ok(details) => {
-                let state = details
-                    .get("state")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("offline");
-                if state == "offline" || state == "stopping" {
-                    task_failed(st, &task).await;
-                    return Ok(());
-                }
-            }
-            Err(_) => {
+        match is_online(st, s.server_id).await {
+            Ok(true) => {}
+            other => {
                 task_failed(st, &task).await;
-                return Ok(());
+                return other.map(|_| ());
             }
         }
     }
@@ -494,10 +491,13 @@ pub async fn process_schedule(st: &AppState, s: &Schedule, now: bool) -> ApiResu
 
 /// Queue a task to run after its time offset.
 fn spawn_task(st: AppState, task: Task, manual: bool) {
+    let wait = Duration::from_secs(task.time_offset as u64);
+    spawn_task_in(st, task, wait, manual);
+}
+
+fn spawn_task_in(st: AppState, task: Task, wait: Duration, manual: bool) {
     tokio::spawn(async move {
-        if task.time_offset > 0 {
-            tokio::time::sleep(Duration::from_secs(task.time_offset as u64)).await;
-        }
+        tokio::time::sleep(wait).await;
         if let Err(e) = run_task(st.clone(), task.clone(), manual).await {
             tracing::warn!(task = task.id, schedule = task.schedule_id, error = ?e, "schedule task failed");
             task_failed(&st, &task).await;
@@ -519,9 +519,17 @@ fn run_task(
         else {
             return Ok(());
         };
+        // Whoever takes it off the queue runs it: another panel on this database, or
+        // this one after a restart, may be waiting for the same task.
+        let taken = sqlx::query("UPDATE tasks SET is_queued = 0, updated_at = UTC_TIMESTAMP() WHERE id = ? AND is_queued = 1")
+            .bind(task.id)
+            .execute(&st.db)
+            .await?;
+        if taken.rows_affected() == 0 {
+            return Ok(());
+        }
         let schedule = load_schedule(&st, task.schedule_id).await?;
         if !schedule.is_active && !manual {
-            mark_task(&st, task.id, false).await;
             mark_complete(&st, schedule.id).await;
             return Ok(());
         }
@@ -567,17 +575,74 @@ fn run_task(
                 return Err(e);
             }
         }
-        mark_task(&st, task.id, false).await;
         let next: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE schedule_id = ? AND sequence_id > ? ORDER BY sequence_id ASC LIMIT 1").bind(task.schedule_id).bind(task.sequence_id).fetch_optional(&st.db).await?;
         match next {
             None => mark_complete(&st, task.schedule_id).await,
             Some(n) => {
-                mark_task(&st, n.id, true).await;
+                sqlx::query(
+                    "UPDATE tasks SET is_queued = 1, updated_at = UTC_TIMESTAMP() WHERE id = ?",
+                )
+                .bind(n.id)
+                .execute(&st.db)
+                .await?;
                 spawn_task(st.clone(), n, manual);
             }
         }
         Ok(())
     })
+}
+
+/// A task this late isn't made up for any more: "restart" hours after the warning about
+/// it would surprise people.
+const TOO_LATE: i64 = 600;
+
+/// How long a task queued at `queued` still has to wait, or None when its time passed
+/// too long ago.
+fn time_left(queued: DateTime<Utc>, offset: i64, now: DateTime<Utc>) -> Option<Duration> {
+    let left = offset - (now - queued).num_seconds();
+    (left > -TOO_LATE).then(|| Duration::from_secs(left.max(0) as u64))
+}
+
+/// Waiting tasks are only in this process. After a restart (an update is one too) this
+/// goes on with them where they were, and frees schedules that would otherwise stay
+/// marked as running and never run again.
+async fn resume(st: &AppState) -> ApiResult<()> {
+    let open: Vec<Schedule> =
+        sqlx::query_as("SELECT * FROM schedules WHERE is_processing = 1 ORDER BY id")
+            .fetch_all(&st.db)
+            .await?;
+    for s in open {
+        let task: Option<Task> = sqlx::query_as("SELECT * FROM tasks WHERE schedule_id = ? AND is_queued = 1 ORDER BY sequence_id LIMIT 1")
+            .bind(s.id)
+            .fetch_optional(&st.db)
+            .await?;
+        let left = task.as_ref().and_then(|t| {
+            let queued = t.updated_at?;
+            time_left(queued, t.time_offset as i64, Utc::now())
+        });
+        match (task, left) {
+            (Some(t), Some(left)) => {
+                tracing::info!(
+                    schedule = s.id,
+                    task = t.id,
+                    ?left,
+                    "going on with a schedule the restart interrupted"
+                );
+                spawn_task_in(st.clone(), t, left, false);
+            }
+            (task, _) => {
+                tracing::info!(
+                    schedule = s.id,
+                    "a schedule was interrupted, it runs again at its next time"
+                );
+                if let Some(t) = task {
+                    unqueue(st, t.id).await;
+                }
+                mark_complete(st, s.id).await;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One pass of `p:schedule:process`.
@@ -601,6 +666,9 @@ pub async fn process_due(st: &AppState) -> ApiResult<usize> {
 /// Every minute, on the minute.
 pub fn start(st: AppState) {
     tokio::spawn(async move {
+        if let Err(e) = resume(&st).await {
+            tracing::error!(error = ?e, "could not look for interrupted schedules");
+        }
         loop {
             let now = Utc::now();
             let wait = 60 - now.second() as u64;
@@ -615,4 +683,22 @@ pub fn start(st: AppState) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_goes_on_with_the_wait() {
+        let queued = Utc::now();
+        let after = |s: i64| queued + chrono::Duration::seconds(s);
+        let secs = |s| Some(Duration::from_secs(s));
+        assert_eq!(time_left(queued, 300, after(100)), secs(200));
+        // Due while the panel was away for a moment.
+        assert_eq!(time_left(queued, 300, after(330)), secs(0));
+        assert_eq!(time_left(queued, 0, after(5)), secs(0));
+        // The panel was off for hours.
+        assert_eq!(time_left(queued, 300, after(7200)), None);
+    }
 }

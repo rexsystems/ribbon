@@ -268,6 +268,27 @@ pub fn env_int(state: &AppState, env: &str, default: i64) -> i64 {
 
 static GLOBAL: once_cell::sync::OnceCell<AppState> = once_cell::sync::OnceCell::new();
 
+/// What is made one at a time, so that requests at the same moment can't each see
+/// room for one more and go over a limit together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Making {
+    /// For a server.
+    Database(u32),
+    /// For a server.
+    Backup(u32),
+    /// On a node: its free ports are for all of its servers.
+    Allocation(u32),
+}
+
+/// Waits for its turn. Hold on to what this gives until the new one is saved.
+pub async fn one_at_a_time(what: Making) -> tokio::sync::OwnedMutexGuard<()> {
+    static TURNS: once_cell::sync::Lazy<
+        dashmap::DashMap<Making, std::sync::Arc<tokio::sync::Mutex<()>>>,
+    > = once_cell::sync::Lazy::new(Default::default);
+    let turn = TURNS.entry(what).or_default().clone();
+    turn.lock_owned().await
+}
+
 /// The app state for the route guard (set once at boot).
 pub fn set_global(state: AppState) {
     let _ = GLOBAL.set(state);

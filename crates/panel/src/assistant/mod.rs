@@ -846,10 +846,13 @@ async fn connection_update(
         c.models = clean_models(parse(body["models"].clone())?)?;
     }
     if let Some(on) = as_bool(&body["shared"]) {
-        if !auth.is_admin() || (on && c.provider == Provider::Chatgpt) {
+        if on && c.provider == Provider::Chatgpt {
             return Err(ApiError::display(
                 "A ChatGPT plan is personal and can't be shared.",
             ));
+        }
+        if !auth.is_admin() && on != c.shared {
+            return Err(ApiError::display("Only admins can share a connection."));
         }
         c.shared = on;
     }

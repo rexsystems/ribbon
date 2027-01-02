@@ -153,8 +153,9 @@ On the panel machine:
 bash install.sh --migrate-panel        # Pterodactyl in /var/www/pterodactyl
 ```
 
-This copies `APP_KEY`, `APP_URL`, the database and mail settings from
-Pterodactyl's `.env` into `/etc/ribbon/.env`, checks the schema, stops
+This copies every setting of Pterodactyl's `.env` that Ribbon uses (the key,
+database, mail, backups, required two-factor authentication, allocation ranges,
+limits...) into `/etc/ribbon/.env`, checks the schema, stops
 Pterodactyl's queue worker and `schedule:run` cron job (Ribbon runs schedules
 itself), starts Ribbon and points the existing nginx site at it, keeping a
 backup of the old site file. Pterodactyl's files stay where they are, and the

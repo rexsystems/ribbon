@@ -383,35 +383,6 @@ pub async fn api_keys(State(st): State<AppState>, auth: Auth) -> ApiResult<Respo
     Ok(ok(list(keys.iter().map(transform::api_key).collect())))
 }
 
-/// IPTools' `Range::parse(..)->valid()`: an address, a CIDR, an `a-b` range or a `*` wildcard.
-pub fn valid_ip_range(s: &str) -> bool {
-    use std::net::IpAddr;
-    if s.parse::<IpAddr>().is_ok() {
-        return true;
-    }
-    if let Some((ip, bits)) = s.split_once('/') {
-        let Ok(ip) = ip.parse::<IpAddr>() else {
-            return false;
-        };
-        let Ok(bits) = bits.parse::<u8>() else {
-            return false;
-        };
-        return bits <= if ip.is_ipv4() { 32 } else { 128 };
-    }
-    if let Some((a, b)) = s.split_once('-') {
-        return match (a.parse::<IpAddr>(), b.parse::<IpAddr>()) {
-            (Ok(a), Ok(b)) => a.is_ipv4() == b.is_ipv4(),
-            _ => false,
-        };
-    }
-    if s.contains('*') {
-        let replaced = s.replace('*', "0");
-        return replaced.parse::<std::net::Ipv4Addr>().is_ok()
-            || replaced.parse::<std::net::Ipv6Addr>().is_ok();
-    }
-    false
-}
-
 pub async fn api_key_store(
     State(st): State<AppState>,
     auth: Auth,
@@ -430,7 +401,7 @@ pub async fn api_key_store(
     if let Some(Value::Array(ips)) = input.get("allowed_ips") {
         for (i, ip) in ips.iter().enumerate() {
             let s = crate::error::as_str(ip).unwrap_or_default();
-            if !valid_ip_range(&s) {
+            if crate::auth::IpRange::parse(&s).is_none() {
                 let field = format!("allowed_ips.{i}");
                 if !errors.iter().any(|e| e.field == field) {
                     errors.push(crate::error::FieldError {
@@ -630,26 +601,4 @@ pub async fn ssh_key_delete(
             .await;
     }
     Ok(no_content())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ip_ranges() {
-        for ok in [
-            "127.0.0.1",
-            "10.0.0.0/8",
-            "::1",
-            "2001:db8::/32",
-            "10.0.0.1-10.0.0.9",
-            "192.168.1.*",
-        ] {
-            assert!(valid_ip_range(ok), "{ok}");
-        }
-        for bad in ["nope", "10.0.0.0/33", "1.2.3", "", "10.0.0.1-::1"] {
-            assert!(!valid_ip_range(bad), "{bad}");
-        }
-    }
 }

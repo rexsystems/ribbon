@@ -220,11 +220,24 @@ async fn start_session(
     Ok(id)
 }
 
-fn login_limited(state: &AppState, ip: &str) -> ApiResult<()> {
-    if state
-        .limiter
-        .hit(&format!("login:{ip}"), 10, Duration::from_secs(60))
-    {
+/// Who a limit counts. An IPv6 connection has at least a whole /64 to pick addresses
+/// from, so that is one visitor.
+fn visitor(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => ip.to_string(),
+    }
+}
+
+fn login_limited(state: &AppState, ip: std::net::IpAddr) -> ApiResult<()> {
+    if state.limiter.hit(
+        &format!("login:{}", visitor(ip)),
+        10,
+        Duration::from_secs(60),
+    ) {
         Ok(())
     } else {
         Err(ApiError::too_many(
@@ -274,7 +287,7 @@ async fn login(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     auth::check_csrf(&headers)?;
-    login_limited(&state, &ip.to_string())?;
+    login_limited(&state, ip)?;
     let login = body
         .get("user")
         .and_then(|v| v.as_str())
@@ -340,6 +353,25 @@ async fn login(
     complete_login(&state, &headers, ip, &user).await
 }
 
+/// Whether `code` signs this person in. Each one works once: the time it stands for is
+/// kept in `totp_authenticated_at`, as Pterodactyl does, and only later ones count.
+async fn use_code(state: &AppState, user: &User, secret: &str, code: &str) -> ApiResult<bool> {
+    let Some(step) = crypto::totp::matching_step(secret, code, 1) else {
+        return Ok(false);
+    };
+    let at = chrono::DateTime::from_timestamp(step as i64 * crypto::totp::PERIOD, 0)
+        .unwrap_or_default()
+        .naive_utc();
+    // One statement, so of two sign-ins at the same moment only one gets it.
+    let used = sqlx::query("UPDATE users SET totp_authenticated_at = ? WHERE id = ? AND use_totp = 1 AND (totp_authenticated_at IS NULL OR totp_authenticated_at < ?)")
+        .bind(at)
+        .bind(user.id)
+        .bind(at)
+        .execute(&state.db)
+        .await?;
+    Ok(used.rows_affected() == 1)
+}
+
 async fn checkpoint(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
@@ -347,7 +379,7 @@ async fn checkpoint(
     Json(body): Json<Value>,
 ) -> ApiResult<Response> {
     auth::check_csrf(&headers)?;
-    login_limited(&state, &ip.to_string())?;
+    login_limited(&state, ip)?;
     let expired =
         "The authentication token provided has expired, please refresh the page and try again.";
     let sid = auth::get_cookie(&headers, SESSION_COOKIE).ok_or_else(|| failed(expired))?;
@@ -402,7 +434,7 @@ async fn checkpoint(
         .as_deref()
         .and_then(|s| state.enc.decrypt(s).ok())
         .unwrap_or_default();
-    if !secret.is_empty() && crypto::totp::verify(&secret, &code, 1) {
+    if !secret.is_empty() && use_code(&state, &user, &secret, &code).await? {
         return complete_login(&state, &headers, ip, &user).await;
     }
     Activity::new("auth:checkpoint")
@@ -432,10 +464,11 @@ async fn forgot_password(
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     auth::check_csrf(&headers)?;
-    if !state
-        .limiter
-        .hit(&format!("pwreset:{ip}"), 5, Duration::from_secs(60))
-    {
+    if !state.limiter.hit(
+        &format!("pwreset:{}", visitor(ip)),
+        5,
+        Duration::from_secs(60),
+    ) {
         return Err(ApiError::too_many(
             "Too many attempts. Please try again in a minute.",
         ));
@@ -580,4 +613,18 @@ async fn reset_password(
             SESSION_LIFETIME_SECS,
         )],
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv6_network_is_one_visitor() {
+        let v = |s: &str| visitor(s.parse().unwrap());
+        assert_eq!(v("2001:db8:1:2::1"), v("2001:db8:1:2:aaaa:bbbb:cccc:dddd"));
+        assert_ne!(v("2001:db8:1:2::1"), v("2001:db8:1:3::1"));
+        assert_ne!(v("203.0.113.1"), v("203.0.113.2"));
+        assert_ne!(v("::ffff:203.0.113.1"), v("::ffff:203.0.113.2"));
+    }
 }

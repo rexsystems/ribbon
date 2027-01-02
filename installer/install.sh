@@ -1067,6 +1067,8 @@ NODE_UP=0
 # others use too must not be left half changed.
 DBHOST_PENDING=0
 DATABASE_NFT="/etc/ribbon/mariadb.nft"
+DATABASE_UNIT="/etc/systemd/system/ribbon-mariadb-firewall"
+DATABASE_DROPIN="/etc/systemd/system/nftables.service.d/ribbon-mariadb.conf"
 DBHOST_USERS=()       # accounts made by this run
 FIREWALL_BEFORE=""
 FIREWALL_CHANGED=0
@@ -1096,6 +1098,7 @@ setup_database_host() {
   access="${DB_ACCESS:-${now:-local}}"
   if [ "$access" = keep ] && [ "$now" != keep ]; then access="${now:-local}"; fi
   if [ "${RIBBON_SETUP_WORKING:-0}" = 1 ] && [ "$access" = "$now" ]; then
+    refresh_database_firewall
     ok "The database host already works like that. Nothing was changed."
     return 0
   fi
@@ -1349,14 +1352,17 @@ undo_database_host() {
 }
 
 remove_database_firewall() {
+  systemctl disable --now ribbon-mariadb-firewall-check.timer >/dev/null 2>&1 || true
   systemctl disable --now ribbon-mariadb-firewall.service >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/ribbon-mariadb-firewall.service "$DATABASE_NFT"
+  rm -f "$DATABASE_UNIT.service" "$DATABASE_UNIT-check.service" "$DATABASE_UNIT-check.timer" "$DATABASE_DROPIN" "$DATABASE_NFT"
+  rmdir "$(dirname "$DATABASE_DROPIN")" 2>/dev/null || true
   systemctl daemon-reload || true
 }
 
 # --database-host by itself. `ribbon database-host:setup` runs this script with the
 # RIBBON_SETUP_* variables, after it found this machine's node in the panel.
 database_host_only() {
+  if [ "${RIBBON_SETUP_REFRESH:-0}" = 1 ]; then refresh_database_firewall; return; fi
   local cli; cli="$(command -v ribbon || true)"
   if [ -n "${RIBBON_SETUP_BIN:-}" ]; then
     AUTO_NODE=1
@@ -1404,7 +1410,15 @@ close_database_port() { # port, "ip,ip" of the panel when it's elsewhere, access
     echo '  }'
     echo '}'
   } >"$DATABASE_NFT"
-  cat >/etc/systemd/system/ribbon-mariadb-firewall.service <<EOF2
+  database_firewall_units "$nft"
+  systemctl restart ribbon-mariadb-firewall.service
+}
+
+# The table has to outlive what other tools do: loading nftables.conf, for one,
+# empties the whole ruleset first. So nftables.service loads it again right after,
+# and a timer puts it back when something else removed it.
+database_firewall_units() { # path of nft
+  cat >"$DATABASE_UNIT.service" <<EOF2
 [Unit]
 Description=Who may reach MariaDB from outside (Ribbon)
 After=nftables.service
@@ -1413,15 +1427,52 @@ Before=mariadb.service mysql.service mysqld.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$nft -f $DATABASE_NFT
-ExecStop=$nft delete table inet ribbon_mariadb
+ExecStart=$1 -f $DATABASE_NFT
+ExecStop=-$1 delete table inet ribbon_mariadb
 
 [Install]
 WantedBy=multi-user.target
 EOF2
+  mkdir -p "$(dirname "$DATABASE_DROPIN")"
+  cat >"$DATABASE_DROPIN" <<EOF2
+# Ribbon: who may reach MariaDB from outside
+[Service]
+ExecStartPost=-$1 -f $DATABASE_NFT
+ExecReload=-$1 -f $DATABASE_NFT
+EOF2
+  cat >"$DATABASE_UNIT-check.service" <<EOF2
+[Unit]
+Description=Put back who may reach MariaDB from outside if it's gone (Ribbon)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '[ ! -f $DATABASE_NFT ] || $1 list table inet ribbon_mariadb >/dev/null 2>&1 || { echo "the firewall table was gone, loading it again"; exec $1 -f $DATABASE_NFT; }'
+SyslogLevel=warning
+LogLevelMax=warning
+EOF2
+  cat >"$DATABASE_UNIT-check.timer" <<EOF2
+[Unit]
+Description=Keep an eye on who may reach MariaDB from outside (Ribbon)
+
+[Timer]
+OnCalendar=*:*:0/30
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF2
   systemctl daemon-reload
   systemctl enable ribbon-mariadb-firewall.service >/dev/null 2>&1 || true
-  systemctl restart ribbon-mariadb-firewall.service
+  systemctl enable --now ribbon-mariadb-firewall-check.timer >/dev/null 2>&1 || true
+}
+
+# For a database host from before the timer.
+refresh_database_firewall() {
+  [ "$SKIP_SYSTEMD" = 0 ] && [ -f "$DATABASE_NFT" ] && [ -f "$DATABASE_UNIT.service" ] && [ ! -f "$DATABASE_UNIT-check.timer" ] || return 0
+  local nft; nft="$(command -v nft)" || return 0
+  database_firewall_units "$nft"
+  systemctl start ribbon-mariadb-firewall-check.service || true
+  ok "The firewall rule for MariaDB now comes back by itself when something removes it"
 }
 
 # ---------------------------------------------------------------- cloudflare tunnel
@@ -1685,6 +1736,7 @@ update_installed() {
   [ "$VERSION" = latest ] || args+=(--version "$VERSION")
   if [ -x "$BIN_DIR/ribbon" ]; then any=1; RIBBON_UPDATE_REPO="$REPO" "$BIN_DIR/ribbon" --env "$ENV_FILE" update "${args[@]}"; fi
   if [ -x "$BIN_DIR/ribbon-wings" ]; then any=1; RIBBON_UPDATE_REPO="$REPO" "$BIN_DIR/ribbon-wings" update "${args[@]}"; fi
+  refresh_database_firewall
   [ "$any" = 1 ] || die "Neither ribbon nor ribbon-wings is installed in $BIN_DIR"
 }
 

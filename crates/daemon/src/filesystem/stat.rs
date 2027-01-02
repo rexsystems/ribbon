@@ -22,13 +22,9 @@ pub struct FileInfo {
     pub mode: u32,
     pub mtime: (i64, u32),
     pub ctime: (i64, u32),
-    pub nlink: u64,
-    pub ino: u64,
 }
 
 impl FileInfo {
-    // st_nlink is u64 on x86_64 but u32 on aarch64.
-    #[allow(clippy::unnecessary_cast)]
     pub fn from_stat(name: &str, st: &rustix::fs::Stat) -> Self {
         Self {
             name: name.to_string(),
@@ -36,8 +32,6 @@ impl FileInfo {
             mode: st.st_mode,
             mtime: (st.st_mtime, st.st_mtime_nsec as u32),
             ctime: (st.st_ctime, st.st_ctime_nsec as u32),
-            nlink: st.st_nlink as u64,
-            ino: st.st_ino,
         }
     }
 
@@ -285,8 +279,6 @@ mod tests {
             mode,
             mtime: (0, 0),
             ctime: (0, 0),
-            nlink: 1,
-            ino: 1,
         }
     }
 

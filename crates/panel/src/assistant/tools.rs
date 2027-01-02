@@ -278,6 +278,8 @@ fn classify(
             };
             return if hidden {
                 no()
+            } else if read && secret {
+                Ok((Group::Admin, Change, None))
             } else {
                 Ok((Group::Admin, write(Danger), None))
             };
@@ -291,7 +293,8 @@ fn classify(
         ["command"] => (Group::Console, write(Change)),
         ["power"] => (Group::Power, write(Change)),
         ["files", "upload" | "download"] => return no(),
-        ["files", "delete"] => (Group::Files, write(Danger)),
+        // For good, unlike what goes into the trash.
+        ["files", "delete"] | ["files", "trash", "delete"] => (Group::Files, write(Danger)),
         ["files", ..] => (Group::Files, write(Change)),
         ["backups", _, "download"] => return no(),
         ["backups", _, "restore"] => (Group::Backups, Danger),
@@ -1129,6 +1132,9 @@ mod tests {
             ("POST", "/backups/u/restore", Group::Backups, Risk::Danger),
             ("DELETE", "/backups/u", Group::Backups, Risk::Danger),
             ("POST", "/files/delete", Group::Files, Risk::Danger),
+            ("POST", "/files/trash", Group::Files, Risk::Change),
+            ("POST", "/files/trash/restore", Group::Files, Risk::Change),
+            ("POST", "/files/trash/delete", Group::Files, Risk::Danger),
             ("PUT", "/files/rename", Group::Files, Risk::Change),
             ("POST", "/users", Group::Users, Risk::Danger),
             ("POST", "/settings/reinstall", Group::Settings, Risk::Danger),
@@ -1164,6 +1170,8 @@ mod tests {
             "/databases?include=x,Password",
         ] {
             assert_eq!(api("GET", &format!("{s}{p}")).unwrap().risk, Risk::Change);
+            let admin = api("GET", &format!("/api/application/servers/1{p}")).unwrap();
+            assert_eq!((admin.group, admin.risk), (Group::Admin, Risk::Change));
         }
         let kill =
             json!({ "method": "POST", "path": format!("{s}/power"), "body": { "signal": "kill" } });

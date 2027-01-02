@@ -232,6 +232,39 @@ impl Files {
         .await
     }
 
+    async fn exists(&self, file: &str) -> ApiResult<bool> {
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("/", file));
+        Ok(self.list(dir).await?.iter().any(|e| e.name == name))
+    }
+
+    /// Like `delete`, but they can be brought back for a week where the node has a trash.
+    /// Whether all of them can.
+    pub async fn discard(&self, files: &[String]) -> ApiResult<bool> {
+        if files.is_empty() {
+            return Ok(true);
+        }
+        let d = self.daemon();
+        let rb = d
+            .request(Method::POST, &self.path("/files/trash"))?
+            .timeout(SLOW)
+            .body(json!({ "root": "/", "files": files }).to_string());
+        match d.send(rb).await {
+            Ok(_) => Ok(true),
+            // Nothing to bring them back from there: what is left goes for good.
+            Err(f) if f.status.is_some() => {
+                let mut left = vec![];
+                for file in files {
+                    if self.exists(file).await? {
+                        left.push(file.clone());
+                    }
+                }
+                self.delete(&left).await?;
+                Ok(false)
+            }
+            Err(f) => Err(f.into_api(true)),
+        }
+    }
+
     pub async fn rename(&self, files: &[(String, String)]) -> ApiResult<()> {
         if files.is_empty() {
             return Ok(());

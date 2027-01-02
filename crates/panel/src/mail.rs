@@ -44,6 +44,26 @@ async fn effective(state: &AppState) -> crate::config::MailConfig {
     m
 }
 
+#[derive(Debug, PartialEq)]
+enum Security {
+    /// Encrypted from the first byte.
+    Tls,
+    /// Starts in plain text and switches.
+    StartTls,
+    None,
+}
+
+/// Port 465 is always encrypted from the start, whatever `MAIL_ENCRYPTION` says: most
+/// .env files have `tls` there, and Laravel reads it like this too.
+fn security(encryption: &str, port: u16) -> Security {
+    match encryption {
+        _ if port == 465 => Security::Tls,
+        "ssl" | "smtps" => Security::Tls,
+        "tls" | "starttls" => Security::StartTls,
+        _ => Security::None,
+    }
+}
+
 pub async fn send(state: &AppState, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
     let m = &effective(state).await;
     if m.mailer != "smtp" {
@@ -63,10 +83,10 @@ pub async fn send(state: &AppState, to: &str, subject: &str, body: &str) -> anyh
         .subject(subject)
         .header(ContentType::TEXT_PLAIN)
         .body(body.to_string())?;
-    let mut builder = match m.encryption.as_str() {
-        "ssl" | "smtps" => AsyncSmtpTransport::<Tokio1Executor>::relay(&m.host)?,
-        "tls" | "starttls" => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&m.host)?,
-        _ => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&m.host),
+    let mut builder = match security(&m.encryption, m.port) {
+        Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(&m.host)?,
+        Security::StartTls => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&m.host)?,
+        Security::None => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&m.host),
     }
     .port(m.port);
     if !m.username.is_empty() {
@@ -74,4 +94,19 @@ pub async fn send(state: &AppState, to: &str, subject: &str, body: &str) -> anyh
     }
     builder.build().send(email).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_465_is_encrypted_from_the_start() {
+        for e in ["tls", "ssl", "smtps", "starttls", "", "null"] {
+            assert_eq!(security(e, 465), Security::Tls, "{e}");
+        }
+        assert_eq!(security("tls", 587), Security::StartTls);
+        assert_eq!(security("ssl", 2465), Security::Tls);
+        assert_eq!(security("null", 25), Security::None);
+    }
 }

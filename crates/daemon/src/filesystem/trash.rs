@@ -8,6 +8,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,7 +18,8 @@ use cap_std::fs::Dir;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 
-use super::{clean_abs, clean_rel, split_parent, walk, Filesystem, FsError, FsResult, WalkAction};
+use super::size::Size;
+use super::{clean_abs, clean_rel, split_parent, Filesystem, FsError, FsResult};
 
 pub const KEEP_DAYS: u64 = 7;
 const FOLDER: &str = ".ribbon-trash";
@@ -111,7 +113,6 @@ impl Filesystem {
         }
         let st = self.lstat_rel(&rel)?;
         let size = if st.is_dir() {
-            // Nested too deeply to look through.
             self.directory_size(&rel.to_string_lossy())
                 .map_err(|_| FsError::NoTrash)?
         } else if st.is_regular() {
@@ -257,22 +258,20 @@ impl Filesystem {
             self.trash_size.store(0, Ordering::Relaxed);
             return 0;
         };
-        let mut seen = std::collections::HashSet::new();
-        let mut total = 0i64;
-        let walked = walk(&dir, Path::new(""), &mut |_, _, rel, st| {
-            let counts = st.is_regular()
-                && rel
-                    .components()
-                    .nth(1)
-                    .is_some_and(|c| c.as_os_str() == DATA);
-            if counts && (st.nlink <= 1 || seen.insert(st.ino)) {
-                total += st.size;
+        let mut size = Size::default();
+        let entries = self.trash_entries();
+        for e in &entries {
+            // Gone in the meantime counts nothing.
+            if let Ok(entry) = dir.open_dir(&e.id) {
+                size.add(entry.as_fd(), DATA);
             }
-            Ok(WalkAction::Continue)
-        });
-        if walked.is_err() {
-            total = self.trash_entries().iter().map(|e| e.size).sum();
         }
+        let m = size.done();
+        let total = if m.complete {
+            m.bytes
+        } else {
+            m.bytes.max(entries.iter().map(|e| e.size).sum())
+        };
         self.trash_size.store(total, Ordering::Relaxed);
         total
     }

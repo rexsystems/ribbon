@@ -5,10 +5,12 @@
 pub mod archive;
 pub mod ignore;
 pub mod search;
+mod size;
 pub mod stat;
 pub mod trash;
 
 use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -343,9 +345,7 @@ impl Filesystem {
     }
 
     fn walk_disk_usage(&self) -> i64 {
-        let size = self
-            .directory_size(".")
-            .unwrap_or_else(|_| self.cached_usage() - self.trash_size());
+        let size = self.measured_usage(self.measure(self.root.as_fd()));
         *self.last_lookup.lock() = Some(Instant::now());
         let trash = self.measure_trash();
         let reserved = (*self.reserved.lock()).max(0);
@@ -354,25 +354,27 @@ impl Filesystem {
         total
     }
 
+    fn measure(&self, dir: BorrowedFd<'_>) -> io::Result<size::Measured> {
+        let mut size = size::Size::default();
+        size.add_dir(dir)?;
+        Ok(size.done())
+    }
+
+    /// What the files take, never less than is known when not everything could be read:
+    /// the limit must not stop counting because of what a server put in its folder.
+    fn measured_usage(&self, measured: io::Result<size::Measured>) -> i64 {
+        let known = self.cached_usage() - self.trash_size();
+        match measured {
+            Ok(m) if m.complete => m.bytes,
+            Ok(m) => m.bytes.max(known),
+            Err(_) => known,
+        }
+    }
+
     /// Total size of regular files below `p`, counting hard links once.
     pub fn directory_size(&self, p: &str) -> FsResult<i64> {
-        let rel = clean_rel(p);
-        let dir = self.root.open_dir(&rel)?;
-        let mut seen = std::collections::HashSet::new();
-        let mut total = 0i64;
-        walk(&dir, Path::new(""), &mut |d, name, _rel, st| {
-            if st.is_dir() || !st.is_regular() {
-                return Ok(WalkAction::Continue);
-            }
-            let _ = d;
-            let _ = name;
-            if st.nlink > 1 && !seen.insert(st.ino) {
-                return Ok(WalkAction::Continue);
-            }
-            total += st.size;
-            Ok(WalkAction::Continue)
-        })?;
-        Ok(total)
+        let dir = self.root.open_dir(clean_rel(p))?;
+        Ok(self.measure(dir.as_fd())?.bytes)
     }
 
     // ----------------------------------------------------------- denylist
@@ -451,17 +453,7 @@ impl Filesystem {
     /// Opens a file (following in-root symlinks) for reading.
     pub fn open(&self, p: &str) -> FsResult<(std::fs::File, FileInfo)> {
         let rel = clean_rel(p);
-        // Open non-blocking: a server can create a FIFO (or a device node) in its
-        // own data directory, and opening a writerless FIFO `O_RDONLY` blocks the
-        // calling thread forever. A handful of those would hang every worker and
-        // take the whole node down, so refuse special files outright.
-        let mut opts = OpenOptions::new();
-        opts.read(true);
-        {
-            use cap_std::fs::OpenOptionsExt;
-            opts.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
-        }
-        let f = self.root.open_with(&rel, &opts)?.into_std();
+        let f = open_read(&self.root, &rel)?;
         let st = rustix::fs::fstat(&f)?;
         let name = rel
             .file_name()
@@ -469,9 +461,7 @@ impl Filesystem {
             .unwrap_or_else(|| ".".into());
         let info = FileInfo::from_stat(&name, &st);
         if !(info.is_dir() || info.is_regular()) {
-            return Err(FsError::Other(
-                "filesystem: cannot open files of this type".into(),
-            ));
+            return Err(special_file());
         }
         Ok((f, info))
     }
@@ -530,11 +520,8 @@ impl Filesystem {
             let mime = if info.is_dir() {
                 "inode/directory".to_string()
             } else if info.is_regular() {
-                match dir.open(&name) {
-                    Ok(f) => {
-                        let mut f = f.into_std();
-                        stat::detect_mime_reader(&mut f)
-                    }
+                match open_regular(&dir, &name) {
+                    Ok(mut f) => stat::detect_mime_reader(&mut f),
                     Err(_) => "application/octet-stream".to_string(),
                 }
             } else {
@@ -592,12 +579,8 @@ impl Filesystem {
         if name == "." {
             rustix::fs::fchmod(readable_dir_fd(&dir)?, Mode::from_raw_mode(mode))?;
         } else {
-            rustix::fs::chmodat(
-                &dir,
-                name.as_str(),
-                Mode::from_raw_mode(mode),
-                AtFlags::empty(),
-            )?;
+            // Through the folder itself: by name, a link put in its place would be followed.
+            rustix::fs::fchmod(open_dir_nofollow(&dir, &name)?, Mode::from_raw_mode(mode))?;
         }
         Ok(())
     }
@@ -628,6 +611,7 @@ impl Filesystem {
         {
             use cap_std::fs::OpenOptionsExt;
             opts.mode(mode);
+            opts.custom_flags(OFlags::NONBLOCK.bits() as i32);
         }
         let f = self.root.open_with(rel, &opts)?.into_std();
         let st = rustix::fs::fstat(&f)?;
@@ -635,8 +619,10 @@ impl Filesystem {
         if info.is_dir() {
             return Err(FsError::IsDirectory(String::new()));
         }
-        let size = if info.is_regular() { info.size } else { 0 };
-        Ok((f, size))
+        if !info.is_regular() {
+            return Err(special_file());
+        }
+        Ok((f, info.size))
     }
 
     /// Opens a file for updating config values (O_RDWR|O_CREATE), creating parents.
@@ -888,7 +874,7 @@ impl Filesystem {
         let rel = clean_rel(p);
         let (parent, name) = split_parent(&rel);
         let dir = self.root.open_dir(&parent)?;
-        let mut src = dir.open(&name)?.into_std();
+        let mut src = open_read(&dir, &name)?;
         let st = FileInfo::from_stat(&name, &rustix::fs::fstat(&src)?);
         if st.is_dir() || !st.is_regular() {
             return Err(FsError::NotExist);
@@ -1002,6 +988,29 @@ impl<W: Write> Write for QuotaWriter<'_, W> {
     }
 }
 
+fn special_file() -> FsError {
+    FsError::Other("filesystem: cannot open files of this type".into())
+}
+
+/// Opens for reading without ever waiting. A server can put a named pipe where a file
+/// is expected, and opening one the usual way holds the thread until somebody writes
+/// to it. The caller still has to look at what it opened.
+fn open_read(dir: &Dir, path: impl AsRef<Path>) -> io::Result<std::fs::File> {
+    use cap_std::fs::OpenOptionsExt;
+    let mut opts = OpenOptions::new();
+    opts.read(true).custom_flags(OFlags::NONBLOCK.bits() as i32);
+    Ok(dir.open_with(path, &opts)?.into_std())
+}
+
+/// Like [`open_read`], and refuses everything that isn't a regular file.
+pub(crate) fn open_regular(dir: &Dir, path: impl AsRef<Path>) -> FsResult<std::fs::File> {
+    let f = open_read(dir, path)?;
+    if !FileInfo::from_stat("", &rustix::fs::fstat(&f)?).is_regular() {
+        return Err(special_file());
+    }
+    Ok(f)
+}
+
 /// Opens a direct child directory without following a symlink in its place.
 pub fn open_dir_nofollow(dir: &Dir, name: &str) -> FsResult<Dir> {
     let fd = rustix::fs::openat(
@@ -1042,8 +1051,8 @@ where
 /// How deep the recursive walk will go before giving up. A server can nest
 /// directories arbitrarily (one `mkdir` per level over SFTP, or a crafted
 /// archive), and an unbounded recursion overflows the stack and aborts the
-/// whole node - including the periodic disk-usage walk, which needs no other
-/// trigger. 256 is far deeper than any real server layout.
+/// whole node. 256 is far deeper than any real server layout. The disk usage is
+/// measured by [`size`], which has no such limit.
 const MAX_WALK_DEPTH: usize = 256;
 
 fn walk_at<F>(dir: &Dir, prefix: &Path, depth: usize, f: &mut F) -> FsResult<()>
@@ -1091,23 +1100,94 @@ mod tests {
         (tmp, fs)
     }
 
-    #[test]
-    fn open_refuses_a_fifo_without_blocking() {
-        // A server can create a FIFO in its own files; opening it for reading
-        // must not block the thread (which would hang the whole node).
-        let (_t, fs) = fs_with_limit(0);
-        let fifo = fs.path().join("pipe");
-        let cs = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(cs.as_ptr(), 0o644) }, 0);
+    fn pipe(fs: &Filesystem, name: &str) {
+        let path = fs.path().join(name);
+        let path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o644) }, 0);
+    }
+
+    /// Fails instead of hanging when `f` waits for somebody at the other end.
+    fn in_time<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
-        let fs2 = fs.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(fs2.file("pipe").is_err());
+            let _ = tx.send(f());
         });
-        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(is_err) => assert!(is_err, "a FIFO must be refused, not opened"),
-            Err(_) => panic!("opening a FIFO blocked the thread"),
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{what} blocked the thread"))
+    }
+
+    #[test]
+    fn nothing_waits_for_a_named_pipe() {
+        // A server can make one in its own files. Waiting for its other end would
+        // hold one of the threads that all servers on the node share.
+        let (_t, fs) = fs_with_limit(1 << 20);
+        pipe(&fs, "pipe");
+        pipe(&fs, "a.zip");
+        type Try = fn(&Filesystem) -> bool;
+        let tries: [(&str, Try); 7] = [
+            ("reading", |fs| fs.file("pipe").is_err()),
+            ("copying", |fs| {
+                fs.copy("pipe", &archive::Progress::default()).is_err()
+            }),
+            ("extracting", |fs| {
+                archive::decompress_file(fs, "/", "a.zip", &Default::default()).is_err()
+            }),
+            ("looking into an archive", |fs| {
+                archive::space_available_for_decompression(fs, "/", "a.zip", &Default::default())
+                    .is_err()
+            }),
+            ("opening a config file", |fs| fs.touch("pipe").is_err()),
+            ("writing", |fs| {
+                fs.write_sync("pipe", &b"x"[..], 1, 0o644).is_err()
+            }),
+            ("uploading", |fs| {
+                fs.write_from_sync("pipe", &b"x"[..]).is_err()
+            }),
+        ];
+        for (what, attempt) in tries {
+            let fs = fs.clone();
+            assert!(in_time(what, move || attempt(&fs)), "{what} a pipe worked");
         }
+        let listing = fs.clone();
+        in_time("listing", move || listing.list_directory("/").unwrap());
+    }
+
+    #[test]
+    fn deep_folders_dont_stop_the_disk_limit() {
+        let (_t, fs) = fs_with_limit(10 << 20);
+        assert!(fs.has_space_available(false));
+        // What a game server can do in its own folder.
+        let deep = vec!["d"; MAX_WALK_DEPTH + 10].join("/");
+        std::fs::create_dir_all(fs.path().join(&deep)).unwrap();
+        std::fs::write(fs.path().join("world.dat"), vec![1u8; 12 << 20]).unwrap();
+        fs.mark_stale();
+        assert!(!fs.has_space_available(false));
+        assert_eq!(fs.cached_usage(), 12 << 20);
+    }
+
+    #[test]
+    fn usage_is_never_less_than_known_when_something_is_unreadable() {
+        let (_t, fs) = fs_with_limit(0);
+        fs.add_usage(5000);
+        let m = |bytes, complete| Ok(size::Measured { bytes, complete });
+        assert_eq!(fs.measured_usage(m(100, true)), 100);
+        assert_eq!(fs.measured_usage(m(100, false)), 5000);
+        assert_eq!(fs.measured_usage(m(9000, false)), 9000);
+        let failed = Err(io::ErrorKind::PermissionDenied.into());
+        assert_eq!(fs.measured_usage(failed), 5000);
+    }
+
+    #[test]
+    fn a_new_folders_mode_is_set_on_the_folder_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let (t, fs) = fs_with_limit(0);
+        let outside = t.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&outside, fs.path().join("link")).unwrap();
+        assert!(fs.set_mode_rel(Path::new("link"), 0o755).is_err());
+        let mode = std::fs::metadata(&outside).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]
@@ -1123,11 +1203,17 @@ mod tests {
             }
         }
         assert!(built > MAX_WALK_DEPTH, "only built {built} deep");
-        let err = fs.directory_size(".").unwrap_err();
+        let dir = fs.root.open_dir(".").unwrap();
+        let err = walk(&dir, Path::new(""), &mut |_, _, _, _| {
+            Ok(WalkAction::Continue)
+        })
+        .unwrap_err();
         assert!(
             matches!(err, FsError::Other(ref m) if m.contains("nested too deeply")),
             "expected a depth error, got {err:?}"
         );
+        // The disk usage still counts.
+        assert_eq!(fs.directory_size(".").unwrap(), 0);
         // Remove the tree leaf-first so the test's own cleanup can't recurse too deep.
         let mut p = fs.path().to_path_buf();
         let mut dirs = Vec::new();

@@ -161,7 +161,7 @@ async fn read_settings(st: &AppState) -> ApiResult<Value> {
     Ok(json!({
         "app_name": get("app:name").await?.unwrap_or_else(|| st.config.app_name.clone()),
         "locale": get("app:locale").await?.unwrap_or_else(|| env_or(st, "APP_LOCALE", "en")),
-        "require_2fa": get("pterodactyl:auth:2fa_required").await?.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0),
+        "require_2fa": get("pterodactyl:auth:2fa_required").await?.unwrap_or_else(|| env_or(st, "APP_2FA_REQUIRED", "0")).trim().parse::<i64>().unwrap_or(0),
         "recaptcha_enabled": truthy_str(&get("recaptcha:enabled").await?.unwrap_or_else(|| env_or(st, "RECAPTCHA_ENABLED", "false"))),
         "recaptcha_site_key": get("recaptcha:website_key").await?.unwrap_or_else(|| env_or(st, "RECAPTCHA_WEBSITE_KEY", "")),
         "mail_from_address": get("mail:from:address").await?.unwrap_or_else(|| st.config.mail.from_address.clone()),

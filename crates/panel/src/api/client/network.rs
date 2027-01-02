@@ -78,6 +78,7 @@ pub async fn store(srv: Srv) -> ApiResult<Response> {
     resource_limit(&srv.state, &srv.server, "allocation")?;
     srv.authorize("allocation.create")?;
     let st = &srv.state;
+    let _turn = one_at_a_time(Making::Allocation(srv.server.node_id)).await;
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM allocations WHERE server_id = ?")
         .bind(srv.server.id)
         .fetch_one(&st.db)

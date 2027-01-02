@@ -338,13 +338,44 @@ fn ip_allowed(key: &ApiKey, ip: IpAddr) -> bool {
     if ips.is_empty() {
         return true;
     }
-    ips.iter().any(|entry| {
-        let e = entry.trim();
-        e.parse::<ipnet::IpNet>()
-            .map(|n| n.contains(&ip))
-            .unwrap_or(false)
-            || e.parse::<IpAddr>().map(|a| a == ip).unwrap_or(false)
-    })
+    ips.iter()
+        .any(|entry| IpRange::parse(entry).is_some_and(|r| r.contains(ip)))
+}
+
+/// Who may use an API key, written like Pterodactyl takes it (IPTools' `Range::parse`):
+/// an address, a CIDR, an `a-b` range or a `*` wildcard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IpRange(IpAddr, IpAddr);
+
+impl IpRange {
+    pub fn parse(s: &str) -> Option<IpRange> {
+        let s = s.trim();
+        if let Ok(ip) = s.parse::<IpAddr>() {
+            return Some(IpRange(ip, ip));
+        }
+        if let Ok(n) = s.parse::<ipnet::IpNet>() {
+            return Some(IpRange(n.network(), n.broadcast()));
+        }
+        let (first, last) = if let Some((a, b)) = s.split_once('-') {
+            (a.trim().parse().ok()?, b.trim().parse().ok()?)
+        } else if s.contains('*') {
+            let most = if s.contains(':') { "ffff" } else { "255" };
+            (
+                s.replace('*', "0").parse().ok()?,
+                s.replace('*', most).parse().ok()?,
+            )
+        } else {
+            return None;
+        };
+        let (first, last): (IpAddr, IpAddr) = (first, last);
+        (first.is_ipv4() == last.is_ipv4()).then_some(IpRange(first, last))
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        // Written with the higher one first it means the same.
+        let (low, high) = (self.0.min(self.1), self.0.max(self.1));
+        ip.is_ipv4() == low.is_ipv4() && low <= ip && ip <= high
+    }
 }
 
 fn is_safe(m: &Method) -> bool {
@@ -475,6 +506,41 @@ mod tests {
             m.insert(*k, v.parse().unwrap());
         }
         m
+    }
+
+    #[test]
+    fn key_ips_in_every_form() {
+        for bad in [
+            "nope",
+            "10.0.0.0/33",
+            "1.2.3",
+            "",
+            "10.0.0.1-::1",
+            "1.2.3.4-",
+        ] {
+            assert!(IpRange::parse(bad).is_none(), "{bad}");
+        }
+        for (range, inside, outside) in [
+            ("127.0.0.1", "127.0.0.1", "127.0.0.2"),
+            ("::1", "::1", "::2"),
+            ("10.0.0.0/8", "10.255.0.1", "11.0.0.1"),
+            ("10.1.2.3/24", "10.1.2.200", "10.1.3.1"),
+            ("2001:db8::/32", "2001:db8:1::5", "2001:db9::1"),
+            ("10.0.0.1-10.0.0.9", "10.0.0.9", "10.0.0.10"),
+            ("10.0.0.1 - 10.0.0.9", "10.0.0.1", "10.0.0.0"),
+            ("10.0.0.9-10.0.0.1", "10.0.0.5", "10.0.0.10"),
+            ("192.168.1.*", "192.168.1.77", "192.168.2.1"),
+            ("10.*.*.*", "10.200.3.4", "9.0.0.1"),
+            ("2001:db8::*", "2001:db8::ab", "2001:db8::1:ab"),
+            ("0.0.0.0/0", "8.8.8.8", "::1"),
+        ] {
+            let r = IpRange::parse(range).expect(range);
+            assert!(r.contains(inside.parse().unwrap()), "{inside} in {range}");
+            assert!(
+                !r.contains(outside.parse().unwrap()),
+                "{outside} not in {range}"
+            );
+        }
     }
 
     #[test]

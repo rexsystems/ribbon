@@ -12,12 +12,14 @@ table at the end and exits non-zero if anything failed.
 import asyncio
 import base64
 import hashlib
+import hmac
 import http.cookiejar
 import http.server
 import json
 import os
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tarfile
@@ -26,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     import paramiko
@@ -821,6 +824,8 @@ async def lifecycle(h, app, client, nodes):
     check("unsuspend: app api", st == 204, st)
     await con.close()
 
+    guards(h, app, client, sid, ident, f"{WORK}/node1/volumes/{uuid}")
+
     # Transfer to node 2.
     target = node2["allocs"][0]
     st, body = h.call("POST", f"/api/application/servers/{sid}/transfer", {"node_id": node2["id"], "allocation_id": target["id"], "allocation_additional": []}, key=app)
@@ -880,6 +885,84 @@ async def lifecycle(h, app, client, nodes):
     check("delete: daemon removed the server", wait_until(gone_from_node2, 30, 1))
     left = mariadb(f"SELECT COUNT(*) FROM servers WHERE id = {sid};", DB).strip()
     check("delete: panel row gone", left == "0", left)
+
+
+def at_once(n, call):
+    """`call(i)` n times at the same moment: the status codes, sorted."""
+    line = threading.Barrier(n)
+
+    def one(i):
+        line.wait()
+        return call(i)[0]
+    with ThreadPoolExecutor(n) as pool:
+        return sorted(pool.map(one, range(n)))
+
+
+def totp(secret, step):
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    d = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    at = d[19] & 15
+    return f"{(struct.unpack('>I', d[at:at + 4])[0] & 0x7FFFFFFF) % 1000000:06d}"
+
+
+def guards(h, app, client, sid, ident, volume):
+    """Limits that hold when many ask at once, and work that a restart doesn't lose."""
+    base = f"/api/client/servers/{ident}"
+
+    # API keys for some addresses only; these requests come from 127.0.0.1.
+    for ips, works in ((["127.0.0.1-127.0.0.9"], 200), (["127.0.0.*"], 200), (["127.0.0.0/8"], 200), (["10.0.0.1-10.0.0.9"], 403)):
+        st, body = h.call("POST", "/api/client/account/api-keys", {"description": "ips", "allowed_ips": ips}, session=True)
+        key = body["attributes"]["identifier"] + body["meta"]["secret_token"]
+        st, _ = h.call("GET", "/api/client", key=key)
+        check(f"api key for {ips[0]}: {works}", st == works, st)
+        h.call("DELETE", f"/api/client/account/api-keys/{body['attributes']['identifier']}", session=True)
+
+    # A two-factor code signs in once.
+    def sign_in():
+        u = Http()
+        u.call("GET", "/sanctum/csrf-cookie", session=True)
+        return u, u.call("POST", "/auth/login", {"user": "twofactor", "password": ADMIN_PW}, session=True)[1]["data"]
+    h.call("POST", "/api/application/users", {"username": "twofactor", "email": "twofactor@e2e.local", "first_name": "T", "last_name": "F", "password": ADMIN_PW}, key=app)
+    u, _ = sign_in()
+    secret = u.call("GET", "/api/client/account/two-factor", session=True)[1]["data"]["secret"]
+    now = int(time.time()) // 30
+    st, _ = u.call("POST", "/api/client/account/two-factor", {"code": totp(secret, now), "password": ADMIN_PW}, session=True)
+    check("two-factor: turned on", st == 200, st)
+    both = [sign_in() for _ in range(2)]
+    code = totp(secret, int(time.time()) // 30)
+    got = at_once(2, lambda i: both[i][0].call("POST", "/auth/login/checkpoint", {"confirmation_token": both[i][1]["confirmation_token"], "authentication_code": code}, session=True))
+    check("two-factor: one code, one sign-in", got == [200, 400], got)
+    v, data = sign_in()
+    st, _ = v.call("POST", "/auth/login/checkpoint", {"confirmation_token": data["confirmation_token"], "authentication_code": totp(secret, int(time.time()) // 30 + 1)}, session=True)
+    check("two-factor: the next code works", st == 200, st)
+
+    # One more backup fits, and five are asked for.
+    have = int(mariadb(f"SELECT COUNT(*) FROM backups WHERE server_id = {sid} AND deleted_at IS NULL AND (completed_at IS NULL OR is_successful = 1);", DB))
+    mariadb(f"UPDATE servers SET backup_limit = {have + 1} WHERE id = {sid}; UPDATE backups SET created_at = created_at - INTERVAL 1 DAY WHERE server_id = {sid};", DB)
+    got = at_once(3, lambda i: Http().call("POST", f"{base}/backups", {"name": f"at once {i}"}, key=client))
+    now_has = int(mariadb(f"SELECT COUNT(*) FROM backups WHERE server_id = {sid} AND deleted_at IS NULL AND (completed_at IS NULL OR is_successful = 1);", DB))
+    check("limits: backups asked for at once", now_has <= have + 1, (got, have, now_has))
+
+    # Named pipes: nothing waits for their other end.
+    pipe = os.path.join(volume, "pipe")
+    os.mkfifo(pipe)
+    os.chown(pipe, os.stat(volume).st_uid, os.stat(volume).st_gid)
+    began = time.time()
+    got = at_once(20, lambda i: Http().call("POST", f"{base}/files/copy", {"location": "/pipe"}, key=client))
+    check("named pipe: copying is refused at once", 200 not in got and 204 not in got and time.time() - began < 15, (got, time.time() - began))
+    os.remove(pipe)
+
+    # The panel restarts while a schedule waits for its second task.
+    st, body = h.call("POST", f"{base}/schedules", {"name": "restart", "is_active": True, "only_when_online": False, "minute": "0", "hour": "0", "day_of_month": "1", "month": "1", "day_of_week": "*"}, key=client)
+    sch = body["attributes"]["id"]
+    for offset in (0, 12):
+        h.call("POST", f"{base}/schedules/{sch}/tasks", {"action": "power", "payload": "kill", "time_offset": offset, "continue_on_failure": True}, key=client)
+    st, _ = h.call("POST", f"{base}/schedules/{sch}/execute", key=client)
+    row = lambda: mariadb(f"SELECT is_processing, (SELECT GROUP_CONCAT(is_queued ORDER BY sequence_id) FROM tasks WHERE schedule_id = {sch}) FROM schedules WHERE id = {sch};", DB).split()
+    check("schedule: waits for its second task", st in (202, 204) and row() == ["1", "0,1"], (st, row()))
+    restart_panel({})
+    check("schedule: still waits after a restart", row() == ["1", "0,1"], row())
+    check("schedule: goes on and finishes", wait_until(lambda: row() == ["0", "0,0"] or None, 40, 1), row())
 
 
 def main():

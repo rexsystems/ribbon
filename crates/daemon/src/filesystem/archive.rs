@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use cap_std::fs::{Dir, OpenOptions};
 
 use super::ignore::Matcher;
-use super::{clean_rel, walk, FileInfo, Filesystem, FsError, FsResult, WalkAction};
+use super::{
+    clean_rel, open_read, open_regular, walk, FileInfo, Filesystem, FsError, FsResult, WalkAction,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum CompressionLevel {
@@ -264,8 +266,8 @@ fn add_entry<W: Write>(
     if !st.is_regular() {
         return Ok(());
     }
-    let f = match dir.open(name) {
-        Ok(f) => f.into_std(),
+    let f = match open_read(dir, name) {
+        Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
@@ -595,7 +597,7 @@ fn peek<R: Read>(mut r: R, n: usize) -> io::Result<(Vec<u8>, Peeked<R>)> {
 }
 
 fn identify(fs: &Filesystem, rel: &Path) -> FsResult<Kind> {
-    let mut f = fs.root().open(rel)?.into_std();
+    let mut f = open_regular(fs.root(), rel)?;
     let mut head = vec![0u8; 512];
     let n = read_full(&mut f, &mut head)?;
     head.truncate(n);
@@ -674,7 +676,7 @@ pub fn space_available_for_decompression(
         }
         Ok(())
     };
-    let f = fs.root().open(&rel)?.into_std();
+    let f = open_regular(fs.root(), &rel)?;
     match kind {
         Kind::Zip => {
             let mut z = zip::ZipArchive::new(f).map_err(|e| FsError::Other(e.to_string()))?;
@@ -711,7 +713,7 @@ pub fn decompress_file(
 ) -> FsResult<()> {
     let rel = clean_rel(&format!("{dir}/{file}"));
     let kind = identify(fs, &rel)?;
-    let f = fs.root().open(&rel)?.into_std();
+    let f = open_regular(fs.root(), &rel)?;
     match kind {
         Kind::Zip => extract_zip(fs, dir, f, progress),
         Kind::Tar(c) => extract_tar(

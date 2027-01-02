@@ -234,6 +234,7 @@ pub async fn initiate_backup(
     locked: bool,
     override_limit: bool,
 ) -> ApiResult<Backup> {
+    let _turn = one_at_a_time(Making::Backup(server.id)).await;
     let limit = env_int(state, "BACKUP_THROTTLE_LIMIT", 2);
     let period = env_int(state, "BACKUP_THROTTLE_PERIOD", 600);
     if period > 0 {

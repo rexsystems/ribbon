@@ -503,9 +503,13 @@ pub async fn install(srv: Srv, input: ClientInput) -> ApiResult<Response> {
         title.clone(),
         true,
         move |job| async move {
-            let res = run_install(&job, &files, source, &id, &info, opts).await;
+            let mut in_trash = false;
+            let res = run_install(&job, &files, source, &id, &info, opts, &mut in_trash).await;
             if res.is_err() {
                 clear_staging(&files).await;
+                if in_trash {
+                    job.note("The files it replaced are in the trash on the Files page, you can bring them back.");
+                }
             }
             res?;
             if let Some((image, java)) = new_image {
@@ -551,6 +555,7 @@ async fn run_install(
     version: &str,
     info: &Info,
     opts: Options,
+    in_trash: &mut bool,
 ) -> ApiResult<()> {
     job.step("Reading the modpack", 0, 0);
     let (pack, archive) = open(source, version).await?;
@@ -607,7 +612,7 @@ async fn run_install(
     }
     let old: Vec<String> = old.into_iter().collect();
     for chunk in old.chunks(200) {
-        files.delete(chunk).await?;
+        *in_trash |= files.discard(chunk).await?;
     }
     let moves: Vec<(String, String)> = list
         .iter()

@@ -374,7 +374,7 @@ def databases(args, binaries, both):
     def untouched():
         pid = sh("pidof mariadbd mysqld", check=False)
         return (mysql("SELECT @@global.bind_address"), "ribbon_mariadb" in sh("nft list ruleset 2>/dev/null", check=False), os.path.exists("/etc/ribbon/mariadb.nft"),
-                sh("systemctl is-enabled ribbon-mariadb-firewall", check=False) == "enabled", accounts(), len(hosts()), bool(pid))
+                sh("systemctl is-enabled ribbon-mariadb-firewall", check=False) == "enabled" or os.path.exists("/etc/systemd/system/ribbon-mariadb-firewall-check.timer"), accounts(), len(hosts()), bool(pid))
 
     before = untouched()
     check("no database host yet, MariaDB is local", before[1:] == (False, False, False, [], 0, True) and before[0].startswith("127."), str(before))
@@ -414,7 +414,7 @@ def databases(args, binaries, both):
     code, out = ribbon("database-host:setup", "--access", "local")
     check("asked for, it closes the port", code == 0 and "closed to the internet" in out and untouched()[1] and len(hosts()) == 1)
     check("and still leaves the other account", "ribbon_host@%" in accounts() and len({a.split("@")[0] for a in accounts()}) == 2, str(accounts()))
-    sh("systemctl disable --now ribbon-mariadb-firewall; rm -f /etc/systemd/system/ribbon-mariadb-firewall.service /etc/ribbon/mariadb.nft; systemctl daemon-reload")
+    sh("systemctl disable --now ribbon-mariadb-firewall ribbon-mariadb-firewall-check.timer; rm -f /etc/systemd/system/ribbon-mariadb-firewall* /etc/systemd/system/nftables.service.d/ribbon-mariadb.conf /etc/ribbon/mariadb.nft; systemctl daemon-reload")
     code, body = p.call("DELETE", f"/api/application/database-hosts/{hosts()[0]['id']}")
     check("removed again", code == 204, f"{code} {body}")
     for a in accounts():
@@ -432,6 +432,33 @@ def databases(args, binaries, both):
     pid = sh("pidof mariadbd mysqld", check=False)
     code, out = ribbon("database-host:setup")
     check("it says so and leaves MariaDB alone", code == 0 and "Nothing was changed" in out and pid == sh("pidof mariadbd mysqld", check=False))
+
+    step("Something else removes the firewall table: the port is closed again")
+    table = lambda: "ribbon_mariadb" in sh("nft list tables", check=False)
+    sh("nft delete table inet ribbon_mariadb")
+    check("the table is gone", not table())
+    end = time.time() + 50
+    while not table() and time.time() < end:
+        time.sleep(1)
+    check("and comes back by itself", table())
+    conf = next((p for p in ("/etc/nftables.conf", "/etc/sysconfig/nftables.conf") if os.path.exists(p)), None)
+    if conf and os.path.exists("/.dockerenv"):
+        was = open(conf).read()
+        write(conf, "flush ruleset\ntable inet filter { }\n")
+        sh("systemctl stop ribbon-mariadb-firewall-check.timer")
+        for how in ("restart", "reload"):
+            sh(f"systemctl {how} nftables")
+            check(f"a {how} of nftables keeps it", "inet filter" in sh("nft list tables") and table())
+        write(conf, was)
+        sh("systemctl start ribbon-mariadb-firewall-check.timer; systemctl restart docker ribbon-wings")
+        time.sleep(15)
+
+    step("A database host from before that: running it again is enough")
+    sh("systemctl disable --now ribbon-mariadb-firewall-check.timer; rm -f /etc/systemd/system/ribbon-mariadb-firewall-check.* /etc/systemd/system/nftables.service.d/ribbon-mariadb.conf; systemctl daemon-reload")
+    code, out = ribbon("database-host:setup")
+    check("it finishes", code == 0 and "comes back by itself" in out)
+    check("the timer runs", sh("systemctl is-active ribbon-mariadb-firewall-check.timer", check=False) == "active")
+    verify(url, node)
 
     step("The account's password was changed: it's repaired")
     for a in accounts():
